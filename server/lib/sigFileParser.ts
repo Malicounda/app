@@ -6,7 +6,12 @@ import {
   reprojectGeometry,
 } from './shapefileUtils.js';
 import { decodeTextBufferSmart, normalizeOriginalFilename } from './filenameEncoding.js';
-import { unzipEntries } from './spreadsheetParser.js';
+import { parseXlsxBuffer, unzipEntries } from './spreadsheetParser.js';
+import {
+  convertDwgWithServerTools,
+  convertVectorWithGdal,
+  type GdalExtractedLayer,
+} from './sigGdalBridge.js';
 
 export interface ParsedSigFeatureCollection {
   type: 'FeatureCollection';
@@ -17,32 +22,75 @@ export interface ParsedSigFeatureCollection {
   }>;
 }
 
-export type SigSourceFormat = 'SHP' | 'KML' | 'KMZ' | 'GEOJSON' | 'CSV' | 'GPX' | 'GML' | 'DXF';
-export type SigCrsChoice = 'auto' | 'EPSG:4326' | 'EPSG:32628';
-export type SigCsvGeometryMode = 'points' | 'polygon';
+export type SigSourceFormat =
+  | 'SHP'
+  | 'KML'
+  | 'KMZ'
+  | 'GEOJSON'
+  | 'TOPOJSON'
+  | 'ESRIJSON'
+  | 'NDJSON'
+  | 'CSV'
+  | 'XLSX'
+  | 'GPX'
+  | 'GML'
+  | 'DXF'
+  | 'DWG'
+  | 'GPKG'
+  | 'FGB'
+  | 'GDB'
+  | 'MAPINFO'
+  | 'SPATIALITE';
+
+export type SigKnownCrs = 'EPSG:4326' | 'EPSG:32628' | 'EPSG:32629' | 'EPSG:3857';
+export type SigCrsChoice = 'auto' | SigKnownCrs;
+export type SigCsvGeometryMode = 'points' | 'line' | 'polygon';
 
 export interface SigCsvOptions {
   xColumn?: string;
   yColumn?: string;
   geometryMode?: SigCsvGeometryMode;
+  swapAxes?: boolean;
+  groupByColumn?: string;
+}
+
+export interface ParsedSigLayer {
+  layerId: string;
+  name: string;
+  format: SigSourceFormat;
+  nativeCrs: SigKnownCrs | null;
+  appliedCrs: SigKnownCrs;
+  missingPrj?: boolean;
+  featureCount: number;
+  geometryTypes: string[];
+  warnings: string[];
+  collection: ParsedSigFeatureCollection;
 }
 
 export interface SigImportMeta {
   format: SigSourceFormat;
   baseName: string;
-  detectedCrs: 'EPSG:4326' | 'EPSG:32628';
-  appliedCrs: 'EPSG:4326' | 'EPSG:32628';
+  detectedCrs: SigKnownCrs;
+  appliedCrs: SigKnownCrs;
   crsSource: 'native' | 'auto-detected' | 'user-override';
   swappedAxes: boolean;
+  manualSwapAxes?: boolean;
+  axisSwapSuggested?: boolean;
+  axisSwapReason?: string | null;
+  detectedCoordFormat?: 'DD' | 'DMS' | 'UTM28N' | 'UTM29N' | null;
+  ignoredArchiveFiles?: string[];
   outsideSenegal: boolean;
   outOfBoundsCount: number;
   featureCount: number;
+  layerCount?: number;
+  missingPrj?: boolean;
   geometryTypes: string[];
   warnings: string[];
   csvColumns?: string[];
   csvXColumn?: string | null;
   csvYColumn?: string | null;
   csvWktColumn?: string | null;
+  csvGroupByColumn?: string | null;
   csvGeometryMode?: SigCsvGeometryMode;
   needsColumnMapping?: boolean;
 }
@@ -62,15 +110,89 @@ function decodeXmlEntities(text: string): string {
     .replace(/&amp;/g, '&');
 }
 
-function normalizeNumberString(raw: string): number {
-  const cleaned = String(raw || '')
-    .trim()
-    .replace(/\u00a0|\s+/g, '')
-    .replace(/^["']|["']$/g, '');
+function parseDmsCoordinate(raw: string): { value: number; isDms: boolean; hemisphere: 'N' | 'S' | 'E' | 'W' | null } | null {
+  const s = String(raw || '').trim().replace(/^["']|["']$/g, '').trim();
+  if (!s) return null;
+
+  // 1. Formats DMS / DDM complets : 14°44'17.6"N, 16° 59' 48,2" O, 14°44'17''N, W 17°26'40", 14d 44m 17.6s N, 14°44.29'N
+  const dmsRegex =
+    /^([NSEWO])?\s*(-?\d{1,3})\s*[°ºd]\s*(\d{1,2}(?:[.,]\d+)?)\s*(?:(?:'|’|′|m)\s*(\d{1,2}(?:[.,]\d+)?)?\s*(?:(?:"|”|″|''|s))?)?\s*([NSEWO])?$/i;
+  const match = s.match(dmsRegex);
+  if (match) {
+    const rawDir = (match[1] || match[5] || '').toUpperCase();
+    const dir = rawDir === 'O' ? 'W' : rawDir;
+    const deg = Number(match[2].replace(',', '.'));
+    const min = Number(match[3].replace(',', '.'));
+    const sec = match[4] ? Number(match[4].replace(',', '.')) : 0;
+    if (Number.isFinite(deg) && Number.isFinite(min) && Number.isFinite(sec) && min < 60 && sec < 60) {
+      const sign = deg < 0 || dir === 'S' || dir === 'W' ? -1 : 1;
+      return {
+        value: sign * (Math.abs(deg) + min / 60 + sec / 3600),
+        isDms: true,
+        hemisphere: (dir === 'N' || dir === 'S' || dir === 'E' || dir === 'W' ? dir : null),
+      };
+    }
+  }
+
+  // 2. DMS séparé par espaces sans symbole ° : "14 44 17.6 N" ou "W 17 26 40,2"
+  const spaceDmsRegex = /^([NSEWO])?\s*(-?\d{1,3})\s+(\d{1,2})\s+(\d{1,2}(?:[.,]\d+)?)\s*([NSEWO])?$/i;
+  const spaceMatch = s.match(spaceDmsRegex);
+  if (spaceMatch && (spaceMatch[1] || spaceMatch[5])) {
+    const rawDir = (spaceMatch[1] || spaceMatch[5] || '').toUpperCase();
+    const dir = rawDir === 'O' ? 'W' : rawDir;
+    const deg = Number(spaceMatch[2]);
+    const min = Number(spaceMatch[3]);
+    const sec = Number(spaceMatch[4].replace(',', '.'));
+    if (Number.isFinite(deg) && Number.isFinite(min) && Number.isFinite(sec) && min < 60 && sec < 60) {
+      const sign = deg < 0 || dir === 'S' || dir === 'W' ? -1 : 1;
+      return {
+        value: sign * (Math.abs(deg) + min / 60 + sec / 3600),
+        isDms: true,
+        hemisphere: (dir === 'N' || dir === 'S' || dir === 'E' || dir === 'W' ? dir : null),
+      };
+    }
+  }
+
+  // 3. DD avec direction cardinale ou symbole ° : "14.7167° N", "17,4677 O", "W 17.4677", "14,7167N"
+  const ddCardRegex = /^([NSEWO])?\s*(-?\d{1,3}(?:[.,]\d+)?)\s*[°º]?\s*([NSEWO])?$/i;
+  const ddMatch = s.match(ddCardRegex);
+  if (ddMatch && (ddMatch[1] || ddMatch[3] || /[°º]/.test(s))) {
+    const rawDir = (ddMatch[1] || ddMatch[3] || '').toUpperCase();
+    const dir = rawDir === 'O' ? 'W' : rawDir;
+    const num = Number(ddMatch[2].replace(',', '.'));
+    if (Number.isFinite(num)) {
+      const sign = num < 0 || dir === 'S' || dir === 'W' ? -1 : 1;
+      return {
+        value: sign * Math.abs(num),
+        isDms: false,
+        hemisphere: (dir === 'N' || dir === 'S' || dir === 'E' || dir === 'W' ? dir : null),
+      };
+    }
+  }
+
+  return null;
+}
+
+function normalizeNumberString(raw: unknown): number {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : NaN;
+  const str = String(raw ?? '').trim().replace(/^["']|["']$/g, '').trim();
+  if (!str) return NaN;
+  if (/[°ºNSEWO'’′"”″d]/i.test(str)) {
+    const parsed = parseDmsCoordinate(str);
+    if (parsed && Number.isFinite(parsed.value)) return parsed.value;
+  }
+  // Retirer espaces milliers (y compris espaces insécables) et éventuel suffixe métrique "m"
+  let cleaned = str.replace(/[\u00a0\u202f\s]+/g, '').replace(/m$/i, '');
   if (!cleaned) return NaN;
-  // Si virgule présente sans point (Excel français ex: 14,7825) -> remplacer par point
-  if (cleaned.includes(',') && !cleaned.includes('.')) {
-    return Number(cleaned.replace(',', '.'));
+  // Gérer séparateurs milliers + décimal : "234.567,45" ou "234,567.45" ou virgule française "14,7825"
+  if (cleaned.includes(',') && cleaned.includes('.')) {
+    if (cleaned.lastIndexOf(',') > cleaned.lastIndexOf('.')) {
+      cleaned = cleaned.replace(/\./g, '').replace(',', '.');
+    } else {
+      cleaned = cleaned.replace(/,/g, '');
+    }
+  } else if (cleaned.includes(',') && !cleaned.includes('.')) {
+    cleaned = cleaned.replace(',', '.');
   }
   return Number(cleaned);
 }
@@ -87,6 +209,12 @@ function ensureClosedRing(ring: number[][]): number[][] {
 
 function mapCoords(geometry: any, fn: (pt: number[]) => number[]): any {
   if (!geometry || typeof geometry !== 'object') return geometry;
+  if (geometry.type === 'GeometryCollection' && Array.isArray(geometry.geometries)) {
+    return {
+      ...geometry,
+      geometries: geometry.geometries.map((g: any) => mapCoords(g, fn)),
+    };
+  }
   const recurse = (coords: any): any => {
     if (!Array.isArray(coords) || coords.length === 0) return coords;
     if (typeof coords[0] === 'number' && typeof coords[1] === 'number') {
@@ -98,6 +226,14 @@ function mapCoords(geometry: any, fn: (pt: number[]) => number[]): any {
 }
 
 function getFirstCoord(geometry: any): number[] | null {
+  if (!geometry || typeof geometry !== 'object') return null;
+  if (geometry.type === 'GeometryCollection' && Array.isArray(geometry.geometries)) {
+    for (const g of geometry.geometries) {
+      const found = getFirstCoord(g);
+      if (found) return found;
+    }
+    return null;
+  }
   const walk = (arr: any): number[] | null => {
     if (!Array.isArray(arr) || arr.length === 0) return null;
     if (typeof arr[0] === 'number' && typeof arr[1] === 'number') return [arr[0], arr[1]];
@@ -108,6 +244,17 @@ function getFirstCoord(geometry: any): number[] | null {
     return null;
   };
   return walk(geometry?.coordinates);
+}
+
+function stripZCoords(geometry: any): any {
+  return mapCoords(geometry, (pt) => [pt[0], pt[1]]);
+}
+
+function webMercatorToWgs84(x: number, y: number): [number, number] {
+  const lon = (x / 20037508.342789244) * 180;
+  let lat = (y / 20037508.342789244) * 180;
+  lat = (180 / Math.PI) * (2 * Math.atan(Math.exp((lat * Math.PI) / 180)) - Math.PI / 2);
+  return [lon, lat];
 }
 
 function isInsideSenegal(lon: number, lat: number): boolean {
@@ -144,14 +291,14 @@ function parseKmlGeometryBlock(xml: string): any | null {
     if (polygons.length > 1) return { type: 'MultiPolygon', coordinates: polygons };
   }
 
-  const lineMatches = Array.from(xml.matchAll(/<LineString\b[^>]*>[\s\S]*?<coordinates\b[^>]*>([\s\S]*?)<\/coordinates>[\s\S]*?<\/LineString>/gi));
+  const lineMatches = Array.from(xml.matchAll(/<LineString\b[^>]*>([\s\S]*?)<\/LineString>/gi));
   if (lineMatches.length > 0) {
     const lines = lineMatches.map((m) => parseKmlCoordinates(m[1])).filter((l) => l.length >= 2);
     if (lines.length === 1) return { type: 'LineString', coordinates: lines[0] };
     if (lines.length > 1) return { type: 'MultiLineString', coordinates: lines };
   }
 
-  const pointMatches = Array.from(xml.matchAll(/<Point\b[^>]*>[\s\S]*?<coordinates\b[^>]*>([\s\S]*?)<\/coordinates>[\s\S]*?<\/Point>/gi));
+  const pointMatches = Array.from(xml.matchAll(/<Point\b[^>]*>([\s\S]*?)<\/Point>/gi));
   if (pointMatches.length > 0) {
     const pts = pointMatches.map((m) => parseKmlCoordinates(m[1])[0]).filter((p): p is number[] => Boolean(p));
     if (pts.length === 1) return { type: 'Point', coordinates: pts[0] };
@@ -459,6 +606,199 @@ function parseWktGeometry(wktRaw: string): any | null {
   return null;
 }
 
+/**
+ * Décodeur TopoJSON pur TypeScript (sans dépendance npm supplémentaire).
+ * Retourne un tableau de sous-couches correspondant aux clés de `topology.objects`.
+ */
+function parseTopoJson(raw: any): Array<{ key: string; collection: ParsedSigFeatureCollection }> {
+  const transform = raw?.transform;
+  const scale: [number, number] | null =
+    Array.isArray(transform?.scale) && transform.scale.length >= 2
+      ? [Number(transform.scale[0]), Number(transform.scale[1])]
+      : null;
+  const translate: [number, number] | null =
+    Array.isArray(transform?.translate) && transform.translate.length >= 2
+      ? [Number(transform.translate[0]), Number(transform.translate[1])]
+      : null;
+
+  const transformPoint = (pt: number[]): number[] => {
+    if (scale && translate) {
+      return [pt[0] * scale[0] + translate[0], pt[1] * scale[1] + translate[1]];
+    }
+    return [pt[0], pt[1]];
+  };
+
+  const decodedArcs: number[][][] = (Array.isArray(raw?.arcs) ? raw.arcs : []).map((arc: any) => {
+    if (!Array.isArray(arc)) return [];
+    let x = 0;
+    let y = 0;
+    return arc
+      .filter((pt: any) => Array.isArray(pt) && pt.length >= 2)
+      .map((pt: number[]) => {
+        if (scale && translate) {
+          x += Number(pt[0]);
+          y += Number(pt[1]);
+          return [x * scale[0] + translate[0], y * scale[1] + translate[1]];
+        }
+        return [Number(pt[0]), Number(pt[1])];
+      });
+  });
+
+  const resolveArc = (idx: number): number[][] => {
+    if (idx < 0) {
+      const a = decodedArcs[~idx] || [];
+      return [...a].reverse();
+    }
+    return decodedArcs[idx] || [];
+  };
+
+  const stitchArcs = (arcIndices: number[]): number[][] => {
+    const pts: number[][] = [];
+    for (let i = 0; i < arcIndices.length; i++) {
+      const seg = resolveArc(arcIndices[i]);
+      if (seg.length === 0) continue;
+      if (pts.length === 0) {
+        pts.push(...seg);
+      } else {
+        pts.push(...seg.slice(1));
+      }
+    }
+    return pts;
+  };
+
+  const convertGeom = (obj: any): any | null => {
+    if (!obj || typeof obj !== 'object') return null;
+    switch (obj.type) {
+      case 'Point':
+        return Array.isArray(obj.coordinates) ? { type: 'Point', coordinates: transformPoint(obj.coordinates) } : null;
+      case 'MultiPoint':
+        return Array.isArray(obj.coordinates)
+          ? { type: 'MultiPoint', coordinates: obj.coordinates.map(transformPoint) }
+          : null;
+      case 'LineString':
+        return Array.isArray(obj.arcs) ? { type: 'LineString', coordinates: stitchArcs(obj.arcs) } : null;
+      case 'MultiLineString':
+        return Array.isArray(obj.arcs)
+          ? { type: 'MultiLineString', coordinates: obj.arcs.map((a: number[]) => stitchArcs(a)) }
+          : null;
+      case 'Polygon':
+        return Array.isArray(obj.arcs)
+          ? {
+              type: 'Polygon',
+              coordinates: obj.arcs
+                .map((ringArcs: number[]) => ensureClosedRing(stitchArcs(ringArcs)))
+                .filter((r: number[][]) => r.length >= 4),
+            }
+          : null;
+      case 'MultiPolygon':
+        return Array.isArray(obj.arcs)
+          ? {
+              type: 'MultiPolygon',
+              coordinates: obj.arcs
+                .map((polyArcs: number[][]) =>
+                  polyArcs
+                    .map((ringArcs: number[]) => ensureClosedRing(stitchArcs(ringArcs)))
+                    .filter((r: number[][]) => r.length >= 4)
+                )
+                .filter((p: number[][][]) => p.length > 0),
+            }
+          : null;
+      case 'GeometryCollection': {
+        const geoms = (Array.isArray(obj.geometries) ? obj.geometries : []).map(convertGeom).filter(Boolean);
+        return geoms.length > 0 ? { type: 'GeometryCollection', geometries: geoms } : null;
+      }
+      default:
+        return null;
+    }
+  };
+
+  const out: Array<{ key: string; collection: ParsedSigFeatureCollection }> = [];
+  const objects = raw?.objects && typeof raw.objects === 'object' ? raw.objects : {};
+  for (const [objKey, objVal] of Object.entries<any>(objects)) {
+    const features: ParsedSigFeatureCollection['features'] = [];
+    if (objVal?.type === 'GeometryCollection' && Array.isArray(objVal.geometries)) {
+      objVal.geometries.forEach((g: any, idx: number) => {
+        const geom = convertGeom(g);
+        if (!geom) return;
+        const props = { ...(g.properties || {}) };
+        if (g.id !== undefined && props.id === undefined) props.id = g.id;
+        features.push({ type: 'Feature', geometry: geom, properties: sanitizeProperties(props, idx) });
+      });
+    } else {
+      const geom = convertGeom(objVal);
+      if (geom) {
+        const props = { ...(objVal?.properties || {}) };
+        if (objVal?.id !== undefined && props.id === undefined) props.id = objVal.id;
+        features.push({ type: 'Feature', geometry: geom, properties: sanitizeProperties(props, 0) });
+      }
+    }
+    if (features.length > 0) {
+      out.push({ key: objKey, collection: { type: 'FeatureCollection', features } });
+    }
+  }
+  return out;
+}
+
+/**
+ * Détecte et convertit un Esri JSON (ArcGIS REST API / ArcGIS Pro) en GeoJSON.
+ */
+function isEsriJsonPayload(raw: any): boolean {
+  if (!raw || typeof raw !== 'object') return false;
+  if (typeof raw.geometryType === 'string' && /^esriGeometry/i.test(raw.geometryType)) return true;
+  if (Array.isArray(raw.features) && raw.features.length > 0) {
+    const f0 = raw.features[0];
+    if (f0 && typeof f0 === 'object' && ('attributes' in f0 || f0.geometry?.rings || f0.geometry?.paths || (typeof f0.geometry?.x === 'number' && typeof f0.geometry?.y === 'number'))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function parseEsriJson(raw: any): { collection: ParsedSigFeatureCollection; nativeCrs: SigKnownCrs | null } {
+  const sr = raw?.spatialReference || raw?.features?.[0]?.geometry?.spatialReference;
+  const wkid = Number(sr?.latestWkid ?? sr?.wkid ?? 0);
+  const isWebMercator = wkid === 3857 || wkid === 102100 || wkid === 102113;
+  let nativeCrs: SigKnownCrs | null = null;
+  if (wkid === 32628) nativeCrs = 'EPSG:32628';
+  else if (wkid === 32629) nativeCrs = 'EPSG:32629';
+  else if (wkid === 4326 || isWebMercator) nativeCrs = 'EPSG:4326';
+
+  const fixPt = (pt: number[]): number[] => (isWebMercator ? webMercatorToWgs84(pt[0], pt[1]) : [pt[0], pt[1]]);
+  const features: ParsedSigFeatureCollection['features'] = [];
+  const rawFeatures = Array.isArray(raw?.features) ? raw.features : [];
+
+  rawFeatures.forEach((f: any, idx: number) => {
+    const g = f?.geometry;
+    if (!g || typeof g !== 'object') return;
+    let geometry: any = null;
+    if (Array.isArray(g.rings) && g.rings.length > 0) {
+      const rings = g.rings
+        .map((r: number[][]) => ensureClosedRing(r.filter((p) => Array.isArray(p) && p.length >= 2).map(fixPt)))
+        .filter((r: number[][]) => r.length >= 4);
+      if (rings.length > 0) geometry = { type: 'Polygon', coordinates: rings };
+    } else if (Array.isArray(g.paths) && g.paths.length > 0) {
+      const paths = g.paths
+        .map((p: number[][]) => p.filter((pt) => Array.isArray(pt) && pt.length >= 2).map(fixPt))
+        .filter((p: number[][]) => p.length >= 2);
+      if (paths.length === 1) geometry = { type: 'LineString', coordinates: paths[0] };
+      else if (paths.length > 1) geometry = { type: 'MultiLineString', coordinates: paths };
+    } else if (Array.isArray(g.points) && g.points.length > 0) {
+      const pts = g.points.filter((pt: any) => Array.isArray(pt) && pt.length >= 2).map(fixPt);
+      if (pts.length > 0) geometry = { type: 'MultiPoint', coordinates: pts };
+    } else if (typeof g.x === 'number' && typeof g.y === 'number' && Number.isFinite(g.x) && Number.isFinite(g.y)) {
+      geometry = { type: 'Point', coordinates: fixPt([g.x, g.y]) };
+    }
+    if (!geometry) return;
+    features.push({
+      type: 'Feature',
+      geometry,
+      properties: sanitizeProperties(f.attributes || f.properties || {}, idx),
+    });
+  });
+
+  return { collection: { type: 'FeatureCollection', features }, nativeCrs };
+}
+
 function splitCsvLine(line: string, delimiter: string): string[] {
   const out: string[] = [];
   let cur = '';
@@ -489,8 +829,11 @@ interface ParsedCsvResult {
   xColumn: string | null;
   yColumn: string | null;
   wktColumn: string | null;
+  groupByColumn: string | null;
   geometryMode: SigCsvGeometryMode;
   needsColumnMapping: boolean;
+  detectedCoordFormat?: 'DD' | 'DMS' | 'UTM28N' | 'UTM29N' | null;
+  dmsAxisSwapped?: boolean;
 }
 
 function isXHeaderName(normalized: string): boolean {
@@ -511,21 +854,21 @@ function isYHeaderName(normalized: string): boolean {
   return false;
 }
 
-function parseCsvText(csvText: string, options: SigCsvOptions = {}): ParsedCsvResult {
-  const lines = csvText.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim().length > 0);
-  if (lines.length < 2) throw new Error('Le fichier CSV doit contenir un en-tête et au moins une ligne de données.');
-  const headLine = lines[0];
-  const counts = [
-    { d: ';', c: (headLine.match(/;/g) || []).length },
-    { d: ',', c: (headLine.match(/,/g) || []).length },
-    { d: '\t', c: (headLine.match(/\t/g) || []).length },
-  ].sort((a, b) => b.c - a.c);
-  const delimiter = counts[0].c > 0 ? counts[0].d : ';';
+function normalizeHeaderKey(h: string): string {
+  return h.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+}
 
-  const headers = splitCsvLine(headLine, delimiter).map((h) => repairMojibakeString(h.replace(/^["']|["']$/g, '').trim()));
-  const norm = (h: string) => h.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
-  const nHeaders = headers.map(norm);
-  const geometryMode: SigCsvGeometryMode = options.geometryMode === 'polygon' ? 'polygon' : 'points';
+function parseTabularRows(
+  rawHeaders: string[],
+  dataRows: Array<Array<unknown>>,
+  options: SigCsvOptions = {}
+): ParsedCsvResult {
+  const headers = rawHeaders.map((h) => repairMojibakeString(String(h ?? '').replace(/^["']|["']$/g, '').trim()));
+  const nHeaders = headers.map(normalizeHeaderKey);
+  const geometryMode: SigCsvGeometryMode =
+    options.geometryMode === 'polygon' ? 'polygon' : options.geometryMode === 'line' ? 'line' : 'points';
+  const groupByColumn = options.groupByColumn && headers.includes(options.groupByColumn) ? options.groupByColumn : null;
+  const groupByIdx = groupByColumn ? headers.indexOf(groupByColumn) : -1;
 
   const wktIdx = nHeaders.findIndex((h) => h === 'wkt' || h === 'geom' || h === 'geometry' || h.includes('wkt'));
 
@@ -538,9 +881,9 @@ function parseCsvText(csvText: string, options: SigCsvOptions = {}): ParsedCsvRe
 
   // Fallback intelligent par analyse des valeurs numériques (UTM 28N ou WGS84 Sénégal) si les noms de colonnes sont exotiques
   if (wktIdx === -1 && (lonIdx === -1 || latIdx === -1)) {
-    const sampleRows = lines.slice(1, 8).map((l) => splitCsvLine(l, delimiter));
+    const sampleRows = dataRows.slice(0, 10);
     const colSamples = headers.map((_, ci) =>
-      sampleRows.map((r) => normalizeNumberString(r[ci] || '')).filter(Number.isFinite)
+      sampleRows.map((r) => normalizeNumberString(r[ci])).filter(Number.isFinite)
     );
     const utmX = colSamples.findIndex((vals) => vals.length > 0 && vals.every((v) => v >= 150_000 && v <= 900_000));
     const utmY = colSamples.findIndex((vals, ci) => ci !== utmX && vals.length > 0 && vals.every((v) => v >= 1_300_000 && v <= 1_900_000));
@@ -565,63 +908,157 @@ function parseCsvText(csvText: string, options: SigCsvOptions = {}): ParsedCsvRe
       xColumn: lonIdx >= 0 ? headers[lonIdx] : null,
       yColumn: latIdx >= 0 ? headers[latIdx] : null,
       wktColumn: wktIdx >= 0 ? headers[wktIdx] : null,
+      groupByColumn,
       geometryMode,
       needsColumnMapping: true,
     };
   }
 
   const features: ParsedSigFeatureCollection['features'] = [];
-  const orderedCoords: number[][] = [];
-  const pointNames: string[] = [];
+  const groupedCoords = new Map<string, { coords: number[][]; pointNames: string[] }>();
+  let dmsHits = 0;
+  let dmsSwapHits = 0;
+  let utmHits = 0;
+  let ddHits = 0;
 
-  for (let i = 1; i < lines.length; i++) {
-    const vals = splitCsvLine(lines[i], delimiter);
+  for (let i = 0; i < dataRows.length; i++) {
+    const vals = dataRows[i];
     const props: Record<string, any> = {};
     headers.forEach((h, idx) => {
       if (h) props[h] = vals[idx] ?? '';
     });
 
     let geometry: any = null;
-    if (useWkt && vals[wktIdx]) {
-      geometry = parseWktGeometry(vals[wktIdx]);
+    let ptCoord: number[] | null = null;
+    if (useWkt && vals[wktIdx] !== undefined && vals[wktIdx] !== null && vals[wktIdx] !== '') {
+      const rawGeomCell = vals[wktIdx];
+      if (typeof rawGeomCell === 'object' && (rawGeomCell as any).type && ((rawGeomCell as any).coordinates || (rawGeomCell as any).geometries)) {
+        geometry = stripZCoords(rawGeomCell);
+      } else {
+        geometry = parseWktGeometry(String(rawGeomCell));
+      }
     } else if (lonIdx >= 0 && latIdx >= 0) {
-      const a = normalizeNumberString(vals[lonIdx]);
-      const b = normalizeNumberString(vals[latIdx]);
+      const rawXStr = String(vals[lonIdx] ?? '');
+      const rawYStr = String(vals[latIdx] ?? '');
+      const dmsX = parseDmsCoordinate(rawXStr);
+      const dmsY = parseDmsCoordinate(rawYStr);
+      if (dmsX?.isDms || dmsY?.isDms) dmsHits += 1;
+      if (
+        !options.swapAxes &&
+        ((dmsX?.hemisphere === 'N' || dmsX?.hemisphere === 'S') &&
+          (dmsY?.hemisphere === 'E' || dmsY?.hemisphere === 'W'))
+      ) {
+        dmsSwapHits += 1;
+      }
+
+      let a = normalizeNumberString(vals[lonIdx]);
+      let b = normalizeNumberString(vals[latIdx]);
       if (Number.isFinite(a) && Number.isFinite(b)) {
-        geometry = { type: 'Point', coordinates: [a, b] };
-        orderedCoords.push([a, b]);
+        if (Math.abs(a) > 1000 || Math.abs(b) > 1000) utmHits += 1;
+        else ddHits += 1;
+
+        if (options.swapAxes) {
+          const tmp = a;
+          a = b;
+          b = tmp;
+        }
+        ptCoord = [a, b];
+        geometry = { type: 'Point', coordinates: ptCoord };
       }
     }
     if (!geometry) continue;
-    const autoNameKey = Object.keys(props).find((k) => /^(nom|name|matricule|matricules|borne|bornes|id|point|points|libelle|code)$/i.test(norm(k)));
-    pointNames.push(autoNameKey && props[autoNameKey] ? String(props[autoNameKey]) : `P${features.length + 1}`);
+
+    const autoNameKey = Object.keys(props).find((k) => /^(nom|name|matricule|matricules|borne|bornes|id|point|points|libelle|code)$/i.test(normalizeHeaderKey(k)));
+    const ptName = autoNameKey && props[autoNameKey] ? String(props[autoNameKey]) : `P${features.length + 1}`;
+    if (ptCoord) {
+      const gKey = groupByIdx >= 0 ? String(vals[groupByIdx] ?? 'Sans groupe').trim() || 'Sans groupe' : '__all__';
+      let bucket = groupedCoords.get(gKey);
+      if (!bucket) {
+        bucket = { coords: [], pointNames: [] };
+        groupedCoords.set(gKey, bucket);
+      }
+      bucket.coords.push(ptCoord);
+      bucket.pointNames.push(ptName);
+    }
     features.push({ type: 'Feature', geometry, properties: props });
   }
 
-  if (!useWkt && geometryMode === 'polygon' && orderedCoords.length >= 3) {
-    const ring = ensureClosedRing(orderedCoords);
-    return {
-      collection: {
-        type: 'FeatureCollection',
-        features: [
-          {
-            type: 'Feature',
-            geometry: { type: 'Polygon', coordinates: [ring] },
-            properties: {
-              nom: `Polygone (${orderedCoords.length} bornes)`,
-              nb_bornes: orderedCoords.length,
-              bornes: pointNames.slice(0, 20).join(', '),
-            },
-          },
-        ],
-      },
-      columns: headers.filter(Boolean),
-      xColumn: headers[lonIdx] || null,
-      yColumn: headers[latIdx] || null,
-      wktColumn: null,
-      geometryMode: 'polygon',
-      needsColumnMapping: false,
-    };
+  const headerText = `${headers[lonIdx] || ''} ${headers[latIdx] || ''}`;
+  const detectedCoordFormat: ParsedCsvResult['detectedCoordFormat'] =
+    utmHits > 0
+      ? /29\s*n|32629/i.test(headerText)
+        ? 'UTM29N'
+        : 'UTM28N'
+      : dmsHits > 0
+        ? 'DMS'
+        : ddHits > 0
+          ? 'DD'
+          : null;
+  const dmsAxisSwapped = dmsSwapHits > 0;
+
+  if (!useWkt && geometryMode === 'line') {
+    const lineFeatures: ParsedSigFeatureCollection['features'] = [];
+    for (const [gKey, bucket] of groupedCoords.entries()) {
+      if (bucket.coords.length < 2) continue;
+      const label = gKey === '__all__' ? `Tracé (${bucket.coords.length} points)` : gKey;
+      lineFeatures.push({
+        type: 'Feature',
+        geometry: { type: 'LineString', coordinates: bucket.coords },
+        properties: {
+          nom: label,
+          ...(groupByColumn && gKey !== '__all__' ? { [groupByColumn]: gKey } : {}),
+          nb_points: bucket.coords.length,
+          points: bucket.pointNames.slice(0, 20).join(', '),
+        },
+      });
+    }
+    if (lineFeatures.length > 0) {
+      return {
+        collection: { type: 'FeatureCollection', features: lineFeatures },
+        columns: headers.filter(Boolean),
+        xColumn: headers[lonIdx] || null,
+        yColumn: headers[latIdx] || null,
+        wktColumn: null,
+        groupByColumn,
+        geometryMode: 'line',
+        needsColumnMapping: false,
+        detectedCoordFormat,
+        dmsAxisSwapped,
+      };
+    }
+  }
+
+  if (!useWkt && geometryMode === 'polygon') {
+    const polyFeatures: ParsedSigFeatureCollection['features'] = [];
+    for (const [gKey, bucket] of groupedCoords.entries()) {
+      if (bucket.coords.length < 3) continue;
+      const ring = ensureClosedRing(bucket.coords);
+      const label = gKey === '__all__' ? `Polygone (${bucket.coords.length} bornes)` : gKey;
+      polyFeatures.push({
+        type: 'Feature',
+        geometry: { type: 'Polygon', coordinates: [ring] },
+        properties: {
+          nom: label,
+          ...(groupByColumn && gKey !== '__all__' ? { [groupByColumn]: gKey } : {}),
+          nb_bornes: bucket.coords.length,
+          bornes: bucket.pointNames.slice(0, 20).join(', '),
+        },
+      });
+    }
+    if (polyFeatures.length > 0) {
+      return {
+        collection: { type: 'FeatureCollection', features: polyFeatures },
+        columns: headers.filter(Boolean),
+        xColumn: headers[lonIdx] || null,
+        yColumn: headers[latIdx] || null,
+        wktColumn: null,
+        groupByColumn,
+        geometryMode: 'polygon',
+        needsColumnMapping: false,
+        detectedCoordFormat,
+        dmsAxisSwapped,
+      };
+    }
   }
 
   return {
@@ -630,9 +1067,107 @@ function parseCsvText(csvText: string, options: SigCsvOptions = {}): ParsedCsvRe
     xColumn: !useWkt && lonIdx >= 0 ? headers[lonIdx] : null,
     yColumn: !useWkt && latIdx >= 0 ? headers[latIdx] : null,
     wktColumn: useWkt ? headers[wktIdx] : null,
+    groupByColumn,
     geometryMode: 'points',
     needsColumnMapping: false,
+    detectedCoordFormat,
+    dmsAxisSwapped,
   };
+}
+
+function parseCsvText(csvText: string, options: SigCsvOptions = {}): ParsedCsvResult {
+  const lines = csvText.replace(/^\uFEFF/, '').split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length < 2) throw new Error('Le fichier CSV doit contenir un en-tête et au moins une ligne de données.');
+  const headLine = lines[0];
+  const counts = [
+    { d: ';', c: (headLine.match(/;/g) || []).length },
+    { d: ',', c: (headLine.match(/,/g) || []).length },
+    { d: '\t', c: (headLine.match(/\t/g) || []).length },
+    { d: '|', c: (headLine.match(/\|/g) || []).length },
+  ].sort((a, b) => b.c - a.c);
+  const delimiter = counts[0].c > 0 ? counts[0].d : ';';
+
+  const headers = splitCsvLine(headLine, delimiter);
+  const dataRows = lines.slice(1).map((line) => splitCsvLine(line, delimiter));
+  return parseTabularRows(headers, dataRows, options);
+}
+
+function extractGenericJsonArray(raw: any): Record<string, any>[] | null {
+  if (Array.isArray(raw) && raw.length > 0 && raw.every((item) => item && typeof item === 'object' && !Array.isArray(item))) {
+    return raw;
+  }
+  if (raw && typeof raw === 'object') {
+    for (const key of ['data', 'items', 'records', 'rows', 'results', 'points', 'locations']) {
+      const candidate = raw[key];
+      if (Array.isArray(candidate) && candidate.length > 0 && typeof candidate[0] === 'object' && candidate[0] !== null) {
+        return candidate;
+      }
+    }
+  }
+  return null;
+}
+
+function parseGenericJsonObjects(records: Record<string, any>[], options: SigCsvOptions): ParsedCsvResult {
+  const keySet = new Set<string>();
+  for (const r of records.slice(0, 50)) {
+    for (const k of Object.keys(r)) keySet.add(k);
+  }
+  const headers = Array.from(keySet);
+  const rows = records.map((r) => headers.map((h) => r[h]));
+  return parseTabularRows(headers, rows, options);
+}
+
+function parseNdjsonText(
+  text: string,
+  options: SigCsvOptions
+): { collection: ParsedSigFeatureCollection; csvMeta: ParsedCsvResult | null } {
+  const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const geoFeatures: ParsedSigFeatureCollection['features'] = [];
+  const tabularRecords: Record<string, any>[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    let parsed: any;
+    try {
+      parsed = JSON.parse(lines[i]);
+    } catch {
+      continue;
+    }
+    if (!parsed || typeof parsed !== 'object') continue;
+    if (parsed.type === 'Feature' && parsed.geometry) {
+      geoFeatures.push({
+        type: 'Feature',
+        geometry: stripZCoords(parsed.geometry),
+        properties: sanitizeProperties(parsed.properties, geoFeatures.length),
+      });
+    } else if (parsed.type === 'FeatureCollection' && Array.isArray(parsed.features)) {
+      for (const f of parsed.features) {
+        if (f?.geometry) {
+          geoFeatures.push({
+            type: 'Feature',
+            geometry: stripZCoords(f.geometry),
+            properties: sanitizeProperties(f.properties, geoFeatures.length),
+          });
+        }
+      }
+    } else if (parsed.type && (parsed.coordinates || parsed.geometries)) {
+      geoFeatures.push({
+        type: 'Feature',
+        geometry: stripZCoords(parsed),
+        properties: sanitizeProperties({}, geoFeatures.length),
+      });
+    } else {
+      tabularRecords.push(parsed);
+    }
+  }
+
+  if (geoFeatures.length > 0) {
+    return { collection: { type: 'FeatureCollection', features: geoFeatures }, csvMeta: null };
+  }
+  if (tabularRecords.length > 0) {
+    const csvMeta = parseGenericJsonObjects(tabularRecords, options);
+    return { collection: csvMeta.collection, csvMeta };
+  }
+  return { collection: { type: 'FeatureCollection', features: [] }, csvMeta: null };
 }
 
 function sanitizeProperties(raw: Record<string, any> | null | undefined, index: number): Record<string, any> {
@@ -650,10 +1185,42 @@ function sanitizeProperties(raw: Record<string, any> | null | undefined, index: 
   return out;
 }
 
-function detectProjFromPrjText(prjText: string): 'EPSG:4326' | 'EPSG:32628' | null {
-  if (/UTM/i.test(prjText) && /zone\s*28/i.test(prjText)) return 'EPSG:32628';
-  if (/WGS[_\s]?84|GCS_WGS_1984/i.test(prjText)) return 'EPSG:4326';
-  return null;
+function detectProjFromPrjText(prjText: string): { crs: SigKnownCrs | null; customWkt: string | null } {
+  const txt = String(prjText || '').trim();
+  if (!txt) return { crs: null, customWkt: null };
+
+  // 1. Projections UTM 28N / 29N (gère les espaces, underscores et tirets : "UTM_Zone_28N", "UTM zone 28N", "32628", ou méridien central -15 / -9)
+  if (
+    (/UTM/i.test(txt) && /(?:zone[\s_-]*28|\b28N\b)/i.test(txt)) ||
+    /\b32628\b/.test(txt) ||
+    (/Transverse_Mercator/i.test(txt) && /central_meridian["\s,]+-15(?:\.0*)?\b/i.test(txt))
+  ) {
+    return { crs: 'EPSG:32628', customWkt: null };
+  }
+  if (
+    (/UTM/i.test(txt) && /(?:zone[\s_-]*29|\b29N\b)/i.test(txt)) ||
+    /\b32629\b/.test(txt) ||
+    (/Transverse_Mercator/i.test(txt) && /central_meridian["\s,]+-9(?:\.0*)?\b/i.test(txt))
+  ) {
+    return { crs: 'EPSG:32629', customWkt: null };
+  }
+
+  // 2. Web Mercator (EPSG:3857 / 102100 / 3785)
+  if (/Web[\s_-]*Mercator|Pseudo[\s_-]*Mercator|Mercator_Auxiliary_Sphere|\b(?:3857|102100|102113|3785)\b/i.test(txt)) {
+    return { crs: 'EPSG:3857', customWkt: null };
+  }
+
+  // 3. Toute autre projection PROJCS[...] : ne JAMAIS la classer en EPSG:4326 même si elle contient GEOGCS["GCS_WGS_1984"] !
+  if (/^\s*PROJCS\s*\[/i.test(txt) || /\bPROJECTION\s*\[/i.test(txt)) {
+    return { crs: null, customWkt: txt };
+  }
+
+  // 4. SCR géographique pur (GEOGCS WGS 84)
+  if (/WGS[_\s]?84|GCS_WGS_1984|\b4326\b|CRS84/i.test(txt)) {
+    return { crs: 'EPSG:4326', customWkt: null };
+  }
+
+  return { crs: null, customWkt: null };
 }
 
 async function parseShapefileBuffers(
@@ -661,7 +1228,12 @@ async function parseShapefileBuffers(
   dbfBuffer?: Buffer,
   prjBuffer?: Buffer,
   cpgBuffer?: Buffer
-): Promise<{ collection: ParsedSigFeatureCollection; nativeCrs: 'EPSG:4326' | 'EPSG:32628' | null }> {
+): Promise<{
+  collection: ParsedSigFeatureCollection;
+  nativeCrs: SigKnownCrs | null;
+  customPrjWkt: string | null;
+  missingPrj: boolean;
+}> {
   const encoding = dbfBuffer ? detectDbfEncoding(dbfBuffer, cpgBuffer) : 'utf-8';
   const source = await shapefile.open(shpBuffer, dbfBuffer, { encoding });
   const features: ParsedSigFeatureCollection['features'] = [];
@@ -672,76 +1244,161 @@ async function parseShapefileBuffers(
     if (result.value?.geometry) {
       features.push({
         type: 'Feature',
-        geometry: result.value.geometry,
+        geometry: stripZCoords(result.value.geometry),
         properties: sanitizeProperties(result.value.properties, idx),
       });
       idx += 1;
     }
   }
-  const nativeCrs = prjBuffer ? detectProjFromPrjText(prjBuffer.toString('utf8')) : null;
-  return { collection: { type: 'FeatureCollection', features }, nativeCrs };
+  const prjDetected = prjBuffer ? detectProjFromPrjText(prjBuffer.toString('utf8')) : { crs: null, customWkt: null };
+  return {
+    collection: { type: 'FeatureCollection', features },
+    nativeCrs: prjDetected.crs,
+    customPrjWkt: prjDetected.customWkt,
+    missingPrj: !prjBuffer,
+  };
 }
 
 function applyCrsAndSenegalChecks(
   rawCollection: ParsedSigFeatureCollection,
   format: SigSourceFormat,
   baseName: string,
-  nativeCrs: 'EPSG:4326' | 'EPSG:32628' | null,
-  crsChoice: SigCrsChoice
+  nativeCrs: SigKnownCrs | null,
+  crsChoice: SigCrsChoice,
+  manualSwapAxes = false,
+  customPrjWkt: string | null = null,
+  tabularHints?: {
+    isTabular?: boolean;
+    detectedCoordFormat?: 'DD' | 'DMS' | 'UTM28N' | 'UTM29N' | null;
+    dmsAxisSwapped?: boolean;
+  }
 ): { collection: ParsedSigFeatureCollection; meta: SigImportMeta } {
   const warnings: string[] = [];
   const first = getFirstCoord(rawCollection.features[0]?.geometry);
-  let detectedCrs: 'EPSG:4326' | 'EPSG:32628' = nativeCrs || 'EPSG:4326';
+  let detectedCrs: SigKnownCrs =
+    nativeCrs || (tabularHints?.detectedCoordFormat === 'UTM29N' ? 'EPSG:32629' : 'EPSG:4326');
   let crsSource: SigImportMeta['crsSource'] = nativeCrs ? 'native' : 'auto-detected';
   let swappedAxes = false;
+  let axisSwapSuggested = false;
+  let axisSwapReason: string | null = null;
+  let useCustomWkt: string | null = null;
+  const isTabular = Boolean(tabularHints?.isTabular);
 
-  if (!nativeCrs && first) {
+  const isImpossibleDegrees = Boolean(first && (Math.abs(first[0]) > 180 || Math.abs(first[1]) > 90));
+
+  // Vérification par amplitude des coordonnées (obligatoire si pas de nativeCrs OU si nativeCrs=4326 est incohérent avec des coordonnées projetées en mètres)
+  if (first && (!nativeCrs || (nativeCrs === 'EPSG:4326' && isImpossibleDegrees))) {
     const [a, b] = first;
     const isUtmDirect = a >= 150_000 && a <= 900_000 && b >= 1_300_000 && b <= 1_900_000;
     const isUtmSwapped = b >= 150_000 && b <= 900_000 && a >= 1_300_000 && a <= 1_900_000;
-    if (isUtmDirect || isUtmSwapped || Math.abs(a) > 180 || Math.abs(b) > 90) {
-      detectedCrs = 'EPSG:32628';
-      if (isUtmSwapped) swappedAxes = true;
-    } else {
-      detectedCrs = 'EPSG:4326';
-      // Au Sénégal : Latitude ~12.3..16.7 (positive) et Longitude ~-17.6..-11.3 (négative)
-      if (a >= 11 && a <= 17.5 && b >= -18.5 && b <= -10.5) {
-        swappedAxes = true;
+    const isWebMercatorSenegal = a <= -1_000_000 && a >= -2_500_000 && b >= 1_000_000 && b <= 2_200_000;
+
+    if (customPrjWkt && isImpossibleDegrees) {
+      try {
+        const testPt = reprojectGeometry({ type: 'Point', coordinates: [a, b] }, customPrjWkt, 'EPSG:4326');
+        const c = testPt?.coordinates;
+        if (Array.isArray(c) && Number.isFinite(c[0]) && Number.isFinite(c[1]) && Math.abs(c[0]) <= 180 && Math.abs(c[1]) <= 90) {
+          useCustomWkt = customPrjWkt;
+          detectedCrs = 'EPSG:32628';
+          crsSource = 'native';
+        }
+      } catch {
+        // fallback heuristique ci-dessous
+      }
+    }
+
+    if (!useCustomWkt) {
+      if (isWebMercatorSenegal) {
+        detectedCrs = 'EPSG:3857';
+        crsSource = 'auto-detected';
+      } else if (isUtmDirect || isUtmSwapped || isImpossibleDegrees) {
+        detectedCrs = tabularHints?.detectedCoordFormat === 'UTM29N' ? 'EPSG:32629' : 'EPSG:32628';
+        crsSource = 'auto-detected';
+        if (isUtmSwapped && !manualSwapAxes) {
+          if (isTabular) {
+            axisSwapSuggested = true;
+            axisSwapReason = `Inversion X / Y détectée en UTM (Nord ${Math.round(a)} m en X et Est ${Math.round(b)} m en Y).`;
+          } else {
+            swappedAxes = true;
+          }
+        }
+      } else {
+        detectedCrs = 'EPSG:4326';
+        const isDegSwapped =
+          (a >= 11 && a <= 17.5 && b >= -18.5 && b <= -10.5) || Boolean(tabularHints?.dmsAxisSwapped);
+        if (!manualSwapAxes && isDegSwapped) {
+          if (isTabular) {
+            axisSwapSuggested = true;
+            const fmtLabel = tabularHints?.detectedCoordFormat === 'DMS' ? 'DMS' : 'DD (WGS 84)';
+            axisSwapReason = `Inversion X / Y détectée en ${fmtLabel} (Latitude ${a.toFixed(4)}° en X et Longitude ${b.toFixed(4)}° en Y).`;
+          } else {
+            swappedAxes = true;
+          }
+        }
       }
     }
   } else if (first && detectedCrs === 'EPSG:4326') {
     const [a, b] = first;
-    if (a >= 11 && a <= 17.5 && b >= -18.5 && b <= -10.5) {
-      swappedAxes = true;
+    const isDegSwapped =
+      (a >= 11 && a <= 17.5 && b >= -18.5 && b <= -10.5) || Boolean(tabularHints?.dmsAxisSwapped);
+    if (!manualSwapAxes && isDegSwapped) {
+      if (isTabular) {
+        axisSwapSuggested = true;
+        const fmtLabel = tabularHints?.detectedCoordFormat === 'DMS' ? 'DMS' : 'DD (WGS 84)';
+        axisSwapReason = `Inversion X / Y détectée en ${fmtLabel} (Latitude ${a.toFixed(4)}° en X et Longitude ${b.toFixed(4)}° en Y).`;
+      } else {
+        swappedAxes = true;
+      }
     }
   }
 
-  let appliedCrs: 'EPSG:4326' | 'EPSG:32628' = detectedCrs;
-  if (crsChoice === 'EPSG:4326' || crsChoice === 'EPSG:32628') {
+  let appliedCrs: SigKnownCrs = detectedCrs;
+  if (crsChoice !== 'auto') {
     appliedCrs = crsChoice;
     crsSource = 'user-override';
-    if (first && crsChoice === 'EPSG:32628') {
-      swappedAxes = first[1] >= 150_000 && first[1] <= 900_000 && first[0] >= 1_300_000 && first[0] <= 1_900_000;
-    } else if (first && crsChoice === 'EPSG:4326') {
-      swappedAxes = first[0] >= 11 && first[0] <= 17.5 && first[1] >= -18.5 && first[1] <= -10.5;
+    useCustomWkt = null;
+    if (!manualSwapAxes && first && (crsChoice === 'EPSG:32628' || crsChoice === 'EPSG:32629')) {
+      const utmSwap = first[1] >= 150_000 && first[1] <= 900_000 && first[0] >= 1_300_000 && first[0] <= 1_900_000;
+      if (utmSwap) {
+        if (isTabular) {
+          axisSwapSuggested = true;
+          axisSwapReason = `Inversion X / Y détectée en UTM (Nord ${Math.round(first[0])} m en X et Est ${Math.round(first[1])} m en Y).`;
+          swappedAxes = false;
+        } else {
+          swappedAxes = true;
+        }
+      }
+    } else if (!manualSwapAxes && first && crsChoice === 'EPSG:4326') {
+      const degSwap = first[0] >= 11 && first[0] <= 17.5 && first[1] >= -18.5 && first[1] <= -10.5;
+      if (degSwap) {
+        if (isTabular) {
+          axisSwapSuggested = true;
+          axisSwapReason = `Inversion X / Y détectée en DD (Latitude ${first[0].toFixed(4)}° en X et Longitude ${first[1].toFixed(4)}° en Y).`;
+          swappedAxes = false;
+        } else {
+          swappedAxes = true;
+        }
+      }
     }
   }
 
   if (swappedAxes) {
     warnings.push(
-      appliedCrs === 'EPSG:32628'
+      appliedCrs === 'EPSG:32628' || appliedCrs === 'EPSG:32629'
         ? 'Inversion automatique des colonnes UTM détectée et corrigée (Nord/Y placé avant Est/X).'
         : 'Inversion automatique Latitude/Longitude détectée et corrigée (format Google Maps converti en [Lon, Lat]).'
     );
   }
 
+  const sourceProjForReproj = useCustomWkt || appliedCrs;
+
   const transformedFeatures = rawCollection.features.map((f, i) => {
-    let geom = f.geometry;
+    let geom = stripZCoords(f.geometry);
     if (swappedAxes) {
       geom = mapCoords(geom, (pt) => [pt[1], pt[0]]);
     }
-    if (appliedCrs !== 'EPSG:4326') {
-      geom = reprojectGeometry(geom, appliedCrs, 'EPSG:4326');
+    if (sourceProjForReproj !== 'EPSG:4326') {
+      geom = reprojectGeometry(geom, sourceProjForReproj, 'EPSG:4326');
     }
     return {
       type: 'Feature' as const,
@@ -761,11 +1418,15 @@ function applyCrsAndSenegalChecks(
     }
   }
   const outsideSenegal = outOfBoundsCount > 0;
-  if (outsideSenegal) {
+  if (outsideSenegal && !axisSwapSuggested) {
     warnings.push(
       `${outOfBoundsCount} entité(s) sur ${transformedFeatures.length} hors emprise du Sénégal (Lon -17.6 à -11.3, Lat 12.3 à 16.7). Vérifiez le système de coordonnées ou l'ordre des colonnes.`
     );
   }
+
+  const resolvedCoordFormat: SigImportMeta['detectedCoordFormat'] =
+    tabularHints?.detectedCoordFormat ||
+    (appliedCrs === 'EPSG:32628' ? 'UTM28N' : appliedCrs === 'EPSG:32629' ? 'UTM29N' : 'DD');
 
   return {
     collection: { type: 'FeatureCollection', features: transformedFeatures },
@@ -775,7 +1436,11 @@ function applyCrsAndSenegalChecks(
       detectedCrs,
       appliedCrs,
       crsSource,
-      swappedAxes,
+      swappedAxes: swappedAxes || manualSwapAxes,
+      manualSwapAxes,
+      axisSwapSuggested,
+      axisSwapReason,
+      detectedCoordFormat: resolvedCoordFormat,
       outsideSenegal,
       outOfBoundsCount,
       featureCount: transformedFeatures.length,
@@ -785,9 +1450,269 @@ function applyCrsAndSenegalChecks(
   };
 }
 
+interface RawLayerCandidate {
+  layerId: string;
+  name: string;
+  format: SigSourceFormat;
+  nativeCrs: SigKnownCrs | null;
+  customPrjWkt?: string | null;
+  missingPrj?: boolean;
+  collection: ParsedSigFeatureCollection;
+  csvMeta?: ParsedCsvResult | null;
+}
+
+function parseJsonBufferToCandidates(
+  buffer: Buffer,
+  baseName: string,
+  layerPrefix: string,
+  csvOptions: SigCsvOptions
+): RawLayerCandidate[] {
+  const raw = JSON.parse(decodeTextBufferSmart(buffer));
+
+  // 1. TopoJSON
+  if (raw?.type === 'Topology' && raw?.objects && Array.isArray(raw?.arcs)) {
+    const topoLayers = parseTopoJson(raw);
+    return topoLayers.map((tl, idx) => ({
+      layerId: `${layerPrefix}topo:${idx}:${tl.key}`,
+      name: tl.key || `${baseName} (${idx + 1})`,
+      format: 'TOPOJSON' as SigSourceFormat,
+      nativeCrs: 'EPSG:4326',
+      collection: tl.collection,
+    }));
+  }
+
+  // 2. Esri JSON
+  if (isEsriJsonPayload(raw)) {
+    const esri = parseEsriJson(raw);
+    return [
+      {
+        layerId: `${layerPrefix}esri:0`,
+        name: baseName,
+        format: 'ESRIJSON',
+        nativeCrs: esri.nativeCrs,
+        collection: esri.collection,
+      },
+    ];
+  }
+
+  // 3. GeoJSON standard (FeatureCollection / Feature / Geometry)
+  if (raw?.type === 'FeatureCollection' || raw?.type === 'Feature' || (raw?.type && (raw?.coordinates || raw?.geometries))) {
+    const crsName = String(raw?.crs?.properties?.name || '');
+    let nativeCrs: SigKnownCrs | null = null;
+    if (/32628/.test(crsName)) nativeCrs = 'EPSG:32628';
+    else if (/32629/.test(crsName)) nativeCrs = 'EPSG:32629';
+    else if (/3857|102100/.test(crsName)) nativeCrs = 'EPSG:3857';
+    else if (/4326|CRS84/i.test(crsName)) nativeCrs = 'EPSG:4326';
+    const rawFeatures =
+      raw?.type === 'FeatureCollection' && Array.isArray(raw.features)
+        ? raw.features
+        : raw?.type === 'Feature'
+          ? [raw]
+          : [{ type: 'Feature', geometry: raw, properties: {} }];
+    const collection: ParsedSigFeatureCollection = {
+      type: 'FeatureCollection',
+      features: rawFeatures
+        .filter((f: any) => f?.geometry)
+        .map((f: any, i: number) => ({
+          type: 'Feature' as const,
+          geometry: stripZCoords(f.geometry),
+          properties: sanitizeProperties(f.properties, i),
+        })),
+    };
+    return [
+      {
+        layerId: `${layerPrefix}geojson:0`,
+        name: baseName,
+        format: 'GEOJSON',
+        nativeCrs,
+        collection,
+      },
+    ];
+  }
+
+  // 4. JSON générique / API contenant un tableau d'objets avec coordonnées
+  const records = extractGenericJsonArray(raw);
+  if (records) {
+    const csvMeta = parseGenericJsonObjects(records, csvOptions);
+    return [
+      {
+        layerId: `${layerPrefix}json-tab:0`,
+        name: baseName,
+        format: 'GEOJSON',
+        nativeCrs: null,
+        collection: csvMeta.collection,
+        csvMeta,
+      },
+    ];
+  }
+
+  throw new Error('Fichier JSON non reconnu : aucun GeoJSON, TopoJSON, Esri JSON ou tableau de coordonnées détecté.');
+}
+
+function parseXlsxBufferToCandidates(
+  buffer: Buffer,
+  baseName: string,
+  layerPrefix: string,
+  csvOptions: SigCsvOptions
+): RawLayerCandidate[] {
+  const sheets = parseXlsxBuffer(buffer);
+  if (sheets.length === 0) {
+    throw new Error('Aucune feuille exploitable trouvée dans ce fichier Excel (.xlsx).');
+  }
+  const candidates: RawLayerCandidate[] = [];
+  let firstMappingCandidate: RawLayerCandidate | null = null;
+
+  sheets.forEach((sheet, idx) => {
+    if (sheet.rows.length < 2) return;
+    const headers = sheet.rows[0];
+    const dataRows = sheet.rows.slice(1);
+    const parsed = parseTabularRows(headers, dataRows, csvOptions);
+    const sheetName = repairMojibakeString(sheet.name || `${baseName} - Feuille ${idx + 1}`).trim();
+    const cand: RawLayerCandidate = {
+      layerId: `${layerPrefix}xlsx:${idx}:${sheetName}`,
+      name: sheets.length > 1 ? sheetName : baseName,
+      format: 'XLSX',
+      nativeCrs: null,
+      collection: parsed.collection,
+      csvMeta: parsed,
+    };
+    if (!firstMappingCandidate) firstMappingCandidate = cand;
+    if (!parsed.needsColumnMapping && parsed.collection.features.length > 0) {
+      candidates.push(cand);
+    }
+  });
+
+  if (candidates.length === 0 && firstMappingCandidate) {
+    return [firstMappingCandidate];
+  }
+  return candidates;
+}
+
+function splitCadCollectionByCalque(
+  collection: ParsedSigFeatureCollection,
+  baseName: string,
+  format: 'DXF' | 'DWG',
+  layerPrefix: string
+): RawLayerCandidate[] {
+  if (collection.features.length === 0) return [];
+  const groups = new Map<string, ParsedSigFeatureCollection['features']>();
+  for (const f of collection.features) {
+    const rawCalque = f.properties?.calque ?? f.properties?.Layer ?? f.properties?.layer ?? '0';
+    const calque = repairMojibakeString(String(rawCalque || '0').trim()) || '0';
+    const arr = groups.get(calque) || [];
+    arr.push(f);
+    groups.set(calque, arr);
+  }
+  if (groups.size <= 1) {
+    return [
+      {
+        layerId: `${layerPrefix}${format.toLowerCase()}:0`,
+        name: baseName,
+        format,
+        nativeCrs: null,
+        collection,
+      },
+    ];
+  }
+  const out: RawLayerCandidate[] = [];
+  let idx = 0;
+  for (const [calque, feats] of groups.entries()) {
+    out.push({
+      layerId: `${layerPrefix}${format.toLowerCase()}:${idx}:${calque}`,
+      name: `${baseName} - ${calque}`,
+      format,
+      nativeCrs: null,
+      collection: { type: 'FeatureCollection', features: feats },
+    });
+    idx += 1;
+    if (idx >= 30) break;
+  }
+  return out;
+}
+
+function gdalLayersToCandidates(
+  gdalLayers: GdalExtractedLayer[],
+  format: SigSourceFormat,
+  baseName: string,
+  layerPrefix: string
+): RawLayerCandidate[] {
+  const out: RawLayerCandidate[] = [];
+  gdalLayers.forEach((gl, idx) => {
+    const cleanedFeatures = gl.geojson.features
+      .filter((f) => f && f.geometry)
+      .map((f, fIdx) => ({
+        type: 'Feature' as const,
+        geometry: stripZCoords(f.geometry),
+        properties: sanitizeProperties(f.properties, fIdx),
+      }));
+    if (cleanedFeatures.length === 0) return;
+    if (format === 'DXF' || format === 'DWG') {
+      const sub = splitCadCollectionByCalque(
+        { type: 'FeatureCollection', features: cleanedFeatures },
+        gdalLayers.length === 1 ? baseName : repairMojibakeString(gl.name || baseName),
+        format,
+        `${layerPrefix}${idx}-`
+      );
+      out.push(...sub);
+      return;
+    }
+    const detectedFromWkt =
+      !gl.reprojectedToWgs84 && gl.sourceWkt ? detectProjFromPrjText(gl.sourceWkt) : { crs: null, customWkt: null };
+    out.push({
+      layerId: `${layerPrefix}${format.toLowerCase()}:${idx}:${gl.name}`,
+      name: gdalLayers.length === 1 && !gl.name ? baseName : repairMojibakeString(gl.name || baseName),
+      format,
+      nativeCrs: gl.reprojectedToWgs84 ? 'EPSG:4326' : detectedFromWkt.crs,
+      customPrjWkt: detectedFromWkt.customWkt,
+      collection: { type: 'FeatureCollection', features: cleanedFeatures },
+    });
+  });
+  return out;
+}
+
+async function parseDxfBufferSmart(
+  buffer: Buffer,
+  baseName: string,
+  layerPrefix: string
+): Promise<RawLayerCandidate[]> {
+  const nativeCol = parseDxfText(decodeTextBufferSmart(buffer));
+  if (nativeCol.features.length > 0) {
+    return splitCadCollectionByCalque(nativeCol, baseName, 'DXF', layerPrefix);
+  }
+  // Si le DXF utilise des entités avancées (ARC, CIRCLE, SPLINE, 3DPOLYLINE, INSERT), basculer sur GDAL ogr2ogr
+  try {
+    const gdalLayers = await convertVectorWithGdal({
+      files: [{ relativePath: 'input.dxf', buffer }],
+      entryRelativePath: 'input.dxf',
+      defaultLayerName: baseName,
+      assumeNoNativeCrs: true,
+    });
+    return gdalLayersToCandidates(gdalLayers, 'DXF', baseName, layerPrefix);
+  } catch {
+    return [];
+  }
+}
+
+async function parseDwgBufferSmart(
+  buffer: Buffer,
+  baseName: string,
+  layerPrefix: string
+): Promise<RawLayerCandidate[]> {
+  const converted = await convertDwgWithServerTools(buffer, baseName);
+  if (converted.layers && converted.layers.length > 0) {
+    return gdalLayersToCandidates(converted.layers, 'DWG', baseName, layerPrefix);
+  }
+  if (converted.dxfText) {
+    const col = parseDxfText(converted.dxfText);
+    return splitCadCollectionByCalque(col, baseName, 'DWG', layerPrefix);
+  }
+  return [];
+}
+
 /**
- * Parse un fichier SIG (.zip Shapefile, .shp/.dbf/.prj/.cpg, .kml, .kmz, .geojson, .csv, .gpx, .gml, .dxf)
- * avec auto-détection CRS, correction d'inversion Sénégal et validation géographique.
+ * Parse un fichier SIG (.zip multi-couches, .shp/.dbf/.prj/.cpg, .geojson/.json/.topojson/.geojsonl/.ndjson,
+ * .kml/.kmz, .csv/.tsv/.txt/.xlsx, .gpx, .gml, .dxf) avec auto-détection CRS, correction d'inversion Sénégal,
+ * extraction multi-couches et validation géographique.
  */
 export async function parseSigUpload(
   files: {
@@ -804,15 +1729,13 @@ export async function parseSigUpload(
   baseName: string;
   collection: ParsedSigFeatureCollection;
   meta: SigImportMeta;
+  layers: ParsedSigLayer[];
 }> {
-  let format: SigSourceFormat = 'GEOJSON';
   let baseName = 'Couche SIG';
-  let rawCollection: ParsedSigFeatureCollection = { type: 'FeatureCollection', features: [] };
-  let nativeCrs: 'EPSG:4326' | 'EPSG:32628' | null = null;
-  let csvMeta: ParsedCsvResult | null = null;
+  let candidates: RawLayerCandidate[] = [];
+  const ignoredArchiveFiles: string[] = [];
 
   if (files.shp) {
-    format = 'SHP';
     const cleanShpName = normalizeOriginalFilename(files.shp.originalname);
     baseName = cleanShpName.replace(/\.[^.]+$/, '') || 'Couche SHP';
     const parsedShp = await parseShapefileBuffers(
@@ -821,158 +1744,526 @@ export async function parseSigUpload(
       files.prj?.buffer,
       files.cpg?.buffer
     );
-    rawCollection = parsedShp.collection;
-    nativeCrs = parsedShp.nativeCrs;
+    candidates = [
+      {
+        layerId: 'shp:0',
+        name: baseName,
+        format: 'SHP',
+        nativeCrs: parsedShp.nativeCrs,
+        customPrjWkt: parsedShp.customPrjWkt,
+        missingPrj: parsedShp.missingPrj,
+        collection: parsedShp.collection,
+      },
+    ];
   } else {
     const main = files.file;
     if (!main) {
-      throw new Error('Aucun fichier SIG fourni (.zip, .shp, .kml, .kmz, .geojson, .csv, .gpx, .gml ou .dxf).');
+      throw new Error(
+        'Aucun fichier SIG fourni (.zip, .shp, .geojson, .json, .topojson, .ndjson, .kml, .kmz, .csv, .tsv, .xlsx, .gpx, .gml ou .dxf).'
+      );
     }
     const cleanMainName = normalizeOriginalFilename(main.originalname);
     const ext = (cleanMainName.split('.').pop() || '').toLowerCase();
     baseName = cleanMainName.replace(/\.[^.]+$/, '') || 'Couche SIG';
 
-    if (ext === 'dwg') {
-      throw new Error('Le format binaire propriétaire .dwg nécessite une conversion préalable en .dxf (AutoCAD / QGIS) avant import.');
-    }
-    if (ext === 'gpkg' || ext === 'fgb') {
-      throw new Error(`Le format binaire .${ext} n'est pas encore activé sur ce serveur (convertissez-le en .zip Shapefile, .geojson ou .kml depuis QGIS).`);
+    if (ext === 'rar' || ext === '7z') {
+      throw new Error(
+        `Les archives .${ext} ne sont pas activées pour préserver la légèreté de la plateforme (compressez vos couches en .zip).`
+      );
     }
 
-    if (ext === 'kml') {
-      format = 'KML';
-      nativeCrs = 'EPSG:4326';
-      rawCollection = parseKmlText(decodeTextBufferSmart(main.buffer));
+    if (ext === 'gpkg' || ext === 'fgb' || ext === 'sqlite' || ext === 'db' || ext === 'tab' || ext === 'mif') {
+      const formatMap: Record<string, SigSourceFormat> = {
+        gpkg: 'GPKG',
+        fgb: 'FGB',
+        sqlite: 'SPATIALITE',
+        db: 'SPATIALITE',
+        tab: 'MAPINFO',
+        mif: 'MAPINFO',
+      };
+      const fmt = formatMap[ext] || 'GPKG';
+      const gdalLayers = await convertVectorWithGdal({
+        files: [{ relativePath: `input.${ext}`, buffer: main.buffer }],
+        entryRelativePath: `input.${ext}`,
+        defaultLayerName: baseName,
+      });
+      candidates = gdalLayersToCandidates(gdalLayers, fmt, baseName, '');
+    } else if (ext === 'dwg') {
+      candidates = await parseDwgBufferSmart(main.buffer, baseName, '');
+    } else if (ext === 'kml') {
+      candidates = [
+        {
+          layerId: 'kml:0',
+          name: baseName,
+          format: 'KML',
+          nativeCrs: 'EPSG:4326',
+          collection: parseKmlText(decodeTextBufferSmart(main.buffer)),
+        },
+      ];
     } else if (ext === 'kmz') {
-      format = 'KMZ';
-      nativeCrs = 'EPSG:4326';
       const entries = unzipEntries(main.buffer);
-      let kmlBuf: Buffer | undefined;
-      for (const [name, buf] of entries.entries()) {
-        if (/\.kml$/i.test(name)) {
-          kmlBuf = buf;
-          if (/doc\.kml$/i.test(name)) break;
-        }
+      const kmlEntries = Array.from(entries.entries()).filter(
+        ([name]) => /\.kml$/i.test(name) && !/(^|\/)__MACOSX\//i.test(name)
+      );
+      if (kmlEntries.length === 0) {
+        throw new Error("Archive KMZ invalide : aucun fichier .kml trouvé à l'intérieur.");
       }
-      if (!kmlBuf) throw new Error("Archive KMZ invalide : aucun fichier .kml trouvé à l'intérieur.");
-      rawCollection = parseKmlText(decodeTextBufferSmart(kmlBuf));
+      kmlEntries.forEach(([entryName, buf], idx) => {
+        const stem = entryName.split('/').pop()?.replace(/\.kml$/i, '') || baseName;
+        const col = parseKmlText(decodeTextBufferSmart(buf));
+        if (col.features.length > 0) {
+          candidates.push({
+            layerId: `kmz:${idx}:${stem}`,
+            name: kmlEntries.length === 1 ? baseName : stem,
+            format: 'KMZ',
+            nativeCrs: 'EPSG:4326',
+            collection: col,
+          });
+        }
+      });
     } else if (ext === 'zip') {
       const entries = unzipEntries(main.buffer);
-      let shpBuf: Buffer | undefined;
-      let dbfBuf: Buffer | undefined;
-      let prjBuf: Buffer | undefined;
-      let cpgBuf: Buffer | undefined;
-      let kmlBuf: Buffer | undefined;
-      for (const [name, buf] of entries.entries()) {
-        if (/\.shp$/i.test(name) && !shpBuf) shpBuf = buf;
-        else if (/\.dbf$/i.test(name) && !dbfBuf) dbfBuf = buf;
-        else if (/\.prj$/i.test(name) && !prjBuf) prjBuf = buf;
-        else if (/\.cpg$/i.test(name) && !cpgBuf) cpgBuf = buf;
-        else if (/\.kml$/i.test(name) && !kmlBuf) kmlBuf = buf;
+      // Filtrer les fichiers système macOS (__MACOSX, ._)
+      const cleanEntries = Array.from(entries.entries()).filter(
+        ([name]) => !/(^|\/)__MACOSX\//i.test(name) && !/(^|\/)\._/.test(name)
+      );
+
+      // 1. Grouper tous les Shapefiles, dossiers ESRI .gdb et bundles MapInfo (.tab/.mif) par préfixe
+      const shpGroups = new Map<
+        string,
+        { displayName: string; shp?: Buffer; dbf?: Buffer; prj?: Buffer; cpg?: Buffer }
+      >();
+      const gdbDirs = new Map<string, Array<{ relativePath: string; buffer: Buffer }>>();
+      const mapInfoGroups = new Map<
+        string,
+        { entryPath: string; displayName: string; files: Array<{ relativePath: string; buffer: Buffer }> }
+      >();
+      const otherFiles: Array<{ name: string; ext: string; buf: Buffer }> = [];
+
+      for (const [entryPath, buf] of cleanEntries) {
+        const gdbMatch = entryPath.match(/^(.*?\.gdb)\/(.+)$/i);
+        if (gdbMatch) {
+          const gdbRoot = gdbMatch[1];
+          const arr = gdbDirs.get(gdbRoot) || [];
+          arr.push({ relativePath: entryPath, buffer: buf });
+          gdbDirs.set(gdbRoot, arr);
+          continue;
+        }
+
+        const fileExt = (entryPath.split('.').pop() || '').toLowerCase();
+        if (['shp', 'dbf', 'prj', 'cpg'].includes(fileExt)) {
+          const stemKey = entryPath.replace(/\.[^.]+$/, '').toLowerCase();
+          const displayName = entryPath.split('/').pop()?.replace(/\.[^.]+$/, '') || baseName;
+          const grp = shpGroups.get(stemKey) || { displayName };
+          if (fileExt === 'shp') grp.shp = buf;
+          else if (fileExt === 'dbf') grp.dbf = buf;
+          else if (fileExt === 'prj') grp.prj = buf;
+          else if (fileExt === 'cpg') grp.cpg = buf;
+          shpGroups.set(stemKey, grp);
+        } else if (['tab', 'dat', 'id', 'map', 'ind', 'mif', 'mid'].includes(fileExt)) {
+          const stemKey = entryPath.replace(/\.[^.]+$/, '').toLowerCase();
+          const displayName = entryPath.split('/').pop()?.replace(/\.[^.]+$/, '') || baseName;
+          const grp = mapInfoGroups.get(stemKey) || { entryPath: '', displayName, files: [] };
+          grp.files.push({ relativePath: entryPath, buffer: buf });
+          if (fileExt === 'tab' || (fileExt === 'mif' && !grp.entryPath)) {
+            grp.entryPath = entryPath;
+          }
+          mapInfoGroups.set(stemKey, grp);
+        } else if (
+          [
+            'geojson',
+            'json',
+            'topojson',
+            'geojsonl',
+            'ndjson',
+            'jsonl',
+            'kml',
+            'gpx',
+            'gml',
+            'dxf',
+            'dwg',
+            'gpkg',
+            'fgb',
+            'sqlite',
+            'db',
+            'csv',
+            'tsv',
+            'xlsx',
+          ].includes(fileExt)
+        ) {
+          otherFiles.push({ name: entryPath, ext: fileExt, buf });
+        } else if (!['shx', 'sbn', 'sbx', 'qix', 'qpj', 'fix', 'xml', 'qmd', 'sld', 'lyr', 'atx', 'freelist'].includes(fileExt)) {
+          const shortName = repairMojibakeString(entryPath.split('/').pop() || entryPath);
+          if (shortName) ignoredArchiveFiles.push(shortName);
+        }
       }
-      if (shpBuf) {
-        format = 'SHP';
-        const parsedShp = await parseShapefileBuffers(shpBuf, dbfBuf, prjBuf, cpgBuf);
-        rawCollection = parsedShp.collection;
-        nativeCrs = parsedShp.nativeCrs;
-      } else if (kmlBuf) {
-        format = 'KMZ';
-        nativeCrs = 'EPSG:4326';
-        rawCollection = parseKmlText(decodeTextBufferSmart(kmlBuf));
-      } else {
-        throw new Error('Archive ZIP invalide : aucun fichier .shp ni .kml détecté.');
+
+      let layerIdx = 0;
+      let gdalZipError: string | null = null;
+
+      for (const [gdbRoot, gdbFiles] of gdbDirs.entries()) {
+        const gdbName = repairMojibakeString(gdbRoot.split('/').pop()?.replace(/\.gdb$/i, '') || baseName);
+        try {
+          const gdalLayers = await convertVectorWithGdal({
+            files: gdbFiles,
+            entryRelativePath: gdbRoot,
+            defaultLayerName: gdbName,
+          });
+          const sub = gdalLayersToCandidates(gdalLayers, 'GDB', gdbName, `zip-gdb-${layerIdx}-`);
+          candidates.push(...sub);
+          layerIdx += sub.length;
+        } catch (err: any) {
+          gdalZipError = err?.message || null;
+        }
       }
-    } else if (ext === 'geojson' || ext === 'json') {
-      format = 'GEOJSON';
-      const raw = JSON.parse(decodeTextBufferSmart(main.buffer));
-      const crsName = String(raw?.crs?.properties?.name || '');
-      if (/32628/.test(crsName)) nativeCrs = 'EPSG:32628';
-      else if (/4326|CRS84/i.test(crsName)) nativeCrs = 'EPSG:4326';
-      const rawFeatures =
-        raw?.type === 'FeatureCollection' && Array.isArray(raw.features)
-          ? raw.features
-          : raw?.type === 'Feature'
-            ? [raw]
-            : raw?.type && raw?.coordinates
-              ? [{ type: 'Feature', geometry: raw, properties: {} }]
-              : [];
-      rawCollection = {
-        type: 'FeatureCollection',
-        features: rawFeatures
-          .filter((f: any) => f?.geometry)
-          .map((f: any, i: number) => ({
-            type: 'Feature',
-            geometry: f.geometry,
-            properties: sanitizeProperties(f.properties, i),
-          })),
-      };
-    } else if (ext === 'csv' || ext === 'txt') {
-      format = 'CSV';
-      csvMeta = parseCsvText(decodeTextBufferSmart(main.buffer), csvOptions);
-      rawCollection = csvMeta.collection;
+
+      for (const [, grp] of mapInfoGroups.entries()) {
+        if (!grp.entryPath) continue;
+        try {
+          const gdalLayers = await convertVectorWithGdal({
+            files: grp.files,
+            entryRelativePath: grp.entryPath,
+            defaultLayerName: repairMojibakeString(grp.displayName),
+          });
+          const sub = gdalLayersToCandidates(gdalLayers, 'MAPINFO', repairMojibakeString(grp.displayName), `zip-mi-${layerIdx}-`);
+          candidates.push(...sub);
+          layerIdx += sub.length;
+        } catch (err: any) {
+          gdalZipError = err?.message || null;
+        }
+      }
+      for (const [, grp] of shpGroups.entries()) {
+        if (!grp.shp) continue;
+        try {
+          const parsedShp = await parseShapefileBuffers(grp.shp, grp.dbf, grp.prj, grp.cpg);
+          if (parsedShp.collection.features.length > 0) {
+            candidates.push({
+              layerId: `zip-shp:${layerIdx}:${grp.displayName}`,
+              name: repairMojibakeString(grp.displayName),
+              format: 'SHP',
+              nativeCrs: parsedShp.nativeCrs,
+              customPrjWkt: parsedShp.customPrjWkt,
+              missingPrj: parsedShp.missingPrj,
+              collection: parsedShp.collection,
+            });
+            layerIdx += 1;
+          }
+        } catch {
+          // Ignorer un shapefile corrompu si d'autres couches valides existent
+        }
+      }
+
+      for (const item of otherFiles) {
+        const itemBase = repairMojibakeString(item.name.split('/').pop()?.replace(/\.[^.]+$/, '') || `Couche ${layerIdx + 1}`);
+        try {
+          if (item.ext === 'geojson' || item.ext === 'json' || item.ext === 'topojson') {
+            const sub = parseJsonBufferToCandidates(item.buf, itemBase, `zip-${layerIdx}-`, csvOptions);
+            for (const c of sub) {
+              if (c.collection.features.length > 0) {
+                candidates.push(c);
+                layerIdx += 1;
+              }
+            }
+          } else if (item.ext === 'geojsonl' || item.ext === 'ndjson' || item.ext === 'jsonl') {
+            const nd = parseNdjsonText(decodeTextBufferSmart(item.buf), csvOptions);
+            if (nd.collection.features.length > 0) {
+              candidates.push({
+                layerId: `zip-ndjson:${layerIdx}:${itemBase}`,
+                name: itemBase,
+                format: 'NDJSON',
+                nativeCrs: null,
+                collection: nd.collection,
+                csvMeta: nd.csvMeta,
+              });
+              layerIdx += 1;
+            }
+          } else if (item.ext === 'kml') {
+            const col = parseKmlText(decodeTextBufferSmart(item.buf));
+            if (col.features.length > 0) {
+              candidates.push({
+                layerId: `zip-kml:${layerIdx}:${itemBase}`,
+                name: itemBase,
+                format: 'KML',
+                nativeCrs: 'EPSG:4326',
+                collection: col,
+              });
+              layerIdx += 1;
+            }
+          } else if (item.ext === 'gpx') {
+            const col = parseGpxText(decodeTextBufferSmart(item.buf));
+            if (col.features.length > 0) {
+              candidates.push({
+                layerId: `zip-gpx:${layerIdx}:${itemBase}`,
+                name: itemBase,
+                format: 'GPX',
+                nativeCrs: 'EPSG:4326',
+                collection: col,
+              });
+              layerIdx += 1;
+            }
+          } else if (item.ext === 'gml') {
+            const gmlText = decodeTextBufferSmart(item.buf);
+            const col = parseGmlText(gmlText);
+            if (col.features.length > 0) {
+              candidates.push({
+                layerId: `zip-gml:${layerIdx}:${itemBase}`,
+                name: itemBase,
+                format: 'GML',
+                nativeCrs: /32628/.test(gmlText) ? 'EPSG:32628' : /4326/.test(gmlText) ? 'EPSG:4326' : null,
+                collection: col,
+              });
+              layerIdx += 1;
+            }
+          } else if (item.ext === 'dxf') {
+            const sub = await parseDxfBufferSmart(item.buf, itemBase, `zip-${layerIdx}-`);
+            for (const c of sub) {
+              candidates.push(c);
+              layerIdx += 1;
+            }
+          } else if (item.ext === 'dwg') {
+            try {
+              const sub = await parseDwgBufferSmart(item.buf, itemBase, `zip-${layerIdx}-`);
+              for (const c of sub) {
+                candidates.push(c);
+                layerIdx += 1;
+              }
+            } catch (err: any) {
+              gdalZipError = err?.message || null;
+              ignoredArchiveFiles.push(repairMojibakeString(item.name.split('/').pop() || item.name));
+            }
+          } else if (item.ext === 'gpkg' || item.ext === 'fgb' || item.ext === 'sqlite' || item.ext === 'db') {
+            const fmt: SigSourceFormat =
+              item.ext === 'gpkg' ? 'GPKG' : item.ext === 'fgb' ? 'FGB' : 'SPATIALITE';
+            try {
+              const gdalLayers = await convertVectorWithGdal({
+                files: [{ relativePath: `input.${item.ext}`, buffer: item.buf }],
+                entryRelativePath: `input.${item.ext}`,
+                defaultLayerName: itemBase,
+              });
+              const sub = gdalLayersToCandidates(gdalLayers, fmt, itemBase, `zip-${layerIdx}-`);
+              candidates.push(...sub);
+              layerIdx += sub.length;
+            } catch (err: any) {
+              gdalZipError = err?.message || null;
+              ignoredArchiveFiles.push(repairMojibakeString(item.name.split('/').pop() || item.name));
+            }
+          } else if (item.ext === 'csv' || item.ext === 'tsv') {
+            const parsedCsv = parseCsvText(decodeTextBufferSmart(item.buf), csvOptions);
+            if (!parsedCsv.needsColumnMapping && parsedCsv.collection.features.length > 0) {
+              candidates.push({
+                layerId: `zip-csv:${layerIdx}:${itemBase}`,
+                name: itemBase,
+                format: 'CSV',
+                nativeCrs: null,
+                collection: parsedCsv.collection,
+                csvMeta: parsedCsv,
+              });
+              layerIdx += 1;
+            } else {
+              ignoredArchiveFiles.push(repairMojibakeString(item.name.split('/').pop() || item.name));
+            }
+          } else if (item.ext === 'xlsx') {
+            const sub = parseXlsxBufferToCandidates(item.buf, itemBase, `zip-${layerIdx}-`, csvOptions);
+            let addedAny = false;
+            for (const c of sub) {
+              if (!c.csvMeta?.needsColumnMapping && c.collection.features.length > 0) {
+                candidates.push(c);
+                layerIdx += 1;
+                addedAny = true;
+              }
+            }
+            if (!addedAny) {
+              ignoredArchiveFiles.push(repairMojibakeString(item.name.split('/').pop() || item.name));
+            }
+          }
+        } catch {
+          // Ignorer les fichiers non géographiques ou corrompus dans le ZIP sans interrompre la prévisualisation
+          ignoredArchiveFiles.push(repairMojibakeString(item.name.split('/').pop() || item.name));
+        }
+      }
+
+      if (candidates.length === 0) {
+        if (gdalZipError) throw new Error(gdalZipError);
+        throw new Error(
+          'Archive ZIP invalide : aucune couche SIG exploitable (.shp, .gpkg, .gdb, .fgb, .tab, .geojson, .topojson, .kml, .gpx, .dxf, .dwg, .csv ou .xlsx) détectée.'
+        );
+      }
+    } else if (ext === 'geojson' || ext === 'json' || ext === 'topojson') {
+      candidates = parseJsonBufferToCandidates(main.buffer, baseName, '', csvOptions);
+    } else if (ext === 'geojsonl' || ext === 'ndjson' || ext === 'jsonl') {
+      const nd = parseNdjsonText(decodeTextBufferSmart(main.buffer), csvOptions);
+      candidates = [
+        {
+          layerId: 'ndjson:0',
+          name: baseName,
+          format: 'NDJSON',
+          nativeCrs: null,
+          collection: nd.collection,
+          csvMeta: nd.csvMeta,
+        },
+      ];
+    } else if (ext === 'csv' || ext === 'tsv' || ext === 'txt') {
+      const parsedCsv = parseCsvText(decodeTextBufferSmart(main.buffer), csvOptions);
+      candidates = [
+        {
+          layerId: 'csv:0',
+          name: baseName,
+          format: 'CSV',
+          nativeCrs: null,
+          collection: parsedCsv.collection,
+          csvMeta: parsedCsv,
+        },
+      ];
+    } else if (ext === 'xlsx') {
+      candidates = parseXlsxBufferToCandidates(main.buffer, baseName, '', csvOptions);
     } else if (ext === 'gpx') {
-      format = 'GPX';
-      nativeCrs = 'EPSG:4326';
-      rawCollection = parseGpxText(decodeTextBufferSmart(main.buffer));
+      candidates = [
+        {
+          layerId: 'gpx:0',
+          name: baseName,
+          format: 'GPX',
+          nativeCrs: 'EPSG:4326',
+          collection: parseGpxText(decodeTextBufferSmart(main.buffer)),
+        },
+      ];
     } else if (ext === 'gml') {
-      format = 'GML';
       const gmlText = decodeTextBufferSmart(main.buffer);
-      if (/32628/.test(gmlText)) nativeCrs = 'EPSG:32628';
-      else if (/4326/.test(gmlText)) nativeCrs = 'EPSG:4326';
-      rawCollection = parseGmlText(gmlText);
+      candidates = [
+        {
+          layerId: 'gml:0',
+          name: baseName,
+          format: 'GML',
+          nativeCrs: /32628/.test(gmlText) ? 'EPSG:32628' : /4326/.test(gmlText) ? 'EPSG:4326' : null,
+          collection: parseGmlText(gmlText),
+        },
+      ];
     } else if (ext === 'dxf') {
-      format = 'DXF';
-      rawCollection = parseDxfText(decodeTextBufferSmart(main.buffer));
+      candidates = await parseDxfBufferSmart(main.buffer, baseName, '');
     } else {
-      throw new Error('Format non pris en charge. Utilisez .zip (SHP), .shp, .kml, .kmz, .geojson, .csv, .gpx, .gml ou .dxf.');
+      throw new Error(
+        'Format non pris en charge. Utilisez .zip (SHP / GDB / MapInfo / multi-couches), .shp, .gpkg, .fgb, .sqlite, .tab, .mif, .geojson, .json, .topojson, .geojsonl, .ndjson, .kml, .kmz, .csv, .tsv, .xlsx, .gpx, .gml, .dxf ou .dwg.'
+      );
     }
   }
 
-  if (csvMeta?.needsColumnMapping) {
+  // Cas 1 : fichier tabulaire nécessitant la correspondance de colonnes X / Y
+  const singleTabular = candidates.length === 1 ? candidates[0] : null;
+  if (singleTabular?.csvMeta?.needsColumnMapping) {
+    const csvMeta = singleTabular.csvMeta;
     return {
-      format,
+      format: singleTabular.format,
       baseName,
       collection: { type: 'FeatureCollection', features: [] },
+      layers: [],
       meta: {
-        format,
+        format: singleTabular.format,
         baseName,
         detectedCrs: 'EPSG:4326',
-        appliedCrs: crsChoice === 'EPSG:32628' ? 'EPSG:32628' : 'EPSG:4326',
+        appliedCrs: crsChoice !== 'auto' ? crsChoice : 'EPSG:4326',
         crsSource: 'auto-detected',
         swappedAxes: false,
+        manualSwapAxes: Boolean(csvOptions.swapAxes),
         outsideSenegal: false,
         outOfBoundsCount: 0,
         featureCount: 0,
+        layerCount: 0,
         geometryTypes: [],
         warnings: [
-          'Détection automatique impossible pour ce CSV : sélectionnez manuellement les colonnes Champ X et Champ Y ci-dessous.',
+          'Détection automatique impossible pour ce tableau : sélectionnez manuellement les colonnes Champ X et Champ Y ci-dessous.',
         ],
         csvColumns: csvMeta.columns,
         csvXColumn: csvMeta.xColumn,
         csvYColumn: csvMeta.yColumn,
         csvWktColumn: csvMeta.wktColumn,
+        csvGroupByColumn: csvMeta.groupByColumn,
         csvGeometryMode: csvMeta.geometryMode,
         needsColumnMapping: true,
       },
     };
   }
 
-  if (rawCollection.features.length === 0) {
-    if (csvMeta && csvMeta.columns.length > 0) {
+  // Transformer chaque couche candidate et calculer les métadonnées agrégées
+  const processedLayers: ParsedSigLayer[] = [];
+  const allFeatures: ParsedSigFeatureCollection['features'] = [];
+  const allWarnings: string[] = [];
+  const geomTypeSet = new Set<string>();
+  let totalOutOfBounds = 0;
+  let anyMissingPrj = false;
+  let anySwapped = false;
+  let primaryMeta: SigImportMeta | null = null;
+  let primaryCsvMeta: ParsedCsvResult | null = null;
+
+  for (const cand of candidates) {
+    if (cand.collection.features.length === 0) continue;
+    const isTabularCand = Boolean(cand.csvMeta);
+    const { collection, meta } = applyCrsAndSenegalChecks(
+      cand.collection,
+      cand.format,
+      cand.name,
+      cand.nativeCrs,
+      crsChoice,
+      isTabularCand && Boolean(csvOptions.swapAxes),
+      cand.customPrjWkt || null,
+      isTabularCand
+        ? {
+            isTabular: true,
+            detectedCoordFormat: cand.csvMeta?.detectedCoordFormat || null,
+            dmsAxisSwapped: cand.csvMeta?.dmsAxisSwapped || false,
+          }
+        : undefined
+    );
+    const layerWarnings = [...meta.warnings];
+    if (cand.missingPrj) {
+      anyMissingPrj = true;
+      layerWarnings.push(
+        `Fichier .prj absent pour « ${cand.name} » : projection estimée (${meta.appliedCrs}). Vérifiez le SCR si nécessaire.`
+      );
+    }
+    processedLayers.push({
+      layerId: cand.layerId,
+      name: cand.name,
+      format: cand.format,
+      nativeCrs: cand.nativeCrs,
+      appliedCrs: meta.appliedCrs,
+      missingPrj: cand.missingPrj,
+      featureCount: collection.features.length,
+      geometryTypes: meta.geometryTypes,
+      warnings: layerWarnings,
+      collection,
+    });
+    allFeatures.push(...collection.features);
+    totalOutOfBounds += meta.outOfBoundsCount;
+    if (meta.swappedAxes) anySwapped = true;
+    meta.geometryTypes.forEach((t) => geomTypeSet.add(t));
+    layerWarnings.forEach((w) => {
+      if (!allWarnings.includes(w)) allWarnings.push(w);
+    });
+    if (!primaryMeta) {
+      primaryMeta = meta;
+      primaryCsvMeta = cand.csvMeta || null;
+    }
+  }
+
+  if (allFeatures.length === 0) {
+    if (singleTabular?.csvMeta && singleTabular.csvMeta.columns.length > 0) {
+      const csvMeta = singleTabular.csvMeta;
       return {
-        format,
+        format: singleTabular.format,
         baseName,
         collection: { type: 'FeatureCollection', features: [] },
+        layers: [],
         meta: {
-          format,
+          format: singleTabular.format,
           baseName,
           detectedCrs: 'EPSG:4326',
-          appliedCrs: crsChoice === 'EPSG:32628' ? 'EPSG:32628' : 'EPSG:4326',
+          appliedCrs: crsChoice !== 'auto' ? crsChoice : 'EPSG:4326',
           crsSource: 'auto-detected',
           swappedAxes: false,
+          manualSwapAxes: Boolean(csvOptions.swapAxes),
           outsideSenegal: false,
           outOfBoundsCount: 0,
           featureCount: 0,
+          layerCount: 0,
           geometryTypes: [],
           warnings: [
             'Aucune coordonnée numérique valide trouvée dans les colonnes choisies. Vérifiez Champ X et Champ Y ci-dessous.',
@@ -981,6 +2272,7 @@ export async function parseSigUpload(
           csvXColumn: csvMeta.xColumn,
           csvYColumn: csvMeta.yColumn,
           csvWktColumn: csvMeta.wktColumn,
+          csvGroupByColumn: csvMeta.groupByColumn,
           csvGeometryMode: csvMeta.geometryMode,
           needsColumnMapping: true,
         },
@@ -989,14 +2281,52 @@ export async function parseSigUpload(
     throw new Error('Aucune géométrie exploitable trouvée dans ce fichier.');
   }
 
-  const { collection, meta } = applyCrsAndSenegalChecks(rawCollection, format, baseName, nativeCrs, crsChoice);
-  if (csvMeta) {
-    meta.csvColumns = csvMeta.columns;
-    meta.csvXColumn = csvMeta.xColumn;
-    meta.csvYColumn = csvMeta.yColumn;
-    meta.csvWktColumn = csvMeta.wktColumn;
-    meta.csvGeometryMode = csvMeta.geometryMode;
-    meta.needsColumnMapping = false;
+  const uniqueIgnored = Array.from(new Set(ignoredArchiveFiles));
+  if (uniqueIgnored.length > 0) {
+    const sample = uniqueIgnored.slice(0, 4).join(', ');
+    const more = uniqueIgnored.length > 4 ? ` (+${uniqueIgnored.length - 4})` : '';
+    allWarnings.push(
+      `${uniqueIgnored.length} fichier(s) non-SIG ou non pris en charge ignoré(s) dans l'archive : ${sample}${more}.`
+    );
   }
-  return { format, baseName, collection, meta };
+
+  const finalFormat: SigSourceFormat = processedLayers[0]?.format || 'GEOJSON';
+  const finalMeta: SigImportMeta = {
+    format: finalFormat,
+    baseName,
+    detectedCrs: primaryMeta?.detectedCrs || 'EPSG:4326',
+    appliedCrs: primaryMeta?.appliedCrs || 'EPSG:4326',
+    crsSource: primaryMeta?.crsSource || 'auto-detected',
+    swappedAxes: anySwapped,
+    manualSwapAxes: Boolean(csvOptions.swapAxes),
+    axisSwapSuggested: Boolean(primaryMeta?.axisSwapSuggested),
+    axisSwapReason: primaryMeta?.axisSwapReason || null,
+    detectedCoordFormat: primaryMeta?.detectedCoordFormat || null,
+    ignoredArchiveFiles: uniqueIgnored.length > 0 ? uniqueIgnored : undefined,
+    outsideSenegal: totalOutOfBounds > 0,
+    outOfBoundsCount: totalOutOfBounds,
+    featureCount: allFeatures.length,
+    layerCount: processedLayers.length,
+    missingPrj: anyMissingPrj,
+    geometryTypes: Array.from(geomTypeSet),
+    warnings: allWarnings,
+  };
+
+  if (primaryCsvMeta) {
+    finalMeta.csvColumns = primaryCsvMeta.columns;
+    finalMeta.csvXColumn = primaryCsvMeta.xColumn;
+    finalMeta.csvYColumn = primaryCsvMeta.yColumn;
+    finalMeta.csvWktColumn = primaryCsvMeta.wktColumn;
+    finalMeta.csvGroupByColumn = primaryCsvMeta.groupByColumn;
+    finalMeta.csvGeometryMode = primaryCsvMeta.geometryMode;
+    finalMeta.needsColumnMapping = false;
+  }
+
+  return {
+    format: finalFormat,
+    baseName,
+    collection: { type: 'FeatureCollection', features: allFeatures },
+    meta: finalMeta,
+    layers: processedLayers,
+  };
 }

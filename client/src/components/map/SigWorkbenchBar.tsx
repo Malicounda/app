@@ -1,5 +1,6 @@
 import proj4 from 'proj4';
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDown,
   ArrowUp,
@@ -8,10 +9,8 @@ import {
   CheckSquare,
   ChevronDown,
   Clock,
-  Compass,
   Crosshair,
   Download,
-  FileUp,
   GripHorizontal,
   GripVertical,
   Layers,
@@ -39,9 +38,11 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { useToast } from '@/hooks/use-toast';
 import { saveSigLayerToDisk, type SigExportFormat } from '@/lib/sigExport';
+import { exportArrayToCsv, exportMultiSheetXlsx } from '@/utils/export';
 import { resolveApiUrl } from '@/utils/environment';
 import { repairMojibakeText } from '../../../../shared/textEncoding';
 import { MapComposerDialog, type ComposerBasemapId, type ComposerLegendEntry } from './MapComposerDialog';
+import { SigImportPreviewDialog } from './SigImportPreviewDialog';
 
 export type SigFillPattern = 'solid' | 'outline' | 'hatch' | 'cross' | 'dots' | 'vegetation';
 export type SigPointSymbol = 'dot' | 'pin' | 'target' | 'diamond' | 'triangle' | 'star';
@@ -87,11 +88,15 @@ export interface SigDrawSession {
   color: string;
 }
 
-type SpatialOp = 'intersection' | 'clip' | 'difference' | 'merge';
+type SpatialOp = 'intersection' | 'clip' | 'difference' | 'merge' | 'vertices';
 
 interface SigWorkbenchBarProps {
   workLayers: SigWorkLayer[];
   onWorkLayersChange: (layers: SigWorkLayer[]) => void;
+  drawerOpen?: boolean;
+  onDrawerOpenChange?: (open: boolean) => void;
+  drawerMinimized?: boolean;
+  onDrawerMinimizedChange?: (minimized: boolean) => void;
   onFocusLocation: (lat: number, lon: number, label: string, zoom?: number) => void;
   onZoomToLayer?: (layer: SigWorkLayer) => void;
   sigHighlight?: SigHighlightState | null;
@@ -116,6 +121,7 @@ const OP_LABELS: Record<SpatialOp, string> = {
   clip: 'Couper',
   difference: 'Différence',
   merge: 'Fusion',
+  vertices: 'Extraire sommets',
 };
 
 const OP_DESCRIPTIONS: Record<SpatialOp, string> = {
@@ -123,6 +129,7 @@ const OP_DESCRIPTIONS: Record<SpatialOp, string> = {
   clip: 'Découpe la source selon le contour de la cible',
   difference: 'Zones où les couches ne se touchent pas',
   merge: 'Réunit 2 couches ou plus en une seule',
+  vertices: 'Extrait les sommets (bornes X/Y) d’une ou plusieurs couches',
 };
 
 const FILL_PATTERNS: Array<{ id: SigFillPattern; label: string }> = [
@@ -444,6 +451,57 @@ function getAuthHeaders(): Record<string, string> {
 const PROJ_UTM28N = '+proj=utm +zone=28 +datum=WGS84 +units=m +no_defs';
 const PROJ_WGS84 = 'EPSG:4326';
 
+function formatCoordDms(value: number, axis: 'lat' | 'lon'): string {
+  const hemi = axis === 'lat' ? (value >= 0 ? 'N' : 'S') : value < 0 ? 'W' : 'E';
+  const abs = Math.abs(value);
+  const deg = Math.floor(abs);
+  const minFloat = (abs - deg) * 60;
+  const min = Math.floor(minFloat);
+  const sec = ((minFloat - min) * 60).toFixed(1);
+  return `${deg}°${String(min).padStart(2, '0')}'${sec}"${hemi}`;
+}
+
+function extractVerticesFromGeometry(geom: GeoJSON.Geometry | null | undefined, dedupeClosing = true): Array<[number, number]> {
+  if (!geom) return [];
+  const out: Array<[number, number]> = [];
+  const pushRing = (ring: number[][], isRing: boolean) => {
+    const len = isRing && dedupeClosing && ring.length > 1 && ring[0][0] === ring[ring.length - 1][0] && ring[0][1] === ring[ring.length - 1][1]
+      ? ring.length - 1
+      : ring.length;
+    for (let i = 0; i < len; i++) {
+      const pt = ring[i];
+      if (Array.isArray(pt) && pt.length >= 2 && Number.isFinite(pt[0]) && Number.isFinite(pt[1])) {
+        out.push([Number(pt[0]), Number(pt[1])]);
+      }
+    }
+  };
+
+  switch (geom.type) {
+    case 'Point':
+      if (geom.coordinates.length >= 2) out.push([Number(geom.coordinates[0]), Number(geom.coordinates[1])]);
+      break;
+    case 'MultiPoint':
+      pushRing(geom.coordinates, false);
+      break;
+    case 'LineString':
+      pushRing(geom.coordinates, false);
+      break;
+    case 'MultiLineString':
+      geom.coordinates.forEach((line) => pushRing(line, false));
+      break;
+    case 'Polygon':
+      geom.coordinates.forEach((ring) => pushRing(ring, true));
+      break;
+    case 'MultiPolygon':
+      geom.coordinates.forEach((poly) => poly.forEach((ring) => pushRing(ring, true)));
+      break;
+    case 'GeometryCollection':
+      geom.geometries.forEach((g) => out.push(...extractVerticesFromGeometry(g, dedupeClosing)));
+      break;
+  }
+  return out;
+}
+
 /**
  * Parse intuitivement une paire de coordonnées GPS en :
  * - DMS : 14°44'17.6"N 16°59'48.2"W (ou O/E/S, virgule ou point)
@@ -610,9 +668,24 @@ const QgisRemoveLayerIcon: React.FC<{ className?: string }> = ({ className = 'w-
   </svg>
 );
 
+/** Icône cartographique "Exporter la carte / Mise en page image et PDF" */
+const QgisMapExportIcon: React.FC<{ className?: string }> = ({ className = 'w-4 h-4' }) => (
+  <svg viewBox="0 0 20 20" fill="none" className={className} aria-hidden="true">
+    <rect x="2.2" y="2.8" width="13.6" height="12.2" rx="1.6" fill="#f8fafc" stroke="#334155" strokeWidth="1.35" />
+    <circle cx="6.2" cy="6.6" r="1.45" fill="#f59e0b" />
+    <path d="M3.4 13.5L7.1 9.6L9.9 12.2L12.2 10.1L14.6 13.5H3.4Z" fill="#10b981" stroke="#0b5d3f" strokeWidth="0.9" strokeLinejoin="round" />
+    <circle cx="15.2" cy="14.7" r="3.9" fill="#0b5d3f" stroke="#ffffff" strokeWidth="1.1" />
+    <path d="M15.2 12.8V16.4M13.6 15L15.2 16.6L16.8 15" stroke="#ffffff" strokeWidth="1.35" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
 export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
   workLayers,
   onWorkLayersChange,
+  drawerOpen: controlledDrawerOpen,
+  onDrawerOpenChange,
+  drawerMinimized: controlledDrawerMinimized,
+  onDrawerMinimizedChange,
   onFocusLocation,
   onZoomToLayer,
   sigHighlight = null,
@@ -637,9 +710,23 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
   const [detectedCoordMode, setDetectedCoordMode] = useState<'DMS' | 'DD' | 'UTM 28N' | null>(null);
   const lastFocusedRef = useRef<string>('');
 
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerMinimized, setDrawerMinimized] = useState(false);
+  const [internalDrawerOpen, setInternalDrawerOpen] = useState(false);
+  const [internalDrawerMinimized, setInternalDrawerMinimized] = useState(false);
+  const drawerOpen = controlledDrawerOpen !== undefined ? controlledDrawerOpen : internalDrawerOpen;
+  const setDrawerOpen = (val: boolean | ((prev: boolean) => boolean)) => {
+    const next = typeof val === 'function' ? val(drawerOpen) : val;
+    if (onDrawerOpenChange) onDrawerOpenChange(next);
+    else setInternalDrawerOpen(next);
+  };
+  const drawerMinimized = controlledDrawerMinimized !== undefined ? controlledDrawerMinimized : internalDrawerMinimized;
+  const setDrawerMinimized = (val: boolean | ((prev: boolean) => boolean)) => {
+    const next = typeof val === 'function' ? val(drawerMinimized) : val;
+    if (onDrawerMinimizedChange) onDrawerMinimizedChange(next);
+    else setInternalDrawerMinimized(next);
+  };
   const [drawerPos, setDrawerPos] = useState<{ left: number; top: number } | null>(null);
+  const [scaleDockHost, setScaleDockHost] = useState<HTMLDivElement | null>(null);
+  const barAnchorRef = useRef<HTMLSpanElement | null>(null);
 
   useEffect(() => {
     const onCloseSigPanel = (event: Event) => {
@@ -675,26 +762,22 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
   const [mergeSelectedKeys, setMergeSelectedKeys] = useState<string[]>([]);
   const [mergeDissolve, setMergeDissolve] = useState<boolean>(false);
   const [diffSymmetric, setDiffSymmetric] = useState<boolean>(true);
+  const [verticesSelectedIds, setVerticesSelectedIds] = useState<number[]>([]);
+  const [verticesDedupe, setVerticesDedupe] = useState<boolean>(true);
+  const [verticesPrefix, setVerticesPrefix] = useState<string>('B');
+  const [attrExportMenuOpen, setAttrExportMenuOpen] = useState<boolean>(false);
+  const attrExportMenuRef = useRef<HTMLDivElement | null>(null);
   const [draggedLayerId, setDraggedLayerId] = useState<number | null>(null);
   const [dragOverLayerId, setDragOverLayerId] = useState<number | null>(null);
+  const [renamingLayerId, setRenamingLayerId] = useState<number | null>(null);
+  const [renamingLayerDraft, setRenamingLayerDraft] = useState<string>('');
   const [modalResultName, setModalResultName] = useState('');
   const [modalOutputColor, setModalOutputColor] = useState('#e11d48');
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisResult, setAnalysisResult] = useState<any | null>(null);
 
-  // Import modal state
+  // Modale d'import et prévisualisation SIG 2D
   const [importOpen, setImportOpen] = useState(false);
-  const [pendingFiles, setPendingFiles] = useState<File[]>([]);
-  const [importCrs, setImportCrs] = useState<'auto' | 'EPSG:4326' | 'EPSG:32628'>('auto');
-  const [importCustomName, setImportCustomName] = useState('');
-  const [importColor, setImportColor] = useState('#0b5d3f');
-  const [importXCol, setImportXCol] = useState('');
-  const [importYCol, setImportYCol] = useState('');
-  const [importCsvGeomMode, setImportCsvGeomMode] = useState<'points' | 'polygon'>('points');
-  const [importPreviewMeta, setImportPreviewMeta] = useState<any | null>(null);
-  const [importPreviewError, setImportPreviewError] = useState<string | null>(null);
-  const [previewing, setPreviewing] = useState(false);
-  const [uploading, setUploading] = useState(false);
 
   // Modale "Enregistrer la couche sous..."
   const [saveAsOpen, setSaveAsOpen] = useState(false);
@@ -783,9 +866,9 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
     }
   }, [sigHighlight]);
 
-  // Fermer le menu déroulant Outils spatiaux ou Dessin au clic extérieur
+  // Fermer le menu déroulant Outils spatiaux, Dessin ou Export Table au clic extérieur
   useEffect(() => {
-    if (!toolsMenuOpen && !drawMenuOpen) return;
+    if (!toolsMenuOpen && !drawMenuOpen && !attrExportMenuOpen) return;
     const onDocClick = (e: MouseEvent) => {
       if (toolsMenuOpen && toolsMenuRef.current && !toolsMenuRef.current.contains(e.target as Node)) {
         setToolsMenuOpen(false);
@@ -793,10 +876,13 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
       if (drawMenuOpen && drawMenuRef.current && !drawMenuRef.current.contains(e.target as Node)) {
         setDrawMenuOpen(false);
       }
+      if (attrExportMenuOpen && attrExportMenuRef.current && !attrExportMenuRef.current.contains(e.target as Node)) {
+        setAttrExportMenuOpen(false);
+      }
     };
     document.addEventListener('mousedown', onDocClick);
     return () => document.removeEventListener('mousedown', onDocClick);
-  }, [toolsMenuOpen, drawMenuOpen]);
+  }, [toolsMenuOpen, drawMenuOpen, attrExportMenuOpen]);
 
   // Raccourcis clavier pendant le dessin (Échap annule, Ctrl+Z annule le dernier point)
   useEffect(() => {
@@ -1208,6 +1294,69 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
     };
   }, [drawerOpen, drawerMinimized, drawerPos, leftReservePx, rightReservePx, workLayers.length, analysisResult, onAvoidRectChange]);
 
+  // Attacher le bloc GPS (DD / DMS / UTM) directement à gauche de l'échelle/attribution Leaflet en bas à droite
+  useEffect(() => {
+    let createdHost: HTMLDivElement | null = null;
+    let observer: MutationObserver | null = null;
+    let retryTimer: number | null = null;
+
+    const stopLeafletEvent = (ev: Event) => {
+      ev.stopPropagation();
+    };
+
+    const tryAttach = (): boolean => {
+      const scopeRoot = barAnchorRef.current?.parentElement || document;
+      const bottomRight = scopeRoot.querySelector('.leaflet-bottom.leaflet-right') as HTMLElement | null;
+      if (!bottomRight) return false;
+      if (createdHost && createdHost.parentElement === bottomRight) return true;
+
+      const host = document.createElement('div');
+      host.className = 'leaflet-control scodi-gps-scale-control';
+      host.addEventListener('mousedown', stopLeafletEvent);
+      host.addEventListener('pointerdown', stopLeafletEvent);
+      host.addEventListener('click', stopLeafletEvent);
+      host.addEventListener('dblclick', stopLeafletEvent);
+      host.addEventListener('wheel', stopLeafletEvent, { passive: true });
+      bottomRight.insertBefore(host, bottomRight.firstChild);
+      createdHost = host;
+      setScaleDockHost(host);
+      return true;
+    };
+
+    if (!tryAttach()) {
+      const scopeRoot = barAnchorRef.current?.parentElement || document.body;
+      if (typeof MutationObserver !== 'undefined') {
+        observer = new MutationObserver(() => {
+          if (tryAttach()) {
+            observer?.disconnect();
+            observer = null;
+          }
+        });
+        observer.observe(scopeRoot, { childList: true, subtree: true });
+      }
+      retryTimer = window.setInterval(() => {
+        if (tryAttach() && retryTimer !== null) {
+          window.clearInterval(retryTimer);
+          retryTimer = null;
+        }
+      }, 250);
+    }
+
+    return () => {
+      observer?.disconnect();
+      if (retryTimer !== null) window.clearInterval(retryTimer);
+      if (createdHost) {
+        createdHost.removeEventListener('mousedown', stopLeafletEvent);
+        createdHost.removeEventListener('pointerdown', stopLeafletEvent);
+        createdHost.removeEventListener('click', stopLeafletEvent);
+        createdHost.removeEventListener('dblclick', stopLeafletEvent);
+        createdHost.removeEventListener('wheel', stopLeafletEvent);
+        createdHost.remove();
+      }
+      setScaleDockHost(null);
+    };
+  }, []);
+
   // Ciblage GPS intuitif en temps réel (DMS, DD ou UTM 28N)
   useEffect(() => {
     if (!searchOpen) {
@@ -1242,138 +1391,62 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
     e.preventDefault();
     const origLeft = panel.offsetLeft;
     const origTop = panel.offsetTop;
+    const maxLeft = Math.max(8, parent.clientWidth - panel.offsetWidth - Math.max(8, rightReservePx));
+    const maxTop = Math.max(8, parent.clientHeight - panel.offsetHeight - 8);
+    let finalLeft = origLeft;
+    let finalTop = origTop;
+    let moved = false;
+
     dragStateRef.current = { startX: e.clientX, startY: e.clientY, origLeft, origTop };
+    panel.style.transition = 'none';
+    panel.style.willChange = 'transform';
+
     const onMove = (ev: PointerEvent) => {
       const ds = dragStateRef.current;
       if (!ds) return;
-      const maxLeft = Math.max(8, parent.clientWidth - panel.offsetWidth - Math.max(8, rightReservePx));
-      const maxTop = Math.max(8, parent.clientHeight - panel.offsetHeight - 8);
-      const nextLeft = Math.min(maxLeft, Math.max(8, ds.origLeft + (ev.clientX - ds.startX)));
-      const nextTop = Math.min(maxTop, Math.max(8, ds.origTop + (ev.clientY - ds.startY)));
-      setDrawerPos({ left: nextLeft, top: nextTop });
+      finalLeft = Math.round(Math.min(maxLeft, Math.max(8, ds.origLeft + (ev.clientX - ds.startX))));
+      finalTop = Math.round(Math.min(maxTop, Math.max(8, ds.origTop + (ev.clientY - ds.startY))));
+      moved = true;
+      panel.style.transform = `translate3d(${finalLeft - origLeft}px, ${finalTop - origTop}px, 0)`;
     };
+
     const onUp = () => {
       dragStateRef.current = null;
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      panel.style.transform = '';
+      panel.style.willChange = '';
+      if (moved) {
+        panel.style.left = `${finalLeft}px`;
+        panel.style.top = `${finalTop}px`;
+        setDrawerPos({ left: finalLeft, top: finalTop });
+      }
+      window.requestAnimationFrame(() => {
+        if (panel) panel.style.transition = '';
+      });
     };
+
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
-  const buildSigFormData = (
-    files: File[],
-    crs: string,
-    opts?: { customName?: string; color?: string; xColumn?: string; yColumn?: string; geometryMode?: 'points' | 'polygon' }
-  ) => {
-    const fd = new FormData();
-    if (files.length === 1) {
-      const ext = (files[0].name.split('.').pop() || '').toLowerCase();
-      if (ext === 'shp') fd.append('shp', files[0]);
-      else fd.append('file', files[0]);
-    } else {
-      for (const f of files) {
-        const ext = (f.name.split('.').pop() || '').toLowerCase();
-        if (['shp', 'dbf', 'prj', 'cpg'].includes(ext)) fd.append(ext, f);
-        else fd.append('file', f);
+  const handleSigLayersImported = (createdLayers: SigWorkLayer[]) => {
+    if (createdLayers.length === 0) return;
+    const styledLayers = createdLayers.map((layer) => {
+      if (Number(layer.fillOpacity) === 0) {
+        saveLayerPatternLocal(layer.id, 'outline');
+        return { ...layer, fillPattern: 'outline' as SigFillPattern };
       }
-    }
-    fd.append('crs', crs);
-    if (opts?.customName?.trim()) fd.append('name', opts.customName.trim());
-    if (opts?.color) fd.append('color', opts.color);
-    if (opts?.xColumn) fd.append('xColumn', opts.xColumn);
-    if (opts?.yColumn) fd.append('yColumn', opts.yColumn);
-    if (opts?.geometryMode) fd.append('geometryMode', opts.geometryMode);
-    return fd;
-  };
-
-  const previewSigFiles = async (
-    files: File[],
-    crs: 'auto' | 'EPSG:4326' | 'EPSG:32628',
-    csvOpts?: { xColumn?: string; yColumn?: string; geometryMode?: 'points' | 'polygon' }
-  ) => {
-    if (files.length === 0) return;
-    setPreviewing(true);
-    setImportPreviewError(null);
-    try {
-      const res = await fetch(resolveApiUrl('/api/sig-workbench/preview'), {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        credentials: 'include',
-        body: buildSigFormData(files, crs, csvOpts),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok) {
-        setImportPreviewMeta(null);
-        setImportPreviewError(json?.message || 'Fichier SIG non reconnu.');
-        return;
-      }
-      const meta = json.meta || null;
-      const localMainFile = files.find((f) => /\.shp$/i.test(f.name)) || files[0];
-      const localBaseName = localMainFile ? localMainFile.name.replace(/\.[^.]+$/, '').normalize('NFC') : '';
-      const cleanBaseName = localBaseName || (meta?.baseName ? repairMojibakeText(meta.baseName) : '');
-      setImportPreviewMeta(meta ? { ...meta, baseName: cleanBaseName } : null);
-      setImportCustomName((prev) => prev || cleanBaseName);
-      if (meta?.format === 'CSV') {
-        if (!csvOpts?.xColumn && meta.csvXColumn) setImportXCol(meta.csvXColumn);
-        if (!csvOpts?.yColumn && meta.csvYColumn) setImportYCol(meta.csvYColumn);
-      }
-    } catch {
-      setImportPreviewMeta(null);
-      setImportPreviewError("Impossible d'analyser ce fichier.");
-    } finally {
-      setPreviewing(false);
-    }
-  };
-
-  const handleConfirmImport = async () => {
-    if (pendingFiles.length === 0) return;
-    setUploading(true);
-    try {
-      const res = await fetch(resolveApiUrl('/api/sig-workbench/import'), {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        credentials: 'include',
-        body: buildSigFormData(pendingFiles, importCrs, {
-          customName: importCustomName,
-          color: importColor,
-          xColumn: importXCol || undefined,
-          yColumn: importYCol || undefined,
-          geometryMode: importCsvGeomMode,
-        }),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok) {
-        setImportPreviewError(json?.message || 'Import SIG échoué.');
-        toast({ title: 'Import SIG échoué', description: json?.message || 'Fichier non reconnu.', variant: 'destructive' });
-        return;
-      }
-      const createdRaw: SigWorkLayer = json.layer;
-      const created: SigWorkLayer = {
-        ...createdRaw,
-        name: repairMojibakeText(createdRaw.name),
-      };
-      const nextList = [created, ...workLayersRef.current];
-      workLayersRef.current = nextList;
-      onWorkLayersChange(nextList);
-      setSelectedLayerId(created.id);
-      setImportOpen(false);
-      setPendingFiles([]);
-      setImportPreviewMeta(null);
-      setImportCustomName('');
-      setImportXCol('');
-      setImportYCol('');
-      setImportCsvGeomMode('points');
-      setDrawerOpen(true);
-      toast({
-        title: json.meta?.outsideSenegal ? 'Couche importée (hors emprise Sénégal)' : 'Couche importée',
-        description: `${created.name} (${created.surfaceHa.toLocaleString('fr-FR')} ha - ${created.perimeterKm.toLocaleString('fr-FR')} km)`,
-      });
-    } catch {
-      toast({ title: 'Erreur réseau', description: "Impossible d'importer ce fichier.", variant: 'destructive' });
-    } finally {
-      setUploading(false);
-    }
+      return layer;
+    });
+    const nextList = [...styledLayers, ...workLayersRef.current];
+    workLayersRef.current = nextList;
+    onWorkLayersChange(nextList);
+    setSelectedLayerId(styledLayers[0].id);
+    setDrawerOpen(true);
+    onZoomToLayer?.(styledLayers[0]);
   };
 
   const patchLayer = async (layer: SigWorkLayer, patch: Partial<SigWorkLayer>) => {
@@ -1531,6 +1604,24 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
     }
   };
 
+  const startLayerRename = (layer: SigWorkLayer) => {
+    setRenamingLayerId(layer.id);
+    setRenamingLayerDraft(layer.name);
+  };
+
+  const commitLayerRename = (layer: SigWorkLayer) => {
+    const trimmed = renamingLayerDraft.trim().slice(0, 120);
+    setRenamingLayerId(null);
+    setRenamingLayerDraft('');
+    if (!trimmed || trimmed === layer.name) return;
+    void patchLayer(layer, { name: trimmed });
+  };
+
+  const cancelLayerRename = () => {
+    setRenamingLayerId(null);
+    setRenamingLayerDraft('');
+  };
+
   const deleteLayer = async (layer: SigWorkLayer) => {
     if (!layer.isTemporary) {
       const res = await fetch(resolveApiUrl(`/api/sig-workbench/layers/${layer.id}`), {
@@ -1666,6 +1757,16 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
         .replace(/^_|_$/g, '')
         .slice(0, 26);
 
+    if (op === 'vertices') {
+      setVerticesSelectedIds([defaultSrc.id]);
+      setVerticesDedupe(true);
+      setVerticesPrefix('B');
+      setModalOutputColor('#dc2626');
+      setModalResultName(`sommets_${cleanSlug(defaultSrc.name)}`);
+      setSpatialModalOp('vertices');
+      return;
+    }
+
     if (op === 'merge') {
       const initialKeys: string[] = [];
       const primaryKey = defaultSrc.isTemporary ? `temp_layer:${defaultSrc.id}` : `work_layer:${defaultSrc.id}`;
@@ -1723,8 +1824,180 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
     );
   };
 
+  const toggleVerticesLayerId = (layerId: number) => {
+    setVerticesSelectedIds((prev) =>
+      prev.includes(layerId) ? prev.filter((id) => id !== layerId) : [...prev, layerId]
+    );
+  };
+
+  const handleExportAttrTable = (format: 'csv' | 'xlsx') => {
+    setAttrExportMenuOpen(false);
+    if (!attrLayer || attrCols.length === 0) {
+      toast({ title: 'Export impossible', description: 'Aucune colonne à exporter dans cette table.' });
+      return;
+    }
+    const rowsSource =
+      attrSelectedRows.length > 0
+        ? attrSelectedRows
+            .map((rowIdx) => ({ idx: rowIdx, feature: attrFeatures[rowIdx] }))
+            .filter((item) => Boolean(item.feature))
+        : attrFilteredRows;
+
+    if (rowsSource.length === 0) {
+      toast({ title: 'Aucune ligne à exporter', description: 'Vérifiez votre filtre ou votre sélection.' });
+      return;
+    }
+
+    const headers = ['#', ...attrCols];
+    const dataRows: (string | number)[][] = rowsSource.map(({ feature, idx }) => {
+      const props = (feature?.properties || {}) as Record<string, any>;
+      return [
+        idx + 1,
+        ...attrCols.map((c) => {
+          const val = props[c];
+          if (val === null || val === undefined) return '';
+          if (typeof val === 'number' && Number.isFinite(val)) return val;
+          return String(val);
+        }),
+      ];
+    });
+
+    const safeFileName = attrLayer.name
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-zA-Z0-9_-]+/g, '_')
+      .replace(/^_|_$/g, '') || 'table_attributaire';
+
+    if (format === 'csv') {
+      exportArrayToCsv(`${safeFileName}_attributs.csv`, headers, dataRows);
+      toast({
+        title: 'Table exportée en CSV',
+        description: `${rowsSource.length} ligne(s) et ${attrCols.length} colonne(s) téléchargées.`,
+      });
+    } else {
+      exportMultiSheetXlsx(`${safeFileName}_attributs.xlsx`, [
+        {
+          name: attrLayer.name.slice(0, 31) || 'Attributs',
+          headers,
+          rows: dataRows,
+        },
+      ]);
+      toast({
+        title: 'Table exportée en Excel (.xlsx)',
+        description: `${rowsSource.length} ligne(s) et ${attrCols.length} colonne(s) téléchargées.`,
+      });
+    }
+  };
+
   const handleRunSpatialModal = async () => {
     if (!spatialModalOp) return;
+
+    // Mode Extraction de sommets (1 ou plusieurs couches -> couche de Points bornes X/Y)
+    if (spatialModalOp === 'vertices') {
+      const selectedLayersList = workLayersRef.current.filter((l) => verticesSelectedIds.includes(l.id));
+      if (selectedLayersList.length === 0) {
+        toast({
+          title: 'Aucune couche sélectionnée',
+          description: 'Cochez au moins une couche dont extraire les sommets.',
+          variant: 'destructive',
+        });
+        return;
+      }
+
+      const prefix = verticesPrefix.trim() || 'B';
+      const seenCoordKeys = new Set<string>();
+      const pointFeatures: GeoJSON.Feature[] = [];
+      let orderNum = 0;
+
+      for (const layer of selectedLayersList) {
+        const feats = layer.geojson?.features || [];
+        feats.forEach((f, fIdx) => {
+          const entMetrics = getFeatureDisplayMetrics(f, fIdx);
+          const pts = extractVerticesFromGeometry(f?.geometry, verticesDedupe);
+          for (const [lon, lat] of pts) {
+            const coordKey = `${lon.toFixed(7)},${lat.toFixed(7)}`;
+            if (verticesDedupe && seenCoordKeys.has(coordKey)) continue;
+            seenCoordKeys.add(coordKey);
+            orderNum += 1;
+            let utmX: number | string = '';
+            let utmY: number | string = '';
+            try {
+              const [ux, uy] = proj4(PROJ_WGS84, PROJ_UTM28N, [lon, lat]);
+              if (Number.isFinite(ux) && Number.isFinite(uy)) {
+                utmX = Number(ux.toFixed(2));
+                utmY = Number(uy.toFixed(2));
+              }
+            } catch {
+              // hors bande UTM
+            }
+            pointFeatures.push({
+              type: 'Feature',
+              geometry: { type: 'Point', coordinates: [lon, lat] },
+              properties: {
+                nom: `${prefix}${orderNum}`,
+                ordre: orderNum,
+                couche_source: layer.name,
+                entite_source: entMetrics.name,
+                utm_x: utmX,
+                utm_y: utmY,
+                longitude: Number(lon.toFixed(6)),
+                latitude: Number(lat.toFixed(6)),
+                dms_lat: formatCoordDms(lat, 'lat'),
+                dms_lon: formatCoordDms(lon, 'lon'),
+              },
+            });
+          }
+        });
+      }
+
+      if (pointFeatures.length === 0) {
+        toast({
+          title: 'Aucun sommet extrait',
+          description: 'Les couches sélectionnées ne contiennent aucune coordonnée valide.',
+          variant: 'destructive',
+        });
+        return;
+      }
+
+      const chosenName =
+        modalResultName.trim() ||
+        (selectedLayersList.length === 1
+          ? `Sommets - ${selectedLayersList[0].name}`
+          : `Sommets (${selectedLayersList.length} couches)`);
+
+      const newLayer: SigWorkLayer = {
+        id: -Date.now(),
+        name: chosenName,
+        sourceFormat: 'GEOJSON',
+        operationType: 'VERTICES',
+        referenceLayerKey: null,
+        color: modalOutputColor,
+        fillOpacity: 0.9,
+        fillPattern: 'solid',
+        pointSymbol: 'target',
+        pointSize: 14,
+        labelField: 'nom',
+        showLabels: pointFeatures.length <= 120,
+        isVisible: true,
+        surfaceHa: 0,
+        perimeterKm: 0,
+        featureCount: pointFeatures.length,
+        geojson: { type: 'FeatureCollection', features: pointFeatures },
+        isTemporary: true,
+      };
+      const nextList = [newLayer, ...workLayersRef.current];
+      workLayersRef.current = nextList;
+      saveLayerOrderLocal(nextList);
+      onWorkLayersChange(nextList);
+      setSelectedLayerId(newLayer.id);
+      setSpatialModalOp(null);
+      onZoomToLayer?.(newLayer);
+      toast({
+        title: `${pointFeatures.length} sommet(s) extrait(s)`,
+        description: `Couche « ${chosenName} » créée avec X/Y (UTM 28N et WGS 84). Ouvrez la table attributaire pour exporter en CSV ou Excel.`,
+      });
+      return;
+    }
 
     // Mode Fusion multi-couches (2 ou plusieurs couches)
     if (spatialModalOp === 'merge') {
@@ -1996,7 +2269,9 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
   };
 
   const attrCols = useMemo(() => {
-    const cols = Array.from(new Set(attrFeatures.flatMap((f) => Object.keys((f?.properties || {}) as Record<string, any>))));
+    const cols = Array.from(
+      new Set(attrFeatures.flatMap((f) => Object.keys((f?.properties || {}) as Record<string, any>).filter((k) => !k.startsWith('__'))))
+    );
     // Masquer la colonne synthétique "nom" ("Point CSV 1", "Point CSV 2"...) des anciens imports CSV
     if (
       cols.length > 1 &&
@@ -2012,7 +2287,9 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
   const selectedSamplePropKeys = useMemo(() => {
     if (!selectedLayer) return [];
     const sample = (selectedLayer.geojson?.features || []).slice(0, 10);
-    const cols = Array.from(new Set(sample.flatMap((f) => Object.keys((f?.properties || {}) as Record<string, any>))));
+    const cols = Array.from(
+      new Set(sample.flatMap((f) => Object.keys((f?.properties || {}) as Record<string, any>).filter((k) => !k.startsWith('__'))))
+    );
     if (
       cols.length > 1 &&
       cols.includes('nom') &&
@@ -2056,114 +2333,65 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
     };
   }, [selectedLayer, workLayers, sigHighlight]);
 
+  const gpsScaleControlNode = (
+    <div className="hidden sm:inline-flex items-center gap-1">
+      {searchOpen ? (
+        <form onSubmit={handleSmartSearchSubmit} className="inline-flex items-center gap-1">
+          <Crosshair className="w-3.5 h-3.5 text-[#0b5d3f] shrink-0" />
+          <Input
+            autoFocus
+            placeholder="DD / DMS / UTM"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="h-6 w-[138px] border border-slate-200 bg-slate-50 px-1.5 text-[11px] font-mono focus-visible:ring-1 focus-visible:ring-[#0b5d3f]"
+            title={`Exemples : 14.738, -16.996 | 14°44'17.6"N 16°59'48.2"W | 284850 1630100`}
+          />
+          {detectedCoordMode && (
+            <Badge variant="outline" className="h-5 px-1 text-[9.5px] bg-emerald-50 text-[#0b5d3f] border-emerald-300 whitespace-nowrap shrink-0">
+              {detectedCoordMode}
+            </Badge>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setSearchOpen(false);
+              setSearchQuery('');
+              setDetectedCoordMode(null);
+            }}
+            className="p-0.5 text-slate-400 hover:text-slate-700 shrink-0"
+            aria-label="Fermer les coordonnées"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </form>
+      ) : (
+        <button
+          type="button"
+          onClick={() => setSearchOpen(true)}
+          className="inline-flex items-center gap-1.5 h-6 px-1.5 rounded text-[11.5px] font-medium text-slate-800 hover:bg-slate-100/90 hover:text-[#0b5d3f] whitespace-nowrap transition-colors"
+          title="Cibler un point GPS en DD, DMS ou UTM Zone 28N"
+        >
+          <Crosshair className="w-3.5 h-3.5 text-[#0b5d3f] shrink-0" />
+          <span>GPS (DD / DMS / UTM)</span>
+        </button>
+      )}
+    </div>
+  );
+
   return (
     <>
-      {/* Barre basse compacte SIG CENTRÉE dans le conteneur carte */}
-      <div
-        className="hidden sm:flex items-center gap-1 rounded-xl border border-slate-300/90 bg-white/95 backdrop-blur px-1.5 py-1 shadow-md"
-        style={{
-          position: 'absolute',
-          bottom: 10,
-          left: '50%',
-          transform: 'translateX(-50%)',
-          zIndex: 980,
-          maxWidth: 'calc(100% - 280px)',
-        }}
-      >
-        {searchOpen ? (
-          <form onSubmit={handleSmartSearchSubmit} className="flex items-center gap-1">
-            <Crosshair className="w-3.5 h-3.5 text-[#0b5d3f] ml-1 shrink-0" />
-            <Input
-              autoFocus
-              placeholder="DD / DMS / UTM"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-7 w-[132px] border-0 bg-slate-100/90 px-2 text-xs font-mono focus-visible:ring-1"
-              title={`Exemples : 14.738, -16.996 | 14°44'17.6"N 16°59'48.2"W | 284850 1630100`}
-            />
-            {detectedCoordMode && (
-              <Badge variant="outline" className="h-5 px-1 text-[9.5px] bg-emerald-50 text-[#0b5d3f] border-emerald-300 whitespace-nowrap shrink-0">
-                {detectedCoordMode}
-              </Badge>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setSearchOpen(false);
-                setSearchQuery('');
-                setDetectedCoordMode(null);
-              }}
-              className="p-0.5 text-slate-400 hover:text-slate-700 shrink-0"
-              aria-label="Fermer les coordonnées"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          </form>
-        ) : (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={() => setSearchOpen(true)}
-            className="h-7 px-2 text-xs font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap"
-            title="Cibler un point GPS en DD, DMS ou UTM Zone 28N"
-          >
-            <Crosshair className="w-3.5 h-3.5 mr-1 text-[#0b5d3f]" />
-            GPS (DD / DMS / UTM)
-          </Button>
-        )}
-
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            setImportOpen(true);
-            setImportPreviewError(null);
-          }}
-          className="h-7 px-2 text-xs font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap"
-          title="Importer .geojson, .kml, .kmz, .zip (SHP), .csv, .gpx, .gml ou .dxf"
+      <span ref={barAnchorRef} className="hidden" aria-hidden="true" />
+      {/* GPS (DD / DMS / UTM) rattaché directement à l'échelle en bas à droite (repli bas-droite si Leaflet non encore prêt) */}
+      {scaleDockHost ? (
+        createPortal(gpsScaleControlNode, scaleDockHost)
+      ) : (
+        <div
+          className="hidden sm:flex items-center rounded-lg border border-slate-300/90 bg-white/95 backdrop-blur px-1.5 py-0.5 shadow-md"
+          style={{ position: 'absolute', bottom: 8, right: 240, zIndex: 980 }}
         >
-          <FileUp className="w-3.5 h-3.5 mr-1 text-[#0b5d3f]" />
-          Importer SIG
-        </Button>
-
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            if (!drawerOpen) {
-              setDrawerOpen(true);
-              setDrawerMinimized(false);
-            } else if (drawerMinimized) {
-              setDrawerMinimized(false);
-            } else {
-              setDrawerOpen(false);
-            }
-          }}
-          className={`h-7 px-2 text-xs font-medium whitespace-nowrap ${drawerOpen ? 'bg-[#0b5d3f]/10 text-[#0b5d3f]' : 'text-slate-800 hover:bg-slate-100'}`}
-          title="Ouvrir l'atelier SIG et vérification spatiale"
-        >
-          <Layers className="w-3.5 h-3.5 mr-1 text-[#0b5d3f]" />
-          Outils SIG
-          {workLayers.length > 0 && (
-            <Badge className="ml-1 h-4 px-1 text-[10px] bg-[#0b5d3f] text-white">{workLayers.length}</Badge>
-          )}
-        </Button>
-
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={() => setComposerOpen(true)}
-          className="h-7 px-2 text-xs font-medium text-slate-800 hover:bg-slate-100 whitespace-nowrap"
-          title="Exporter la carte (titre, légende, Nord, échelle, auteur, source)"
-        >
-          <Compass className="w-3.5 h-3.5 mr-1 text-[#0b5d3f]" />
-          Exporter
-        </Button>
-      </div>
+          {gpsScaleControlNode}
+        </div>
+      )}
 
       {/* Barre flottante compacte de numérisation SIG en direct (Point / Ligne / Polygone) */}
       {sigDrawSession && drawLiveMetrics && (
@@ -2378,7 +2606,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
               </div>
 
               <div className="flex items-center justify-between gap-1 min-w-0">
-                <div className="flex items-center gap-[3px] min-w-0">
+                <div className="flex items-center gap-[2px] min-w-0">
                   {/* Icône 1 - Outils spatiaux (Clé à molette + flèche déroulante) */}
                   <div className="relative" ref={toolsMenuRef}>
                     <button
@@ -2388,20 +2616,20 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                         setDrawMenuOpen(false);
                         setToolsMenuOpen((v) => !v);
                       }}
-                      title="Outils spatiaux (Intersection, Couper, Différence, Fusion)"
+                      title="Outils spatiaux (Intersection, Couper, Différence, Fusion, Extraire sommets)"
                       className={`h-8 px-1 rounded-lg border flex items-center gap-0.5 transition-colors shrink-0 ${
                         toolsMenuOpen || spatialModalOp
                           ? 'bg-emerald-50 border-[#0b5d3f] text-[#0b5d3f] ring-2 ring-[#0b5d3f]/30 shadow-sm'
                           : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300'
                       }`}
                     >
-                      <QgisSpatialToolsIcon className="w-[18px] h-[18px]" />
+                      <QgisSpatialToolsIcon className="w-[17px] h-[17px]" />
                       <ChevronDown className="w-2.5 h-2.5 opacity-80" />
                     </button>
 
                     {toolsMenuOpen && (
-                      <div className="absolute left-0 top-9 z-40 w-60 rounded-xl border border-slate-200 bg-white shadow-xl py-1 overflow-hidden">
-                        {(['intersection', 'clip', 'difference', 'merge'] as SpatialOp[]).map((op) => (
+                      <div className="absolute left-0 top-9 z-40 w-64 rounded-xl border border-slate-200 bg-white shadow-xl py-1 overflow-hidden">
+                        {(['intersection', 'clip', 'difference', 'merge', 'vertices'] as SpatialOp[]).map((op) => (
                           <button
                             key={op}
                             type="button"
@@ -2428,7 +2656,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                     disabled={!selectedLayer}
                     onClick={() => selectedLayer && openAttributeTable(selectedLayer)}
                     title={selectedLayer ? `Table attributaire : ${selectedLayer.name}` : 'Sélectionnez une couche'}
-                    className="h-8 w-[28px] rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition-colors shrink-0"
+                    className="h-8 w-[26px] rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 hover:border-slate-300 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition-colors shrink-0"
                   >
                     <Table2 className="w-3.5 h-3.5" />
                   </button>
@@ -2448,7 +2676,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                         ? `Sélection active sur "${selectedLayer?.name || 'couche active'}" (cliquez une entité, Maj+clic pour multiple)`
                         : `Sélectionner sur la carte (${selectedLayer?.name || 'couche active'})`
                     }
-                    className={`h-8 w-[28px] rounded-lg border flex items-center justify-center transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${
+                    className={`h-8 w-[26px] rounded-lg border flex items-center justify-center transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${
                       sigSelectMode
                         ? 'bg-emerald-50 border-[#0b5d3f] ring-2 ring-[#0b5d3f]/30 shadow-sm'
                         : 'bg-white border-slate-200 hover:bg-slate-50 hover:border-slate-300'
@@ -2466,7 +2694,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                         ? `Désélectionner tout (${sigHighlight?.featureIndices.length} entité(s) sélectionnée(s))`
                         : 'Désélectionner toutes les entités'
                     }
-                    className={`relative h-8 w-[28px] rounded-lg border flex items-center justify-center transition-colors shrink-0 ${
+                    className={`relative h-8 w-[26px] rounded-lg border flex items-center justify-center transition-colors shrink-0 ${
                       hasActiveSelection
                         ? 'bg-amber-50 border-amber-400 hover:bg-amber-100'
                         : 'bg-white border-slate-200 hover:bg-slate-50 hover:border-slate-300'
@@ -2492,7 +2720,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                       onZoomToLayer?.(selectedLayer);
                     }}
                     title={selectedLayer ? `Zoomer sur la couche "${selectedLayer.name}"` : 'Sélectionnez une couche à centrer'}
-                    className="h-8 w-[28px] rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-emerald-50 hover:text-[#0b5d3f] hover:border-emerald-300 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition-colors shrink-0"
+                    className="h-8 w-[26px] rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-emerald-50 hover:text-[#0b5d3f] hover:border-emerald-300 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition-colors shrink-0"
                   >
                     <ScanSearch className="w-3.5 h-3.5" />
                   </button>
@@ -2507,7 +2735,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                       setStyleMenuOpen((v) => !v);
                     }}
                     title={selectedLayer ? `Style et remplissage : ${selectedLayer.name}` : 'Sélectionnez une couche'}
-                    className={`h-8 w-[28px] rounded-lg border flex items-center justify-center transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${
+                    className={`h-8 w-[26px] rounded-lg border flex items-center justify-center transition-colors shrink-0 disabled:opacity-40 disabled:cursor-not-allowed ${
                       styleMenuOpen
                         ? 'bg-[#0b5d3f] border-[#0b5d3f] text-white shadow-sm'
                         : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50 hover:border-slate-300'
@@ -2522,7 +2750,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                     disabled={!selectedLayer}
                     onClick={() => selectedLayer && void deleteLayer(selectedLayer)}
                     title={selectedLayer ? `Retirer la couche "${selectedLayer.name}"` : 'Sélectionnez une couche à retirer'}
-                    className="h-8 w-[28px] rounded-lg border border-slate-200 bg-white hover:bg-red-50 hover:border-red-200 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition-colors shrink-0"
+                    className="h-8 w-[26px] rounded-lg border border-slate-200 bg-white hover:bg-red-50 hover:border-red-200 disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center transition-colors shrink-0"
                   >
                     <QgisRemoveLayerIcon className="w-3.5 h-3.5" />
                   </button>
@@ -2598,8 +2826,26 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                   </div>
                 </div>
 
-                {/* Utilitaires discrets à droite (Étiquettes / Importer couche) */}
+                {/* Utilitaires discrets à droite (Exporter carte / Étiquettes / Importer couche) */}
                 <div className="flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      setStyleMenuOpen(false);
+                      setDrawMenuOpen(false);
+                      setComposerOpen(true);
+                    }}
+                    title="Exporter la carte (mise en page image PNG et PDF, légende, Nord, échelle)"
+                    aria-label="Exporter la carte"
+                    className={`h-7 w-7 rounded-md border flex items-center justify-center transition-colors shrink-0 ${
+                      composerOpen
+                        ? 'bg-[#0b5d3f]/10 border-[#0b5d3f]/40 text-[#0b5d3f]'
+                        : 'border-transparent text-slate-600 hover:bg-emerald-50 hover:border-emerald-200 hover:text-[#0b5d3f]'
+                    }`}
+                  >
+                    <QgisMapExportIcon className="w-[17px] h-[17px]" />
+                  </button>
                   <button
                     type="button"
                     disabled={!selectedLayer}
@@ -2615,10 +2861,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setImportOpen(true);
-                      setImportPreviewError(null);
-                    }}
+                    onClick={() => setImportOpen(true)}
                     title="Importer une nouvelle couche SIG"
                     className="h-7 w-7 rounded-md border border-transparent text-slate-500 hover:bg-slate-100 hover:text-[#0b5d3f] flex items-center justify-center transition-colors"
                   >
@@ -2693,13 +2936,14 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                     const isSelected = selectedLayerId === layer.id;
                     const geomKind = getLayerGeometryKind(layer);
                     const layerSelCount = sigHighlight?.layerId === layer.id ? sigHighlight.featureIndices.length : 0;
-                    const pat = layer.fillPattern || 'solid';
+                    const pat = layer.fillPattern || (Number(layer.fillOpacity) === 0 ? 'outline' : 'solid');
                     const isDropTarget = dragOverLayerId === layer.id && draggedLayerId !== null && draggedLayerId !== layer.id;
+                    const isRenaming = renamingLayerId === layer.id;
 
                     return (
                       <div
                         key={layer.id}
-                        draggable={workLayers.length > 1}
+                        draggable={workLayers.length > 1 && !isRenaming}
                         onDragStart={(e) => {
                           setDraggedLayerId(layer.id);
                           e.dataTransfer.effectAllowed = 'move';
@@ -2786,53 +3030,94 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                           />
                         </label>
 
-                        {/* Nom de la couche + Badge jaune pastel Temp */}
+                        {/* Nom de la couche (double-clic ou crayon pour renommer) + Badge jaune pastel Temp */}
                         <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                          <span
-                            className={`truncate text-[11.5px] ${
-                              isSelected || layer.isTemporary ? 'font-semibold text-slate-900' : 'font-medium text-slate-700'
-                            }`}
-                            title={layer.name}
-                          >
-                            {layer.name}
-                          </span>
-                          {layer.isTemporary && (
+                          {isRenaming ? (
+                            <input
+                              type="text"
+                              autoFocus
+                              value={renamingLayerDraft}
+                              onClick={(e) => e.stopPropagation()}
+                              onFocus={(e) => e.currentTarget.select()}
+                              onChange={(e) => setRenamingLayerDraft(e.target.value)}
+                              onBlur={() => commitLayerRename(layer)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  commitLayerRename(layer);
+                                } else if (e.key === 'Escape') {
+                                  e.preventDefault();
+                                  cancelLayerRename();
+                                }
+                              }}
+                              maxLength={120}
+                              className="w-full h-6 rounded border border-[#0b5d3f] bg-white px-1.5 text-[11.5px] font-semibold text-slate-900 focus:outline-none focus:ring-1 focus:ring-[#0b5d3f]"
+                            />
+                          ) : (
+                            <span
+                              onDoubleClick={(e) => {
+                                e.stopPropagation();
+                                startLayerRename(layer);
+                              }}
+                              className={`truncate text-[11.5px] ${
+                                isSelected || layer.isTemporary ? 'font-semibold text-slate-900' : 'font-medium text-slate-700'
+                              }`}
+                              title={`${layer.name} (double-clic pour renommer)`}
+                            >
+                              {layer.name}
+                            </span>
+                          )}
+                          {!isRenaming && layer.isTemporary && (
                             <span className="inline-flex items-center gap-0.5 rounded-full bg-amber-100/90 border border-amber-300/90 px-1.5 py-0.5 text-[9.5px] font-semibold text-amber-900 whitespace-nowrap shrink-0">
                               <Clock className="w-2.5 h-2.5" />
                               Temp
                             </span>
                           )}
-                          {layerSelCount > 0 && (
+                          {!isRenaming && layerSelCount > 0 && (
                             <span className="inline-flex items-center rounded-full bg-yellow-200 border border-yellow-400 px-1.5 py-0 text-[9px] font-bold text-yellow-950 whitespace-nowrap shrink-0">
                               {layerSelCount} sél.
                             </span>
                           )}
                         </div>
 
-                        {/* Flèches rapides Monter/Descendre + Badge de format à droite */}
-                        {workLayers.length > 1 && (
+                        {/* Actions rapides au survol (Renommer + Monter/Descendre) + Badge de format à droite */}
+                        {!isRenaming && (
                           <div
                             onClick={(e) => e.stopPropagation()}
-                            className="hidden group-hover:inline-flex items-center gap-0.5 shrink-0"
+                            className={`${
+                              isSelected ? 'inline-flex' : 'hidden group-hover:inline-flex'
+                            } items-center gap-0.5 shrink-0`}
                           >
                             <button
                               type="button"
-                              disabled={layerIdx === 0}
-                              onClick={() => moveLayerByDelta(layer.id, -1)}
-                              title="Monter cette couche"
-                              className="h-5 w-5 rounded border border-slate-200 bg-white text-slate-600 hover:text-[#0b5d3f] hover:border-emerald-300 disabled:opacity-25 flex items-center justify-center"
+                              onClick={() => startLayerRename(layer)}
+                              title={`Renommer la couche « ${layer.name} »`}
+                              className="h-5 w-5 rounded border border-slate-200 bg-white text-slate-500 hover:text-[#0b5d3f] hover:border-emerald-300 flex items-center justify-center"
                             >
-                              <ArrowUp className="w-2.5 h-2.5" />
+                              <Pencil className="w-2.5 h-2.5" />
                             </button>
-                            <button
-                              type="button"
-                              disabled={layerIdx === workLayers.length - 1}
-                              onClick={() => moveLayerByDelta(layer.id, 1)}
-                              title="Descendre cette couche"
-                              className="h-5 w-5 rounded border border-slate-200 bg-white text-slate-600 hover:text-[#0b5d3f] hover:border-emerald-300 disabled:opacity-25 flex items-center justify-center"
-                            >
-                              <ArrowDown className="w-2.5 h-2.5" />
-                            </button>
+                            {workLayers.length > 1 && (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={layerIdx === 0}
+                                  onClick={() => moveLayerByDelta(layer.id, -1)}
+                                  title="Monter cette couche"
+                                  className="h-5 w-5 rounded border border-slate-200 bg-white text-slate-600 hover:text-[#0b5d3f] hover:border-emerald-300 disabled:opacity-25 flex items-center justify-center"
+                                >
+                                  <ArrowUp className="w-2.5 h-2.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={layerIdx === workLayers.length - 1}
+                                  onClick={() => moveLayerByDelta(layer.id, 1)}
+                                  title="Descendre cette couche"
+                                  className="h-5 w-5 rounded border border-slate-200 bg-white text-slate-600 hover:text-[#0b5d3f] hover:border-emerald-300 disabled:opacity-25 flex items-center justify-center"
+                                >
+                                  <ArrowDown className="w-2.5 h-2.5" />
+                                </button>
+                              </>
+                            )}
                           </div>
                         )}
                         <span className="rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-slate-600 whitespace-nowrap shrink-0">
@@ -3172,7 +3457,72 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
           </DialogHeader>
 
           <div className="space-y-3 text-xs min-w-0 flex-1 overflow-y-auto overflow-x-hidden pr-0.5">
-            {spatialModalOp === 'merge' ? (
+            {spatialModalOp === 'vertices' ? (
+              <>
+                <div className="space-y-1.5 min-w-0">
+                  <div className="flex items-center justify-between gap-2 min-w-0">
+                    <Label className="text-xs font-medium text-slate-700 truncate">
+                      Couche(s) dont extraire les sommets
+                    </Label>
+                    <span className="text-[10.5px] font-semibold text-[#0b5d3f] whitespace-nowrap shrink-0">
+                      {verticesSelectedIds.length} sélectionnée(s)
+                    </span>
+                  </div>
+                  <div className="max-h-48 overflow-y-auto overflow-x-hidden rounded-lg border border-slate-200 bg-slate-50/50 divide-y divide-slate-100">
+                    {workLayers.map((l) => {
+                      const checked = verticesSelectedIds.includes(l.id);
+                      const kind = getLayerGeometryKind(l);
+                      return (
+                        <label
+                          key={l.id}
+                          className={`flex items-center gap-2 px-2.5 py-1.5 cursor-pointer transition-colors min-w-0 w-full overflow-hidden ${
+                            checked ? 'bg-[#0b5d3f]/10' : 'hover:bg-white'
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleVerticesLayerId(l.id)}
+                            className="h-3.5 w-3.5 rounded accent-[#0b5d3f] shrink-0"
+                          />
+                          <span
+                            className={`w-2.5 h-2.5 shrink-0 border ${kind === 'point' ? 'rounded-full' : 'rounded-[2px]'}`}
+                            style={{ backgroundColor: l.color, borderColor: l.color }}
+                          />
+                          <span className="truncate font-medium text-slate-800 flex-1 min-w-0" title={l.name}>
+                            {l.name}
+                          </span>
+                          <span className="text-[9.5px] text-slate-500 whitespace-nowrap shrink-0">
+                            {l.featureCount} ent. - {l.isTemporary ? 'Temp' : l.sourceFormat}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 items-center">
+                  <div className="space-y-1">
+                    <Label className="text-xs font-medium text-slate-700">Préfixe des bornes</Label>
+                    <Input
+                      value={verticesPrefix}
+                      onChange={(e) => setVerticesPrefix(e.target.value.slice(0, 8))}
+                      placeholder="B (ex: B1, B2...)"
+                      className="h-8 text-xs rounded-lg border-slate-300"
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 pt-4 cursor-pointer text-[11px] text-slate-700 font-medium">
+                    <input
+                      type="checkbox"
+                      checked={verticesDedupe}
+                      onChange={(e) => setVerticesDedupe(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded accent-[#0b5d3f] shrink-0"
+                    />
+                    <span>Supprimer les doublons (fermeture)</span>
+                  </label>
+                </div>
+              </>
+            ) : spatialModalOp === 'merge' ? (
               <>
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex items-center justify-between gap-2 min-w-0">
@@ -3396,13 +3746,21 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
               type="button"
               disabled={
                 analyzing ||
-                (spatialModalOp === 'merge' ? mergeSelectedKeys.length < 2 : !modalSourceId || !modalTargetKey)
+                (spatialModalOp === 'vertices'
+                  ? verticesSelectedIds.length < 1
+                  : spatialModalOp === 'merge'
+                    ? mergeSelectedKeys.length < 2
+                    : !modalSourceId || !modalTargetKey)
               }
               onClick={() => void handleRunSpatialModal()}
               className="bg-[#0b5d3f] hover:bg-[#094c33] text-white rounded-lg whitespace-nowrap"
             >
               {analyzing && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
-              {analyzing ? 'Calcul PostGIS...' : 'Exécuter'}
+              {analyzing
+                ? 'Calcul PostGIS...'
+                : spatialModalOp === 'vertices'
+                  ? 'Extraire les sommets'
+                  : 'Exécuter'}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -3675,6 +4033,49 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                 )}
                 <span className="hidden md:inline">Calculatrice ha/km</span>
               </button>
+
+              {/* Bouton Exporter la table attributaire (CSV / Excel .xlsx) */}
+              <div className="relative" ref={attrExportMenuRef}>
+                <button
+                  type="button"
+                  disabled={attrFeatures.length === 0 || attrCols.length === 0}
+                  onClick={() => setAttrExportMenuOpen((v) => !v)}
+                  className={`inline-flex items-center gap-1 h-7 px-2 rounded border text-[11px] font-medium whitespace-nowrap disabled:opacity-40 transition-colors ${
+                    attrExportMenuOpen
+                      ? 'border-[#0b5d3f] bg-emerald-50 text-[#0b5d3f]'
+                      : 'border-transparent hover:border-slate-300 hover:bg-slate-200/70 text-slate-700'
+                  }`}
+                  title={
+                    attrSelectedRows.length > 0
+                      ? `Exporter les ${attrSelectedRows.length} ligne(s) sélectionnée(s) en CSV ou Excel`
+                      : 'Exporter toute la table attributaire en CSV ou Excel (.xlsx)'
+                  }
+                >
+                  <Download className="w-3.5 h-3.5 text-[#0b5d3f]" />
+                  <span>Exporter</span>
+                  <ChevronDown className="w-3 h-3 opacity-70" />
+                </button>
+                {attrExportMenuOpen && (
+                  <div className="absolute left-0 top-8 z-30 w-44 rounded-lg border border-slate-200 bg-white shadow-xl py-1 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => handleExportAttrTable('xlsx')}
+                      className="w-full px-3 py-1.5 text-left hover:bg-emerald-50 hover:text-[#0b5d3f] font-medium text-slate-800 flex items-center justify-between gap-2 whitespace-nowrap"
+                    >
+                      <span>Excel (.xlsx)</span>
+                      <span className="text-[10px] text-slate-400">Tableur</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleExportAttrTable('csv')}
+                      className="w-full px-3 py-1.5 text-left hover:bg-emerald-50 hover:text-[#0b5d3f] font-medium text-slate-800 flex items-center justify-between gap-2 whitespace-nowrap"
+                    >
+                      <span>CSV (.csv)</span>
+                      <span className="text-[10px] text-slate-400">UTF-8</span>
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Recherche rapide dans les attributs */}
@@ -3959,236 +4360,12 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
         </DialogContent>
       </Dialog>
 
-      {/* Modale d'import SIG avec sélecteur CRS & validation emprise Sénégal */}
-      <Dialog open={importOpen} onOpenChange={(o) => !uploading && setImportOpen(o)}>
-        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-lg max-h-[90dvh] overflow-y-auto rounded-2xl">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-base">
-              <FileUp className="w-4 h-4 text-[#0b5d3f]" />
-              Importer un fichier SIG
-            </DialogTitle>
-            <DialogDescription className="text-xs">
-              Formats supportés : .geojson, .kml, .kmz, .zip (Shapefile), .shp/.dbf/.prj, .csv (coordonnées ou WKT, virgule française), .gpx, .gml et .dxf (ASCII).
-            </DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3 text-xs">
-            <label className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-emerald-300 bg-emerald-50/40 p-4 cursor-pointer hover:bg-emerald-50 text-center gap-1">
-              <FileUp className="w-5 h-5 text-[#0b5d3f]" />
-              <span className="font-semibold text-emerald-950">
-                {pendingFiles.length > 0 ? pendingFiles.map((f) => f.name).join(', ') : 'Sélectionner un ou plusieurs fichiers SIG'}
-              </span>
-              <span className="text-[10px] text-slate-500">
-                Vous pouvez aussi rouvrir ici un fichier .geojson, .shp (.zip) ou .kml exporté précédemment.
-              </span>
-              <input
-                type="file"
-                multiple
-                accept=".zip,.shp,.dbf,.prj,.cpg,.kml,.kmz,.geojson,.json,.csv,.txt,.gpx,.gml,.dxf,.dwg,.gpkg,.fgb"
-                className="hidden"
-                onChange={(e) => {
-                  const arr = Array.from(e.target.files || []);
-                  e.target.value = '';
-                  if (arr.length === 0) return;
-                  setPendingFiles(arr);
-                  setImportCrs('auto');
-                  setImportCustomName('');
-                  setImportXCol('');
-                  setImportYCol('');
-                  setImportCsvGeomMode('points');
-                  void previewSigFiles(arr, 'auto');
-                }}
-              />
-            </label>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <Label className="text-xs">Système de coordonnées (CRS)</Label>
-                <select
-                  value={importCrs}
-                  onChange={(e) => {
-                    const next = e.target.value as 'auto' | 'EPSG:4326' | 'EPSG:32628';
-                    setImportCrs(next);
-                    if (pendingFiles.length > 0) {
-                      void previewSigFiles(pendingFiles, next, {
-                        xColumn: importXCol || undefined,
-                        yColumn: importYCol || undefined,
-                        geometryMode: importCsvGeomMode,
-                      });
-                    }
-                  }}
-                  className="w-full h-9 rounded-md border border-slate-300 bg-white px-2 text-xs"
-                >
-                  <option value="auto">Détection automatique</option>
-                  <option value="EPSG:4326">WGS 84 / DD (EPSG:4326)</option>
-                  <option value="EPSG:32628">WGS 84 / UTM Zone 28N (EPSG:32628)</option>
-                </select>
-              </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Nom et couleur d&apos;affichage</Label>
-                <div className="flex gap-1.5">
-                  <Input
-                    value={importCustomName}
-                    onChange={(e) => setImportCustomName(e.target.value)}
-                    placeholder="Nom de la couche"
-                    className="h-9 text-xs flex-1"
-                  />
-                  <input
-                    type="color"
-                    value={importColor}
-                    onChange={(e) => setImportColor(e.target.value)}
-                    className="w-9 h-9 rounded border cursor-pointer shrink-0"
-                  />
-                </div>
-              </div>
-            </div>
-
-            {/* Correspondance manuelle Champ X / Champ Y + mode Points/Polygone pour les fichiers CSV */}
-            {importPreviewMeta?.format === 'CSV' &&
-              Array.isArray(importPreviewMeta.csvColumns) &&
-              importPreviewMeta.csvColumns.length > 0 &&
-              !importPreviewMeta.csvWktColumn && (
-                <div className="rounded-xl border border-slate-200 bg-slate-50/90 p-2.5 space-y-2">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-slate-800 text-[11px]">
-                      Correspondance des colonnes CSV (X / Y)
-                    </span>
-                    <span className="text-[10px] text-slate-500">Modifiable manuellement</span>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <div className="space-y-1">
-                      <Label className="text-[11px] text-slate-700">Champ X (Est / Longitude)</Label>
-                      <select
-                        value={importXCol}
-                        onChange={(e) => {
-                          const nextX = e.target.value;
-                          setImportXCol(nextX);
-                          if (pendingFiles.length > 0) {
-                            void previewSigFiles(pendingFiles, importCrs, {
-                              xColumn: nextX || undefined,
-                              yColumn: importYCol || undefined,
-                              geometryMode: importCsvGeomMode,
-                            });
-                          }
-                        }}
-                        className="w-full h-8 rounded-md border border-slate-300 bg-white px-2 text-xs"
-                      >
-                        <option value="">Sélectionner Champ X...</option>
-                        {importPreviewMeta.csvColumns.map((col: string) => (
-                          <option key={col} value={col}>
-                            {col}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="space-y-1">
-                      <Label className="text-[11px] text-slate-700">Champ Y (Nord / Latitude)</Label>
-                      <select
-                        value={importYCol}
-                        onChange={(e) => {
-                          const nextY = e.target.value;
-                          setImportYCol(nextY);
-                          if (pendingFiles.length > 0) {
-                            void previewSigFiles(pendingFiles, importCrs, {
-                              xColumn: importXCol || undefined,
-                              yColumn: nextY || undefined,
-                              geometryMode: importCsvGeomMode,
-                            });
-                          }
-                        }}
-                        className="w-full h-8 rounded-md border border-slate-300 bg-white px-2 text-xs"
-                      >
-                        <option value="">Sélectionner Champ Y...</option>
-                        {importPreviewMeta.csvColumns.map((col: string) => (
-                          <option key={col} value={col}>
-                            {col}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
-                  <div className="space-y-1">
-                    <Label className="text-[11px] text-slate-700">Type de géométrie générée</Label>
-                    <select
-                      value={importCsvGeomMode}
-                      onChange={(e) => {
-                        const nextMode = e.target.value === 'polygon' ? 'polygon' : 'points';
-                        setImportCsvGeomMode(nextMode);
-                        if (pendingFiles.length > 0) {
-                          void previewSigFiles(pendingFiles, importCrs, {
-                            xColumn: importXCol || undefined,
-                            yColumn: importYCol || undefined,
-                            geometryMode: nextMode,
-                          });
-                        }
-                      }}
-                      className="w-full h-8 rounded-md border border-slate-300 bg-white px-2 text-xs"
-                    >
-                      <option value="points">Points individuels (bornes / relevés)</option>
-                      <option value="polygon">Polygone fermé (relier les bornes dans l&apos;ordre du fichier)</option>
-                    </select>
-                  </div>
-                </div>
-              )}
-
-            {previewing && (
-              <div className="flex items-center gap-2 text-slate-600">
-                <Loader2 className="w-4 h-4 animate-spin" />
-                Analyse de la projection et des géométries...
-              </div>
-            )}
-
-            {importPreviewError && (
-              <div className="rounded-lg border border-red-300 bg-red-50 p-2.5 text-red-900">
-                {importPreviewError}
-              </div>
-            )}
-
-            {importPreviewMeta && (
-              <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5 space-y-1.5">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Badge variant="outline" className="bg-white text-[10px]">Format : {importPreviewMeta.format}</Badge>
-                  <Badge variant="outline" className="bg-emerald-50 text-[#0b5d3f] border-emerald-300 text-[10px]">
-                    CRS : {importPreviewMeta.appliedCrs}
-                  </Badge>
-                  <Badge variant="outline" className="bg-white text-[10px]">
-                    {importPreviewMeta.featureCount} entité(s)
-                  </Badge>
-                  {importPreviewMeta.geometryTypes?.length > 0 && (
-                    <Badge variant="outline" className="bg-white text-[10px]">
-                      {importPreviewMeta.geometryTypes.join(', ')}
-                    </Badge>
-                  )}
-                </div>
-                {(importPreviewMeta.warnings || []).map((w: string, i: number) => (
-                  <div
-                    key={i}
-                    className={`rounded px-2 py-1 text-[11px] ${
-                      importPreviewMeta.outsideSenegal && i === importPreviewMeta.warnings.length - 1
-                        ? 'bg-amber-100 text-amber-950 border border-amber-300 font-medium'
-                        : 'bg-sky-50 text-sky-900 border border-sky-200'
-                    }`}
-                  >
-                    {w}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-          <DialogFooter className="gap-2">
-            <Button type="button" variant="outline" onClick={() => setImportOpen(false)} className="whitespace-nowrap">
-              Annuler
-            </Button>
-            <Button
-              type="button"
-              disabled={!importPreviewMeta || importPreviewMeta.needsColumnMapping || importPreviewMeta.featureCount === 0 || uploading || previewing}
-              onClick={() => void handleConfirmImport()}
-              className="bg-[#0b5d3f] hover:bg-[#094c33] text-white whitespace-nowrap"
-            >
-              {uploading ? 'Import...' : 'Importer et projeter'}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      {/* Modale d'import SIG 2D avec prévisualisation cartographique, détection régions PostGIS et filtrage */}
+      <SigImportPreviewDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        onImported={handleSigLayersImported}
+      />
 
       <MapComposerDialog
         open={composerOpen}

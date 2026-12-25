@@ -29,6 +29,7 @@ import { resolveApiUrl } from '@/utils/environment';
 import { isUserSuperAdmin } from '@/utils/navigation';
 import { useUnreadNotificationsCount } from "@/lib/hooks/useUnreadNotifications";
 import React, { useEffect, useRef, useState, useMemo } from 'react';
+import { ArrowRight, ChevronUp, Layers as LucideLayers, MapPin as LucideMapPin, X as LucideX } from 'lucide-react';
 
 import {
     FaBullseye,
@@ -73,7 +74,19 @@ const FullMapPage: React.FC = () => {
   const [sigSelectMode, setSigSelectMode] = useState(false);
   const [sigDrawSession, setSigDrawSession] = useState<SigDrawSession | null>(null);
   const [sigActiveLayerId, setSigActiveLayerId] = useState<number | null>(null);
+  const [sigDrawerOpen, setSigDrawerOpen] = useState(false);
+  const [sigDrawerMinimized, setSigDrawerMinimized] = useState(false);
   const [sigAvoidRect, setSigAvoidRect] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
+  const mapContentRef = useRef<HTMLDivElement | null>(null);
+  const [mapBoxSize, setMapBoxSize] = useState<{ width: number; height: number }>({
+    width: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    height: typeof window !== 'undefined' ? Math.max(520, window.innerHeight - 64) : 720,
+  });
+  const [infractionsDetailOpen, setInfractionsDetailOpen] = useState(false);
+  const [infractionsHoverIdx, setInfractionsHoverIdx] = useState<number | null>(null);
+  const [infractionsDragPos, setInfractionsDragPos] = useState<{ left: number; top: number } | null>(null);
+  const infractionsCardWrapRef = useRef<HTMLDivElement | null>(null);
+  const infractionsDragStateRef = useRef<{ startX: number; startY: number; origLeft: number; origTop: number } | null>(null);
   const { user } = useAuth();
   const { isMenuPageVisible } = useNavMenuPolicy();
   const canUseSigWorkbench =
@@ -87,7 +100,15 @@ const FullMapPage: React.FC = () => {
 
   // --- Toolbar drag state ---
   const [toolbarPos, setToolbarPos] = useState<{ y: number } | null>(null);
-  const toolbarDragRef = useRef<{ startY: number; origY: number; dragging: boolean }>({ startY: 0, origY: 0, dragging: false });
+  const toolbarDragRef = useRef<{
+    startY: number;
+    origY: number;
+    minY: number;
+    maxY: number;
+    finalY: number;
+    moved: boolean;
+    dragging: boolean;
+  }>({ startY: 0, origY: 0, minY: 54, maxY: 600, finalY: 0, moved: false, dragging: false });
   const toolbarRef = useRef<HTMLDivElement>(null);
 
   const [quickSmsData, setQuickSmsData] = useState<{ id: string, name: string, phone: string } | null>(null);
@@ -123,23 +144,59 @@ const FullMapPage: React.FC = () => {
     const target = e.target as HTMLElement;
     const isDragHandle = target.closest('.map-controls-toggle') || target.closest('.toolbar-drag-handle');
     if (isDragHandle) {
+      const el = toolbarRef.current;
+      if (!el) return;
       e.preventDefault();
       e.stopPropagation();
-      const rect = toolbarRef.current?.getBoundingClientRect();
-      const origY = toolbarPos?.y ?? (rect?.top ?? getHeaderOffset() + 2);
-      toolbarDragRef.current = { startY: e.clientY, origY, dragging: true };
-      target.setPointerCapture(e.pointerId);
+      const rect = el.getBoundingClientRect();
+      const minY = getHeaderOffset() + 2;
+      const maxY = Math.max(minY, window.innerHeight - 120);
+      const origY = toolbarPos?.y ?? (rect?.top ?? minY);
+      toolbarDragRef.current = {
+        startY: e.clientY,
+        origY,
+        minY,
+        maxY,
+        finalY: origY,
+        moved: false,
+        dragging: true,
+      };
+      el.style.transition = 'none';
+      el.style.willChange = 'transform';
+      try {
+        target.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
     }
   };
   const onToolbarPointerMove = (e: React.PointerEvent) => {
-    if (!toolbarDragRef.current.dragging) return;
-    const dy = e.clientY - toolbarDragRef.current.startY;
-    const minY = getHeaderOffset() + 2;
-    const maxY = Math.max(minY, window.innerHeight - 120);
-    setToolbarPos({ y: Math.min(maxY, Math.max(minY, toolbarDragRef.current.origY + dy)) });
+    const st = toolbarDragRef.current;
+    const el = toolbarRef.current;
+    if (!st.dragging || !el) return;
+    const nextY = Math.round(Math.min(st.maxY, Math.max(st.minY, st.origY + (e.clientY - st.startY))));
+    st.finalY = nextY;
+    st.moved = true;
+    el.style.transform = `translate3d(0, ${nextY - st.origY}px, 0)`;
   };
   const onToolbarPointerUp = () => {
-    toolbarDragRef.current.dragging = false;
+    const st = toolbarDragRef.current;
+    const el = toolbarRef.current;
+    if (!st.dragging) return;
+    st.dragging = false;
+    if (el) {
+      el.style.transform = '';
+      el.style.willChange = '';
+      if (st.moved) {
+        el.style.top = `${st.finalY}px`;
+      }
+      window.requestAnimationFrame(() => {
+        if (el) el.style.transition = '';
+      });
+    }
+    if (st.moved) {
+      setToolbarPos({ y: st.finalY });
+    }
   };
 
   // Récupérer les paramètres URL pour centrer la carte
@@ -1933,9 +1990,176 @@ const FullMapPage: React.FC = () => {
     loadCount();
   }, [canViewAbattage, user?.role, (user as any)?.region, (user as any)?.departement, (user as any)?.zone, (user as any)?.territorialScope]);
 
+  // Observer la taille exacte du conteneur carte pour le placement anti-superposition intelligent
+  useEffect(() => {
+    const el = mapContentRef.current;
+    if (!el) return;
+    const syncSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setMapBoxSize({ width: Math.round(rect.width), height: Math.round(rect.height) });
+      }
+    };
+    syncSize();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(syncSize);
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', syncSize);
+    return () => window.removeEventListener('resize', syncSize);
+  }, []);
+
+  // Réinitialiser le détail déplié et le survol lorsqu'on change de région ou ferme la carte Infractions
+  useEffect(() => {
+    setInfractionsDetailOpen(false);
+    setInfractionsHoverIdx(null);
+    if (!infractionsPanel) {
+      setInfractionsDragPos(null);
+    }
+  }, [infractionsPanel?.region, Boolean(infractionsPanel)]);
+
+  const rightControlsReservePx = controlsCollapsed
+    ? (alertsOptionsExpanded || regionsExpanded || departementsExpanded || protectedZonesExpanded || basemapExpanded ? 296 : 76)
+    : (alertsOptionsExpanded || regionsExpanded || departementsExpanded || protectedZonesExpanded || basemapExpanded ? 430 : 216);
+
+  // Placement intelligent anti-superposition de la carte Infractions (évite Atelier SIG, Panneau de contrôle, barre basse et Alertes)
+  const infractionsCardRect = useMemo(() => {
+    if (!infractionsPanel) return null;
+    const containerW = Math.max(320, mapBoxSize.width);
+    const containerH = Math.max(360, mapBoxSize.height);
+    const isSmallScreen = containerW < 768;
+    const rightSafe = isSmallScreen ? 12 : Math.max(76, rightControlsReservePx);
+    const bottomSafe = isSmallScreen ? 80 : 16;
+    const cardW = Math.min(356, Math.max(264, containerW - rightSafe - 24));
+    const codeRows = Math.min(8, infractionsPanel.byCodeInfractions.length || 1);
+    const estBaseH = 216 + Math.max(0, codeRows - 3) * 22;
+    const cardH = Math.min(containerH - bottomSafe - 24, infractionsDetailOpen ? estBaseH + 86 : estBaseH);
+    const maxLeft = Math.max(12, containerW - rightSafe - cardW - 12);
+    const maxTop = Math.max(12, containerH - cardH - bottomSafe);
+
+    if (infractionsDragPos) {
+      return {
+        left: Math.min(maxLeft, Math.max(12, infractionsDragPos.left)),
+        top: Math.min(maxTop, Math.max(12, infractionsDragPos.top)),
+        width: cardW,
+        height: cardH,
+      };
+    }
+
+    type RectBox = { left: number; top: number; width: number; height: number };
+    const obstacles: RectBox[] = [];
+    if (sigAvoidRect && sigAvoidRect.width > 0 && sigAvoidRect.height > 0) {
+      obstacles.push(sigAvoidRect);
+    }
+    if (showAlerts && !isSmallScreen) {
+      obstacles.push({
+        left: 48,
+        top: 16,
+        width: 225,
+        height: 190,
+      });
+    }
+
+    const hitsAny = (cLeft: number, cTop: number) =>
+      obstacles.some(
+        (ob) =>
+          cLeft < ob.left + ob.width + 10 &&
+          cLeft + cardW > ob.left - 10 &&
+          cTop < ob.top + ob.height + 10 &&
+          cTop + cardH > ob.top - 10
+      );
+
+    const candidates: Array<{ left: number; top: number }> = [
+      { left: 16, top: maxTop },
+      ...(sigAvoidRect && sigAvoidRect.width > 0
+        ? [
+            { left: sigAvoidRect.left + sigAvoidRect.width + 12, top: maxTop },
+            { left: sigAvoidRect.left + sigAvoidRect.width + 12, top: 16 },
+            { left: sigAvoidRect.left + sigAvoidRect.width + 12, top: Math.max(16, containerH - cardH - 68) },
+          ]
+        : []),
+      { left: maxLeft, top: maxTop },
+      { left: maxLeft, top: 16 },
+      { left: 16, top: Math.max(16, containerH - cardH - 68) },
+      { left: 16, top: 16 },
+    ];
+
+    const chosen = candidates.find(
+      (c) => c.left >= 12 && c.left <= maxLeft && c.top >= 12 && c.top <= maxTop && !hitsAny(c.left, c.top)
+    );
+    if (chosen) {
+      return { left: Math.round(chosen.left), top: Math.round(chosen.top), width: cardW, height: cardH };
+    }
+
+    // Repli garanti hors panneau de contrôle droit et hors Atelier SIG si possible
+    const fallbackLeft =
+      sigAvoidRect && sigAvoidRect.width > 0 && sigAvoidRect.left + sigAvoidRect.width + 12 <= maxLeft
+        ? sigAvoidRect.left + sigAvoidRect.width + 12
+        : Math.min(maxLeft, 16);
+    return { left: Math.round(fallbackLeft), top: Math.round(maxTop), width: cardW, height: cardH };
+  }, [
+    infractionsPanel,
+    infractionsDetailOpen,
+    infractionsDragPos,
+    mapBoxSize.width,
+    mapBoxSize.height,
+    rightControlsReservePx,
+    sigAvoidRect,
+    canUseSigWorkbench,
+    showAlerts,
+  ]);
+
+  const handleInfractionsDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button')) return;
+    const cardEl = infractionsCardWrapRef.current;
+    if (!infractionsCardRect || !cardEl) return;
+    e.preventDefault();
+    const origLeft = infractionsCardRect.left;
+    const origTop = infractionsCardRect.top;
+    const rightSafe = mapBoxSize.width < 768 ? 12 : Math.max(76, rightControlsReservePx);
+    const maxL = Math.max(12, mapBoxSize.width - rightSafe - infractionsCardRect.width - 12);
+    const maxT = Math.max(12, mapBoxSize.height - infractionsCardRect.height - (mapBoxSize.width < 768 ? 80 : 16));
+    let finalLeft = origLeft;
+    let finalTop = origTop;
+    let moved = false;
+
+    infractionsDragStateRef.current = { startX: e.clientX, startY: e.clientY, origLeft, origTop };
+    cardEl.style.transition = 'none';
+    cardEl.style.willChange = 'transform';
+
+    const onMove = (ev: PointerEvent) => {
+      const st = infractionsDragStateRef.current;
+      if (!st) return;
+      finalLeft = Math.round(Math.min(maxL, Math.max(12, st.origLeft + (ev.clientX - st.startX))));
+      finalTop = Math.round(Math.min(maxT, Math.max(12, st.origTop + (ev.clientY - st.startY))));
+      moved = true;
+      cardEl.style.transform = `translate3d(${finalLeft - origLeft}px, ${finalTop - origTop}px, 0)`;
+    };
+    const onUp = () => {
+      infractionsDragStateRef.current = null;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+      cardEl.style.transform = '';
+      cardEl.style.willChange = '';
+      if (moved) {
+        cardEl.style.left = `${finalLeft}px`;
+        cardEl.style.top = `${finalTop}px`;
+        setInfractionsDragPos({ left: finalLeft, top: finalTop });
+      }
+      window.requestAnimationFrame(() => {
+        if (cardEl) cardEl.style.transition = '';
+      });
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
   return (
     <div className="map-page-container">
-      <div className="map-content">
+      <div className="map-content" ref={mapContentRef}>
         {initialLoading && (
           <div className="map-initial-loader-overlay">
             <div className="map-initial-loader">
@@ -1952,6 +2176,7 @@ const FullMapPage: React.FC = () => {
           onPointerDown={onToolbarPointerDown}
           onPointerMove={onToolbarPointerMove}
           onPointerUp={onToolbarPointerUp}
+          onPointerCancel={onToolbarPointerUp}
           style={{
             position: 'fixed',
             right: 12,
@@ -3014,6 +3239,51 @@ const FullMapPage: React.FC = () => {
               )}
             </div>
           )}
+          {canUseSigWorkbench && (
+            <button
+              type="button"
+              className={`map-control-button ${sigDrawerOpen ? 'active' : ''}`}
+              style={{ order: 99 }}
+              onClick={() => {
+                if (!sigDrawerOpen) {
+                  setSigDrawerOpen(true);
+                  setSigDrawerMinimized(false);
+                } else if (sigDrawerMinimized) {
+                  setSigDrawerMinimized(false);
+                } else {
+                  setSigDrawerOpen(false);
+                }
+              }}
+              title={`Outils SIG${sigWorkLayers.length > 0 ? ` (${sigWorkLayers.length})` : ''}`}
+            >
+              <span
+                className="map-icon-slot"
+                style={{
+                  marginRight: controlsCollapsed ? 0 : 6,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <LucideLayers className="w-4 h-4 text-[#0b5d3f]" />
+              </span>
+              <span>Outils SIG</span>
+              {sigWorkLayers.length > 0 && (
+                <span
+                  className="protected-badge"
+                  style={{
+                    marginLeft: 'auto',
+                    background: '#065f46',
+                    color: '#ffffff',
+                    fontWeight: 700,
+                  }}
+                  aria-label="Nombre de couches SIG"
+                >
+                  {sigWorkLayers.length}
+                </span>
+              )}
+            </button>
+          )}
           </div>
         </div>
 
@@ -3114,12 +3384,9 @@ const FullMapPage: React.FC = () => {
             });
           }}
           sigAvoidRect={sigAvoidRect}
-          rightControlsReservePx={
-            controlsCollapsed
-              ? (alertsOptionsExpanded || regionsExpanded || departementsExpanded || protectedZonesExpanded || basemapExpanded ? 296 : 76)
-              : (alertsOptionsExpanded || regionsExpanded || departementsExpanded || protectedZonesExpanded || basemapExpanded ? 430 : 216)
-          }
+          rightControlsReservePx={rightControlsReservePx}
           infractionsOpen={Boolean(infractionsPanel)}
+          infractionsAvoidRect={infractionsCardRect}
           colorizeRegionsByStatus={colorizeRegionsByStatus}
           loadProgress={loadProgress}
           initialCenter={initialCenter}
@@ -3130,6 +3397,10 @@ const FullMapPage: React.FC = () => {
           <SigWorkbenchBar
             workLayers={sigWorkLayers}
             onWorkLayersChange={setSigWorkLayers}
+            drawerOpen={sigDrawerOpen}
+            onDrawerOpenChange={setSigDrawerOpen}
+            drawerMinimized={sigDrawerMinimized}
+            onDrawerMinimizedChange={setSigDrawerMinimized}
             onFocusLocation={(lat, lon, label, zoom) => {
               (mapRef.current as any)?.focusLocation?.(lat, lon, label, zoom);
             }}
@@ -3146,12 +3417,14 @@ const FullMapPage: React.FC = () => {
             onSigDrawSessionChange={setSigDrawSession}
             onActiveLayerIdChange={setSigActiveLayerId}
             onAvoidRectChange={setSigAvoidRect}
-            leftReservePx={infractionsPanel ? 344 : showAlerts ? 276 : 12}
-            rightReservePx={
-              controlsCollapsed
-                ? (alertsOptionsExpanded || regionsExpanded || departementsExpanded || protectedZonesExpanded || basemapExpanded ? 296 : 76)
-                : (alertsOptionsExpanded || regionsExpanded || departementsExpanded || protectedZonesExpanded || basemapExpanded ? 430 : 216)
+            leftReservePx={
+              infractionsCardRect && infractionsCardRect.left < 120
+                ? Math.round(infractionsCardRect.left + infractionsCardRect.width + 14)
+                : showAlerts
+                  ? 276
+                  : 12
             }
+            rightReservePx={rightControlsReservePx}
             activeMapTargets={[
               ...activeProtectedTypes
                 .filter((pt) => Boolean(activeDynamicProtected[normZoneKey(pt.key)]))
@@ -3187,179 +3460,208 @@ const FullMapPage: React.FC = () => {
           />
         )}
 
-        {infractionsPanel && (
+        {infractionsPanel && infractionsCardRect && (
           <div
+            ref={infractionsCardWrapRef}
             style={{
               position: 'absolute',
-              left: 16,
-              bottom: (typeof window !== 'undefined' && window.innerWidth < 768) ? 80 : 16,
-              zIndex: 1040,
-              maxWidth: `calc(100% - ${(controlsCollapsed ? 76 : 216) + 28}px)`,
-              transition: 'max-width 160ms ease',
+              left: infractionsCardRect.left,
+              top: infractionsCardRect.top,
+              width: infractionsCardRect.width,
+              maxWidth: 'calc(100% - 24px)',
+              maxHeight: 'calc(100% - 28px)',
+              zIndex: 1045,
+              transition: 'left 180ms ease, top 180ms ease, width 180ms ease',
             }}
           >
-            <div style={{ background: 'white', borderRadius: 8, boxShadow: '0 6px 24px rgba(0,0,0,0.18)', padding: 12, border: '1px solid #e5e7eb' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 }}>
-                <div style={{ fontWeight: 700 }}>Infractions - {infractionsPanel.region}</div>
-                <button onClick={() => setInfractionsPanel(null)} style={{ border: 'none', background: 'transparent', cursor: 'pointer', fontWeight: 700 }}>×</button>
+            <div
+              className="rounded-2xl bg-white border border-slate-200/90 shadow-[0_12px_32px_rgba(15,23,42,0.16)] overflow-hidden flex flex-col max-h-full"
+              style={{ backgroundColor: 'rgba(255, 255, 255, 0.96)' }}
+            >
+              {/* En-tête épuré déplaçable (icône repère vert + titre + bouton fermer rond) */}
+              <div
+                onPointerDown={handleInfractionsDragStart}
+                title="Glisser pour déplacer la fiche"
+                className="flex items-center justify-between gap-2 px-4 py-3 border-b border-slate-100 cursor-move select-none shrink-0"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <LucideMapPin className="w-[18px] h-[18px] text-[#0b5d3f] shrink-0" />
+                  <h3 className="text-[14.5px] font-bold text-slate-900 truncate">
+                    Infractions - {infractionsPanel.region}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setInfractionsPanel(null)}
+                  title="Fermer"
+                  aria-label="Fermer la fiche infractions"
+                  className="h-7 w-7 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 flex items-center justify-center shrink-0 transition-colors"
+                >
+                  <LucideX className="w-3.5 h-3.5" />
+                </button>
               </div>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8, marginBottom: 8 }}>
-                <div style={{ background: '#f3f4f6', borderRadius: 6, padding: 8, textAlign: 'center' }}>
-                  <div style={{ fontSize: 12, color: '#374151' }}>Infractions</div>
-                  <div
-                    onClick={() => setInfractionsPanel(null)}
-                    title="Fermer"
-                    style={{ fontSize: 18, fontWeight: 700, cursor: 'pointer' }}
-                  >{infractionsPanel.totals.infractions}</div>
+
+              {/* Corps principal : Part d'utilisation des codes + Donut SVG 2D plat */}
+              <div className="px-4 py-3.5 overflow-y-auto min-w-0">
+                <div className="text-[12.5px] font-semibold text-slate-600 mb-3">
+                  Part d&apos;utilisation des codes
                 </div>
-                <div style={{ background: '#f3f4f6', borderRadius: 6, padding: 8, textAlign: 'center' }}>
-                  <div style={{ fontSize: 12, color: '#374151' }}>Contrevenants</div>
-                  <div
-                    onClick={() => setInfractionsPanel(null)}
-                    title="Fermer"
-                    style={{ fontSize: 18, fontWeight: 700, cursor: 'pointer' }}
-                  >{infractionsPanel.totals.contrevenants}</div>
-                </div>
-                <div style={{ background: '#f3f4f6', borderRadius: 6, padding: 8, textAlign: 'center' }}>
-                  <div style={{ fontSize: 12, color: '#374151' }}>Recette</div>
-                  <div
-                    onClick={() => setInfractionsPanel(null)}
-                    title="Fermer"
-                    style={{ fontSize: 18, fontWeight: 700, cursor: 'pointer' }}
-                  >
-                    {new Intl.NumberFormat('fr-FR').format(infractionsPanel.totals.recette)}
-                  </div>
-                </div>
-              </div>
-              {/* Diagramme unique: pourcentage d'utilisation des codes (basé sur le nombre d'infractions par code) */}
-              {(() => {
-                const data = infractionsPanel.byCodeInfractions;
-                if (!data.length) return null;
-                const total = data.reduce((s, d) => s + d.value, 0) || 1;
-                const fallbackColor = '#d6b48d';
-                let acc = 0;
-                const stops = data.map((d) => {
-                  const sliceColor = d.color || fallbackColor;
-                  const start = (acc / total) * 360;
-                  acc += d.value;
-                  const end = (acc / total) * 360;
-                  return `${sliceColor} ${start}deg ${end}deg`;
-                }).join(',');
-                const gradient = stops || `${fallbackColor} 0deg 360deg`;
-                const topSlice = data[0];
-                const baseSliceColor = topSlice?.color || fallbackColor;
-                const topPercent = Math.round(((topSlice?.value || 0) / total) * 100);
-                return (
-                  <div>
-                    <div style={{ fontWeight: 600, marginBottom: 6, color: '#111827' }}>Part d'utilisation des codes</div>
-                    <div style={{ display: 'flex', gap: 8 }}>
-                      <div
-                        style={{
-                          position: 'relative',
-                          width: 128,
-                          height: 128,
-                          perspective: '650px',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
-                      >
-                        <div
-                          style={{
-                            position: 'absolute',
-                            bottom: -18,
-                            width: '86%',
-                            height: '26%',
-                            borderRadius: '50%',
-                            background: 'radial-gradient(circle, rgba(0, 0, 0, 0.24), rgba(0, 0, 0, 0))',
-                            filter: 'blur(4px)',
-                            zIndex: 0,
-                          }}
-                        />
-                        <div
-                          style={{
-                            position: 'relative',
-                            width: '100%',
-                            height: '100%',
-                            borderRadius: '50%',
-                            background: `conic-gradient(${gradient})`,
-                            transform: 'rotateX(35deg)',
-                            boxShadow: '0 18px 28px rgba(0, 0, 0, 0.25)',
-                            border: '1px solid rgba(17, 24, 39, 0.4)',
-                            overflow: 'hidden',
-                            zIndex: 1,
-                          }}
-                        >
-                          <div
-                            style={{
-                              position: 'absolute',
-                              bottom: '-45%',
-                              left: 0,
-                              width: '100%',
-                              height: '70%',
-                              borderRadius: '50%',
-                              background: `linear-gradient(to bottom, ${baseSliceColor}, rgba(0, 0, 0, 0.35))`,
-                              opacity: 0.85,
-                            }}
+
+                {(() => {
+                  const data = infractionsPanel.byCodeInfractions;
+                  const total = data.reduce((s, d) => s + d.value, 0) || 1;
+                  const fallbackColor = '#2563eb';
+                  const radius = 44;
+                  const circumference = 2 * Math.PI * radius;
+                  let offsetAccum = 0;
+
+                  const activeIdx =
+                    infractionsHoverIdx !== null && data[infractionsHoverIdx] ? infractionsHoverIdx : 0;
+                  const activeSlice = data[activeIdx];
+                  const activePercent = activeSlice ? Math.round((activeSlice.value / total) * 100) : 0;
+
+                  return (
+                    <div className="flex items-center gap-3 min-w-0">
+                      {/* Donut 2D vectoriel net */}
+                      <div className="relative w-[100px] h-[100px] shrink-0 flex items-center justify-center">
+                        <svg viewBox="0 0 120 120" className="w-full h-full -rotate-90" aria-hidden="true">
+                          <circle
+                            cx="60"
+                            cy="60"
+                            r={radius}
+                            fill="none"
+                            stroke="#f1f5f9"
+                            strokeWidth="20"
                           />
-                          <div
-                            style={{
-                              position: 'absolute',
-                              top: '8%',
-                              left: '12%',
-                              width: '76%',
-                              height: '38%',
-                              borderRadius: '50%',
-                              background: 'radial-gradient(circle at 50% 20%, rgba(255, 255, 255, 0.6), rgba(255, 255, 255, 0))',
-                              pointerEvents: 'none',
-                            }}
-                          />
-                          <div
-                            style={{
-                              position: 'absolute',
-                              top: '18%',
-                              left: '18%',
-                              width: '64%',
-                              height: '64%',
-                              borderRadius: '50%',
-                              background: 'linear-gradient(160deg, rgba(255,255,255,0.95), rgba(229,231,235,0.55))',
-                              border: '1px solid rgba(17,24,39,0.12)',
-                              display: 'flex',
-                              flexDirection: 'column',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              transform: 'rotateX(-35deg)',
-                              boxShadow: 'inset 0 6px 12px rgba(0,0,0,0.08)',
-                              pointerEvents: 'none',
-                            }}
-                          >
-                            <div style={{ fontSize: 22, fontWeight: 700, color: '#111827', lineHeight: 1 }}>{topPercent}%</div>
-                            <div style={{ fontSize: 10, color: '#4b5563', textAlign: 'center', padding: '0 6px' }}>{topSlice?.label || '-'}</div>
-                          </div>
+                          {data.map((d, i) => {
+                            const frac = d.value / total;
+                            const dashLen = Math.max(0, frac * circumference);
+                            const dashOffset = -offsetAccum;
+                            offsetAccum += dashLen;
+                            const isHovered = infractionsHoverIdx === i;
+                            return (
+                              <circle
+                                key={d.label || i}
+                                cx="60"
+                                cy="60"
+                                r={radius}
+                                fill="none"
+                                stroke={d.color || fallbackColor}
+                                strokeWidth={isHovered ? 22 : 20}
+                                strokeDasharray={`${dashLen} ${circumference}`}
+                                strokeDashoffset={dashOffset}
+                                className="cursor-pointer transition-all duration-150"
+                                style={{
+                                  opacity: infractionsHoverIdx !== null && !isHovered ? 0.55 : 1,
+                                }}
+                                onMouseEnter={() => setInfractionsHoverIdx(i)}
+                                onMouseLeave={() => setInfractionsHoverIdx(null)}
+                              />
+                            );
+                          })}
+                        </svg>
+                        <div className="pointer-events-none absolute inset-0 flex items-center justify-center text-center px-2">
+                          <span className="text-[20px] font-bold text-slate-900 leading-none tabular-nums">
+                            {activePercent}%
+                          </span>
                         </div>
                       </div>
-                      <div style={{ display: 'grid', gap: 4, alignContent: 'start' }}>
-                        {data.slice(0, 8).map((d, i) => (
-                          <div key={d.label || i} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-                            <span
-                              style={{
-                                width: 10,
-                                height: 10,
-                                background: d.color || fallbackColor,
-                                borderRadius: 2,
-                                display: 'inline-block',
-                                boxShadow: '0 0 4px rgba(0, 0, 0, 0.18)',
-                              }}
-                            />
-                            <span style={{ color: '#111827' }}>{d.label}</span>
-                            <span style={{ marginLeft: 'auto', fontWeight: 600 }}>{Math.round((d.value / total) * 100)}%</span>
-                          </div>
-                        ))}
+
+                      {/* Légende des codes à droite */}
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        {data.length === 0 ? (
+                          <div className="text-xs text-slate-400">Aucune donnée par code</div>
+                        ) : (
+                          data.slice(0, 8).map((d, i) => {
+                            const pct = Math.round((d.value / total) * 100);
+                            const isHovered = infractionsHoverIdx === i;
+                            return (
+                              <div
+                                key={d.label || i}
+                                onMouseEnter={() => setInfractionsHoverIdx(i)}
+                                onMouseLeave={() => setInfractionsHoverIdx(null)}
+                                className={`flex items-center justify-between gap-2 rounded-md px-1.5 py-0.5 text-xs cursor-default transition-colors ${
+                                  isHovered ? 'bg-slate-100/90' : ''
+                                }`}
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <span
+                                    className="w-3 h-3 rounded-[3px] shrink-0"
+                                    style={{ backgroundColor: d.color || fallbackColor }}
+                                  />
+                                  <span className="text-slate-700 font-medium truncate" title={d.label}>
+                                    {d.label}
+                                  </span>
+                                </div>
+                                <span className="font-bold text-slate-900 tabular-nums shrink-0">{pct}%</span>
+                              </div>
+                            );
+                          })
+                        )}
                       </div>
                     </div>
-                  </div>
-                );
-              })()}
+                  );
+                })()}
+
+                {/* Bloc détail dépliable (3 KPI centrés avec carte Recette responsive aux grands montants) */}
+                {infractionsDetailOpen && (() => {
+                  const recetteFormatted = infractionsPanel.totals.recette.toLocaleString('fr-FR');
+                  const recetteFontSizeClass =
+                    recetteFormatted.length >= 12
+                      ? 'text-[11px]'
+                      : recetteFormatted.length >= 9
+                        ? 'text-[12.5px]'
+                        : 'text-[14.5px]';
+                  return (
+                    <div className="mt-3.5 pt-3 border-t border-slate-100">
+                      <div className="grid grid-cols-[minmax(0,0.9fr)_minmax(0,1.05fr)_minmax(0,1.35fr)] gap-2">
+                        <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-2 py-2 flex flex-col items-center justify-center text-center min-w-0">
+                          <span className="text-[10.5px] font-medium text-slate-500 whitespace-nowrap">Infractions</span>
+                          <span className="text-[15px] font-bold text-slate-900 tabular-nums mt-0.5">
+                            {infractionsPanel.totals.infractions.toLocaleString('fr-FR')}
+                          </span>
+                        </div>
+                        <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-2 py-2 flex flex-col items-center justify-center text-center min-w-0">
+                          <span className="text-[10.5px] font-medium text-slate-500 whitespace-nowrap">Contrevenants</span>
+                          <span className="text-[15px] font-bold text-slate-900 tabular-nums mt-0.5">
+                            {infractionsPanel.totals.contrevenants.toLocaleString('fr-FR')}
+                          </span>
+                        </div>
+                        <div className="rounded-xl bg-slate-50 border border-slate-200/80 px-2 py-2 flex flex-col items-center justify-center text-center min-w-0">
+                          <span className="text-[10.5px] font-medium text-slate-500 whitespace-nowrap">Transaction</span>
+                          <span
+                            className={`${recetteFontSizeClass} font-bold text-[#0b5d3f] tabular-nums mt-0.5 whitespace-nowrap leading-tight`}
+                            title={`${recetteFormatted} FCFA`}
+                          >
+                            {recetteFormatted}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* Pied de carte avec lien centré "Voir le détail des infractions" */}
+              <div className="border-t border-slate-100 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setInfractionsDetailOpen((v) => !v)}
+                  className="w-full px-4 py-2.5 text-xs font-semibold text-[#0b5d3f] hover:text-[#094c33] hover:bg-emerald-50/50 inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-colors"
+                >
+                  {infractionsDetailOpen ? (
+                    <>
+                      <span>Masquer le détail</span>
+                      <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                    </>
+                  ) : (
+                    <>
+                      <span>Voir le détail des infractions</span>
+                      <ArrowRight className="w-3.5 h-3.5 shrink-0" />
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
           </div>
         )}

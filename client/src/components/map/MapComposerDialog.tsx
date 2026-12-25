@@ -957,24 +957,39 @@ export const MapComposerDialog: React.FC<MapComposerDialogProps> = ({
         const pat = wl.fillPattern || 'solid';
         const patUrl = patternUrlByLayer.get(wl.id);
         const geoLayer = L.geoJSON(wl.geojson as any, {
-          style: () => {
-            if (pat === 'outline') {
-              return { renderer, color: wl.color, weight: 2.8, fill: true, fillColor: wl.color, fillOpacity: 0.01 };
+          style: (feature) => {
+            const fProps = (feature?.properties || {}) as Record<string, any>;
+            const featColor =
+              typeof fProps.__sigColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(fProps.__sigColor)
+                ? fProps.__sigColor
+                : wl.color;
+            const featFillOpRaw = fProps.__sigFillOpacity !== undefined ? Number(fProps.__sigFillOpacity) : NaN;
+            const hasFeatFillOp = Number.isFinite(featFillOpRaw);
+            if (pat === 'outline' || (hasFeatFillOp && featFillOpRaw === 0)) {
+              return { renderer, color: featColor, weight: 2.8, fill: true, fillColor: featColor, fillOpacity: 0.01 };
             }
-            if (patUrl) {
-              return { renderer, color: wl.color, weight: 2.4, fillColor: patUrl, fillOpacity: 0.92 };
+            if (patUrl && !fProps.__sigColor) {
+              return { renderer, color: featColor, weight: 2.4, fillColor: patUrl, fillOpacity: 0.92 };
             }
             return {
               renderer,
-              color: wl.color,
+              color: featColor,
               weight: 2.4,
-              fillColor: wl.color,
-              fillOpacity: Number.isFinite(wl.fillOpacity) ? wl.fillOpacity : 0.32,
+              fillColor: featColor,
+              fillOpacity: hasFeatFillOp
+                ? featFillOpRaw
+                : Number.isFinite(wl.fillOpacity)
+                  ? wl.fillOpacity
+                  : 0.32,
             };
           },
-          pointToLayer: (_f, latlng) => {
+          pointToLayer: (f, latlng) => {
+            const fProps = (f?.properties || {}) as Record<string, any>;
             const sym = wl.pointSymbol || 'dot';
-            const fill = wl.color || '#dc2626';
+            const fill =
+              typeof fProps.__sigColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(fProps.__sigColor)
+                ? fProps.__sigColor
+                : wl.color || '#dc2626';
             const baseSize = Number.isFinite(wl.pointSize) ? Number(wl.pointSize) : 14;
             const sz = sym === 'pin' ? baseSize + 10 : sym === 'dot' ? baseSize + 2 : baseSize + 4;
             let innerSvg = '';

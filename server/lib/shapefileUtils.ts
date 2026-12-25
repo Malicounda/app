@@ -251,6 +251,12 @@ export function reprojectGeometry(geometry: any, fromProj: string, toProj: strin
       ),
     };
   }
+  if (geometry.type === 'GeometryCollection' && Array.isArray(geometry.geometries)) {
+    return {
+      type: 'GeometryCollection',
+      geometries: geometry.geometries.map((g: any) => reprojectGeometry(g, fromProj, toProj)),
+    };
+  }
   return geometry;
 }
 

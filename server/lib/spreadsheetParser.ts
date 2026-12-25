@@ -120,11 +120,16 @@ export function unzipEntries(buffer: Buffer): Map<string, Buffer> {
     const rawSlice = buffer.subarray(dataStart, dataStart + compressedSize);
 
     let fileData: Buffer;
-    if (compressionMethod === 0) {
-      fileData = rawSlice;
-    } else if (compressionMethod === 8) {
-      fileData = zlib.inflateRawSync(rawSlice);
-    } else {
+    try {
+      if (compressionMethod === 0) {
+        fileData = rawSlice;
+      } else if (compressionMethod === 8) {
+        fileData = zlib.inflateRawSync(rawSlice);
+      } else {
+        continue;
+      }
+    } catch {
+      // Ignorer uniquement cette entrée corrompue ou non supportée sans bloquer le reste de l'archive
       continue;
     }
     entries.set(fileName.replace(/\\/g, '/'), fileData);

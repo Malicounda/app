@@ -15,31 +15,33 @@ html, body, #root {
 
 .map-page-container {
   position: fixed;
-  top: 0;
+  top: var(--fixed-top, 52px);
   left: 0;
   right: 0;
   bottom: 0;
   display: flex;
   flex-direction: column;
-  height: 100vh;
-  width: 100%;
+  width: auto;
+  height: auto;
   margin: 0;
-  padding-top: 1cm; /* Ajusté à 1cm (3.5cm - 2.5cm) */
+  padding-top: 0;
   background-color: #f8f9fa;
   overflow: hidden;
   box-sizing: border-box;
-  transition: margin-left 200ms ease, margin-top 200ms ease, width 200ms ease, height 200ms ease;
+  transition: left 200ms ease, top 200ms ease;
 }
 
 .map-content {
   position: relative;
   flex: 1;
+  min-height: 0;
   width: 100%;
-  height: calc(100% - 76px + 1cm); /* Ajustement de la hauteur */
+  height: 100%;
   margin: 0;
   padding: 0;
   overflow: hidden;
   background-color: #f8f9fa;
+  box-sizing: border-box;
 }
 
 .map-header {
@@ -270,8 +272,12 @@ html, body, #root {
 
 /* --- Bloc de contrôles unifié en bas à droite --- */
 
-/* 1. Conteneur principal */
+/* 1. Conteneur principal (toujours calé au-dessus de la limite basse de la fenêtre) */
 .leaflet-bottom.leaflet-right {
+  bottom: max(8px, env(safe-area-inset-bottom, 0px)) !important;
+  right: 10px !important;
+  max-width: calc(100% - 20px) !important;
+  z-index: 950 !important;
   display: flex;
   flex-direction: row;
   align-items: stretch; /* Force tous les enfants à avoir la même hauteur */
@@ -315,6 +321,20 @@ html, body, #root {
   border-radius: 0 !important;
   box-shadow: none !important;
   padding: 0 6px !important;
+}
+
+.leaflet-bottom.leaflet-right .scodi-gps-scale-control {
+  order: -1;
+  border-right: 1px solid rgba(148, 163, 184, 0.45) !important;
+  padding: 2px 6px 2px 2px !important;
+  margin-right: 2px !important;
+  pointer-events: auto;
+}
+
+@media (max-width: 639px) {
+  .leaflet-bottom.leaflet-right .scodi-gps-scale-control {
+    display: none !important;
+  }
 }
 
 .leaflet-bottom.leaflet-right:not(:has(.leaflet-control-attribution)) .leaflet-control.leaflet-bar {
@@ -910,13 +930,17 @@ html, body {
   transition: left 200ms ease, width 200ms ease, padding 200ms ease;
 }
 
-/* Mobile/Tablet: occuper tout l'espace sous l'en-tête */
-@media (max-width: 1023px) {
+/* Mobile (< 768px): occuper tout l'espace sous l'en-tête jusqu'au bord bas réel du viewport */
+@media (max-width: 767px) {
   .map-page-container {
     margin: 0;
-    padding-top: var(--fixed-top, 52px);
-    width: 100%;
-    height: 100dvh;
+    padding-top: 0 !important;
+    top: var(--fixed-top, 52px);
+    left: 0;
+    right: 0;
+    bottom: 0;
+    width: auto;
+    height: auto;
   }
 
   .map-content {
@@ -924,20 +948,23 @@ html, body {
   }
 }
 
-/* Disposition: laisser l'espace pour la nav (haut) et la sidebar (gauche) sur desktop */
-@media (min-width: 1024px) {
+/* Tablette/Desktop (>= 768px): laisser l'espace pour la nav (haut) et la sidebar (gauche), ancré strictement à bottom: 0 */
+@media (min-width: 768px) {
   :root {
     /* Valeurs par défaut au cas où les variables ne seraient pas encore posées */
     --fixed-top: 60px;
-    --sidebar-width: 16rem; /* 256px */
+    --sidebar-width: 15rem; /* 240px */
   }
 
   .map-page-container {
-    margin-left: var(--sidebar-width);
-    margin-top: var(--fixed-top);
+    margin: 0 !important;
     padding-top: 0 !important;
-    width: calc(100% - var(--sidebar-width));
-    height: calc(100vh - var(--fixed-top));
+    top: var(--fixed-top, 52px);
+    left: var(--sidebar-width, 0px);
+    right: 0;
+    bottom: 0;
+    width: auto;
+    height: auto;
   }
 
   /* Ajuster l'ancrage du panneau de contrôle sous la nav */

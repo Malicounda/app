@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { db } from '../db.js';
 import { normalizeOriginalFilename } from '../lib/filenameEncoding.js';
 import { repairMojibakeString } from '../lib/shapefileUtils.js';
-import { parseSigUpload, type SigCrsChoice } from '../lib/sigFileParser.js';
+import { parseSigUpload, type ParsedSigLayer, type SigCrsChoice, type SigCsvGeometryMode } from '../lib/sigFileParser.js';
 import { resolveDisabledNavKeysForUser } from '../controllers/navMenuRules.controller.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 
@@ -392,14 +392,397 @@ function normalizeCrsChoice(raw: unknown): SigCrsChoice {
   const v = String(raw || '').trim().toUpperCase();
   if (v === 'EPSG:4326') return 'EPSG:4326';
   if (v === 'EPSG:32628') return 'EPSG:32628';
+  if (v === 'EPSG:32629') return 'EPSG:32629';
+  if (v === 'EPSG:3857') return 'EPSG:3857';
   return 'auto';
 }
 
 function extractCsvOptions(body: any) {
   const xColumn = typeof body?.xColumn === 'string' && body.xColumn.trim() ? body.xColumn.trim() : undefined;
   const yColumn = typeof body?.yColumn === 'string' && body.yColumn.trim() ? body.yColumn.trim() : undefined;
-  const geometryMode = body?.geometryMode === 'polygon' ? ('polygon' as const) : ('points' as const);
-  return { xColumn, yColumn, geometryMode };
+  const groupByColumn =
+    typeof body?.groupByColumn === 'string' && body.groupByColumn.trim() ? body.groupByColumn.trim() : undefined;
+  const rawMode = String(body?.geometryMode || '').trim().toLowerCase();
+  const geometryMode: SigCsvGeometryMode =
+    rawMode === 'polygon' ? 'polygon' : rawMode === 'line' ? 'line' : 'points';
+  const swapAxes = body?.swapAxes === true || String(body?.swapAxes || '').toLowerCase() === 'true';
+  return { xColumn, yColumn, geometryMode, swapAxes, groupByColumn };
+}
+
+function parseJsonStringArray(raw: unknown): string[] | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (Array.isArray(raw)) return raw.map((v) => String(v));
+  try {
+    const parsed = JSON.parse(String(raw));
+    return Array.isArray(parsed) ? parsed.map((v) => String(v)) : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseJsonNumberArray(raw: unknown): number[] | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (Array.isArray(raw)) return raw.map((v) => Number(v)).filter((n) => Number.isInteger(n) && n >= 0);
+  try {
+    const parsed = JSON.parse(String(raw));
+    return Array.isArray(parsed)
+      ? parsed.map((v) => Number(v)).filter((n) => Number.isInteger(n) && n >= 0)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function extractFeatureLabel(props: Record<string, any> | null | undefined, idx: number): string {
+  const p = props || {};
+  const cleanNom = typeof p.nom === 'string' && /^Point CSV \d+$/i.test(p.nom.trim()) ? undefined : p.nom;
+  const candidate =
+    p.Points ??
+    p.Point ??
+    p.points ??
+    p.point ??
+    p.Matricules ??
+    p.matricule ??
+    p.Borne ??
+    p.borne ??
+    cleanNom ??
+    p.name ??
+    p.NOM ??
+    p.NAME ??
+    p.LIBELLE ??
+    p.libelle ??
+    p.title ??
+    p.id ??
+    p.ID ??
+    p.code ??
+    p.CODE;
+  if (candidate !== undefined && candidate !== null && String(candidate).trim() !== '') {
+    return repairMojibakeString(String(candidate).trim()).slice(0, 140);
+  }
+  return `Entité ${idx + 1}`;
+}
+
+function isCoordInSenegalBounds(geom: any): boolean {
+  const walk = (arr: any): [number, number] | null => {
+    if (!Array.isArray(arr) || arr.length === 0) return null;
+    if (typeof arr[0] === 'number' && typeof arr[1] === 'number') return [arr[0], arr[1]];
+    for (const item of arr) {
+      const hit = walk(item);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const pt =
+    geom?.type === 'GeometryCollection' && Array.isArray(geom?.geometries)
+      ? walk(geom.geometries[0]?.coordinates)
+      : walk(geom?.coordinates);
+  if (!pt) return false;
+  return pt[0] >= -17.65 && pt[0] <= -11.3 && pt[1] >= 12.25 && pt[1] <= 16.75;
+}
+
+const MULTI_LAYER_PALETTE = [
+  '#dc2626',
+  '#0b5d3f',
+  '#2563eb',
+  '#d97706',
+  '#7c3aed',
+  '#0891b2',
+  '#e11d48',
+  '#16a34a',
+];
+
+function parseJsonStringRecord(raw: unknown): Record<string, string> {
+  if (!raw) return {};
+  if (typeof raw === 'object' && !Array.isArray(raw)) {
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (v !== undefined && v !== null && String(v).trim() !== '') {
+        out[String(k)] = String(v).trim();
+      }
+    }
+    return out;
+  }
+  try {
+    const parsed = JSON.parse(String(raw));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (v !== undefined && v !== null && String(v).trim() !== '') {
+        out[String(k)] = String(v).trim();
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+async function enrichPreviewWithPostGIS(layers: ParsedSigLayer[]) {
+  const flatItems: Array<{
+    idx: number;
+    layerId: string;
+    layerName: string;
+    name: string;
+    geomType: string;
+    outOfBounds: boolean;
+    feature: { type: 'Feature'; geometry: any; properties: Record<string, any> };
+  }> = [];
+  const attributeColsSet = new Set<string>();
+
+  for (const layer of layers) {
+    for (const f of layer.collection.features) {
+      const idx = flatItems.length;
+      if (f.properties && typeof f.properties === 'object') {
+        for (const k of Object.keys(f.properties)) {
+          if (k && !k.startsWith('__')) attributeColsSet.add(k);
+        }
+      }
+      flatItems.push({
+        idx,
+        layerId: layer.layerId,
+        layerName: layer.name,
+        name: extractFeatureLabel(f.properties, idx),
+        geomType: String(f.geometry?.type || 'Geometry'),
+        outOfBounds: !isCoordInSenegalBounds(f.geometry),
+        feature: f,
+      });
+    }
+  }
+
+  const previewGeoJson = {
+    type: 'FeatureCollection' as const,
+    features: flatItems.map((it) => ({
+      type: 'Feature' as const,
+      geometry: it.feature.geometry,
+      properties: {
+        ...it.feature.properties,
+        __previewIdx: it.idx,
+        __layerId: it.layerId,
+        __layerName: it.layerName,
+      },
+    })),
+  };
+
+  if (flatItems.length === 0) {
+    return {
+      previewGeoJson,
+      layers: [],
+      featuresSummary: [],
+      attributeColumns: [] as string[],
+      detectedRegions: [] as string[],
+      detectedDepartements: [] as string[],
+      totalSurfaceHa: 0,
+      totalPerimeterKm: 0,
+    };
+  }
+
+  const perIdxMetrics = new Map<
+    number,
+    {
+      areaHa: number;
+      perimKm: number;
+      centroidLon: number | null;
+      centroidLat: number | null;
+      utmX: number | null;
+      utmY: number | null;
+      regions: string[];
+      departements: string[];
+    }
+  >();
+
+  try {
+    // Limiter l'enrichissement PostGIS aux géométries raisonnables (jusqu'à 2500 entités) pour rester instantané
+    const limitedFeatures = flatItems.slice(0, 2500).map((it) => ({
+      idx: it.idx,
+      geometry: it.feature.geometry,
+    }));
+    const payloadStr = JSON.stringify(limitedFeatures);
+
+    const [regCols, depCols] = await Promise.all([getTableColumns('regions'), getTableColumns('departements')]);
+    const regGeomCol = ['geom', 'geometry'].find((c) => regCols.has(c)) || null;
+    const depGeomCol = ['geom', 'geometry'].find((c) => depCols.has(c)) || null;
+
+    const regNormCte = regGeomCol
+      ? `reg_norm AS MATERIALIZED (
+           SELECT r.nom, ${buildNormalizedGeomExpr(`r.${regGeomCol}`)} AS g
+           FROM regions r
+           WHERE r.${regGeomCol} IS NOT NULL
+         )`
+      : `reg_norm AS MATERIALIZED (
+           SELECT NULL::text AS nom, NULL::geometry AS g WHERE false
+         )`;
+
+    const depNormCte = depGeomCol
+      ? `dep_norm AS MATERIALIZED (
+           SELECT d.nom, ${buildNormalizedGeomExpr(`d.${depGeomCol}`)} AS g
+           FROM departements d
+           WHERE d.${depGeomCol} IS NOT NULL
+         )`
+      : `dep_norm AS MATERIALIZED (
+           SELECT NULL::text AS nom, NULL::geometry AS g WHERE false
+         )`;
+
+    const res = await db.execute(sql`
+      WITH ${sql.raw(regNormCte)},
+      ${sql.raw(depNormCte)},
+      raw_feats AS (
+        SELECT
+          (elem->>'idx')::int AS idx,
+          ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((elem->'geometry')::text), 4326)) AS raw_g
+        FROM jsonb_array_elements(${payloadStr}::jsonb) AS elem
+        WHERE elem->'geometry' IS NOT NULL AND (elem->'geometry')::text <> 'null'
+      ),
+      input_feats AS (
+        SELECT
+          idx,
+          CASE
+            WHEN GeometryType(raw_g) IN ('POINT', 'MULTIPOINT') THEN raw_g
+            ELSE ST_MakeValid(raw_g)
+          END AS g
+        FROM raw_feats
+      ),
+      with_cent AS (
+        SELECT
+          idx,
+          g,
+          CASE
+            WHEN GeometryType(g) = 'POINT' THEN g
+            ELSE ST_Centroid(g)
+          END AS c
+        FROM input_feats
+      )
+      SELECT
+        fg.idx,
+        ${sql.raw(buildAreaHaExpr('fg.g'))} AS area_ha,
+        ${sql.raw(buildPerimKmExpr('fg.g'))} AS perim_km,
+        ST_X(fg.c)::float8 AS cent_lon,
+        ST_Y(fg.c)::float8 AS cent_lat,
+        CASE
+          WHEN ST_X(fg.c) BETWEEN -24 AND -6 AND ST_Y(fg.c) BETWEEN 4 AND 26
+          THEN ST_X(ST_Transform(fg.c, 32628))::float8
+          ELSE NULL
+        END AS utm_x,
+        CASE
+          WHEN ST_X(fg.c) BETWEEN -24 AND -6 AND ST_Y(fg.c) BETWEEN 4 AND 26
+          THEN ST_Y(ST_Transform(fg.c, 32628))::float8
+          ELSE NULL
+        END AS utm_y,
+        COALESCE(reg.reg_names, ARRAY[]::text[]) AS regions,
+        COALESCE(dep.dep_names, ARRAY[]::text[]) AS departements
+      FROM with_cent fg
+      LEFT JOIN LATERAL (
+        SELECT ARRAY_AGG(DISTINCT r.nom ORDER BY r.nom) AS reg_names
+        FROM reg_norm r
+        WHERE fg.g && r.g AND ST_Intersects(fg.g, r.g)
+      ) reg ON true
+      LEFT JOIN LATERAL (
+        SELECT ARRAY_AGG(DISTINCT d.nom ORDER BY d.nom) AS dep_names
+        FROM dep_norm d
+        WHERE fg.g && d.g AND ST_Intersects(fg.g, d.g)
+      ) dep ON true
+      ORDER BY fg.idx ASC
+    `);
+
+    for (const row of extractRows(res)) {
+      const idx = Number(row.idx);
+      const regionsArr = Array.isArray(row.regions)
+        ? row.regions.filter(Boolean).map((s: any) => repairMojibakeString(String(s)))
+        : [];
+      const depsArr = Array.isArray(row.departements)
+        ? row.departements.filter(Boolean).map((s: any) => repairMojibakeString(String(s)))
+        : [];
+      const lonNum = Number(row.cent_lon);
+      const latNum = Number(row.cent_lat);
+      const utmXNum = row.utm_x !== null && row.utm_x !== undefined ? Number(row.utm_x) : NaN;
+      const utmYNum = row.utm_y !== null && row.utm_y !== undefined ? Number(row.utm_y) : NaN;
+      perIdxMetrics.set(idx, {
+        areaHa: Number(Number(row.area_ha || 0).toFixed(3)),
+        perimKm: Number(Number(row.perim_km || 0).toFixed(3)),
+        centroidLon: Number.isFinite(lonNum) ? Number(lonNum.toFixed(6)) : null,
+        centroidLat: Number.isFinite(latNum) ? Number(latNum.toFixed(6)) : null,
+        utmX: Number.isFinite(utmXNum) ? Number(utmXNum.toFixed(2)) : null,
+        utmY: Number.isFinite(utmYNum) ? Number(utmYNum.toFixed(2)) : null,
+        regions: regionsArr,
+        departements: depsArr,
+      });
+    }
+  } catch (err) {
+    console.warn('[SIG-WORKBENCH] PostGIS preview enrichment fallback:', (err as any)?.message || err);
+  }
+
+  const allRegions = new Set<string>();
+  const allDepartements = new Set<string>();
+  let totalSurfaceHa = 0;
+  let totalPerimeterKm = 0;
+
+  const featuresSummary = flatItems.map((it) => {
+    const m = perIdxMetrics.get(it.idx) || {
+      areaHa: 0,
+      perimKm: 0,
+      centroidLon: null,
+      centroidLat: null,
+      utmX: null,
+      utmY: null,
+      regions: [],
+      departements: [],
+    };
+    m.regions.forEach((r) => allRegions.add(r));
+    m.departements.forEach((d) => allDepartements.add(d));
+    totalSurfaceHa += m.areaHa;
+    totalPerimeterKm += m.perimKm;
+    return {
+      idx: it.idx,
+      layerId: it.layerId,
+      layerName: it.layerName,
+      name: it.name,
+      geomType: it.geomType,
+      areaHa: m.areaHa,
+      perimKm: m.perimKm,
+      centroidLon: m.centroidLon,
+      centroidLat: m.centroidLat,
+      utmX: m.utmX,
+      utmY: m.utmY,
+      regions: m.regions,
+      departements: m.departements,
+      outOfBounds: it.outOfBounds,
+    };
+  });
+
+  const layersSummary = layers.map((layer) => {
+    const layerFeats = featuresSummary.filter((f) => f.layerId === layer.layerId);
+    const layerRegions = new Set<string>();
+    let areaHa = 0;
+    let perimKm = 0;
+    for (const f of layerFeats) {
+      areaHa += f.areaHa;
+      perimKm += f.perimKm;
+      f.regions.forEach((r) => layerRegions.add(r));
+    }
+    return {
+      layerId: layer.layerId,
+      name: layer.name,
+      format: layer.format,
+      appliedCrs: layer.appliedCrs,
+      missingPrj: Boolean(layer.missingPrj),
+      featureCount: layer.featureCount,
+      geometryTypes: layer.geometryTypes,
+      warnings: layer.warnings,
+      areaHa: Number(areaHa.toFixed(3)),
+      perimKm: Number(perimKm.toFixed(3)),
+      regions: Array.from(layerRegions).sort(),
+    };
+  });
+
+  return {
+    previewGeoJson,
+    layers: layersSummary,
+    featuresSummary,
+    attributeColumns: Array.from(attributeColsSet),
+    detectedRegions: Array.from(allRegions).sort(),
+    detectedDepartements: Array.from(allDepartements).sort(),
+    totalSurfaceHa: Number(totalSurfaceHa.toFixed(3)),
+    totalPerimeterKm: Number(totalPerimeterKm.toFixed(3)),
+  };
 }
 
 router.post('/preview', sigUploadFields, async (req: Request, res: Response) => {
@@ -420,7 +803,23 @@ router.post('/preview', sigUploadFields, async (req: Request, res: Response) => 
       crsChoice,
       csvOptions
     );
-    return res.json({ meta: parsed.meta });
+    if (parsed.meta?.needsColumnMapping || parsed.layers.length === 0) {
+      return res.json({
+        meta: parsed.meta,
+        layers: [],
+        previewGeoJson: { type: 'FeatureCollection', features: [] },
+        featuresSummary: [],
+        detectedRegions: [],
+        detectedDepartements: [],
+        totalSurfaceHa: 0,
+        totalPerimeterKm: 0,
+      });
+    }
+    const enriched = await enrichPreviewWithPostGIS(parsed.layers);
+    return res.json({
+      meta: parsed.meta,
+      ...enriched,
+    });
   } catch (err: any) {
     return res.status(400).json({ message: err?.message || "Impossible d'analyser ce fichier SIG." });
   }
@@ -449,44 +848,248 @@ router.post('/import', sigUploadFields, async (req: Request, res: Response) => {
       return res.status(400).json({ message: 'Sélectionnez les colonnes Champ X et Champ Y valides avant importation.' });
     }
 
+    const selectedLayerIdsArr = parseJsonStringArray(req.body?.selectedLayerIds);
+    const selectedFeatureIndicesArr = parseJsonNumberArray(req.body?.selectedFeatureIndices);
+    const excludedColumnsArr = parseJsonStringArray(req.body?.excludedColumns) || [];
+    const addedColumnsArr = parseJsonStringArray(req.body?.addedColumns) || [];
+    const renamedColumns = parseJsonStringRecord(req.body?.renamedColumns);
+    const featureNameOverrides = parseJsonStringRecord(req.body?.featureNameOverrides);
+    let editedPropertiesByIdx: Record<string, Record<string, any>> = {};
+    if (req.body?.editedPropertiesByIdx) {
+      try {
+        const parsedEdits =
+          typeof req.body.editedPropertiesByIdx === 'string'
+            ? JSON.parse(req.body.editedPropertiesByIdx)
+            : req.body.editedPropertiesByIdx;
+        if (parsedEdits && typeof parsedEdits === 'object' && !Array.isArray(parsedEdits)) {
+          editedPropertiesByIdx = parsedEdits;
+        }
+      } catch {
+        editedPropertiesByIdx = {};
+      }
+    }
+    const includeMetrics = req.body?.includeMetrics === true || String(req.body?.includeMetrics || '').toLowerCase() === 'true';
+    const includeCoords = req.body?.includeCoords === true || String(req.body?.includeCoords || '').toLowerCase() === 'true';
+    const selectedLayerSet = selectedLayerIdsArr ? new Set(selectedLayerIdsArr) : null;
+    const selectedFeatureSet = selectedFeatureIndicesArr ? new Set(selectedFeatureIndicesArr) : null;
+    const excludedColsSet = new Set(excludedColumnsArr);
+    const featureColorsMap = parseJsonStringRecord(req.body?.featureColors);
+    let featureFillOpacitiesMap: Record<string, number> = {};
+    if (req.body?.featureFillOpacities) {
+      try {
+        const parsedFop =
+          typeof req.body.featureFillOpacities === 'string'
+            ? JSON.parse(req.body.featureFillOpacities)
+            : req.body.featureFillOpacities;
+        if (parsedFop && typeof parsedFop === 'object' && !Array.isArray(parsedFop)) {
+          for (const [k, v] of Object.entries(parsedFop)) {
+            const num = Number(v);
+            if (Number.isFinite(num)) featureFillOpacitiesMap[String(k)] = Math.max(0, Math.min(1, num));
+          }
+        }
+      } catch {
+        featureFillOpacitiesMap = {};
+      }
+    }
+
+    let enrichedByIdx: Map<number, { areaHa: number; perimKm: number; centroidLon: number | null; centroidLat: number | null; utmX: number | null; utmY: number | null }> | null = null;
+    if (includeMetrics || includeCoords) {
+      const enriched = await enrichPreviewWithPostGIS(parsed.layers);
+      enrichedByIdx = new Map(
+        enriched.featuresSummary.map((s) => [
+          s.idx,
+          {
+            areaHa: s.areaHa,
+            perimKm: s.perimKm,
+            centroidLon: s.centroidLon,
+            centroidLat: s.centroidLat,
+            utmX: s.utmX,
+            utmY: s.utmY,
+          },
+        ])
+      );
+    }
+
+    // Reconstruire les couches filtrées en respectant exactement les index globaux de /preview
+    const layersToInsert: Array<{ layerId: string; name: string; format: string; collection: typeof parsed.collection }> = [];
+    let globalIdx = 0;
+    for (const layer of parsed.layers) {
+      const keptFeatures: typeof parsed.collection.features = [];
+      for (const feat of layer.collection.features) {
+        const idx = globalIdx;
+        globalIdx += 1;
+        if (selectedLayerSet && !selectedLayerSet.has(layer.layerId)) continue;
+        if (selectedFeatureSet && !selectedFeatureSet.has(idx)) continue;
+
+        const nextProps: Record<string, any> = {};
+        for (const [k, v] of Object.entries(feat.properties || {})) {
+          const finalKey = renamedColumns[k] || k;
+          if (!excludedColsSet.has(k) && !excludedColsSet.has(finalKey)) {
+            nextProps[finalKey] = v;
+          }
+        }
+        for (const addedCol of addedColumnsArr) {
+          if (addedCol && !excludedColsSet.has(addedCol) && !(addedCol in nextProps)) {
+            nextProps[addedCol] = '';
+          }
+        }
+        const overriddenName = featureNameOverrides[String(idx)];
+        if (overriddenName) {
+          nextProps.nom = overriddenName;
+        }
+        const extra = enrichedByIdx?.get(idx);
+        if (includeMetrics && extra) {
+          nextProps.surface_ha = extra.areaHa;
+          nextProps.perimetre_km = extra.perimKm;
+        }
+        if (includeCoords && extra) {
+          if (extra.utmX !== null) nextProps.utm_x = extra.utmX;
+          if (extra.utmY !== null) nextProps.utm_y = extra.utmY;
+          if (extra.centroidLon !== null) nextProps.longitude = extra.centroidLon;
+          if (extra.centroidLat !== null) nextProps.latitude = extra.centroidLat;
+        }
+        // Appliquer les cellules éditées manuellement dans la table attributaire d'aperçu
+        const cellEdits = editedPropertiesByIdx[String(idx)];
+        if (cellEdits && typeof cellEdits === 'object') {
+          for (const [ek, ev] of Object.entries(cellEdits)) {
+            if (ek && !ek.startsWith('__') && !excludedColsSet.has(ek)) {
+              nextProps[ek] = ev;
+            }
+          }
+        }
+        // Conserver la coloration et la transparence spécifiques à chaque entité si définies
+        const customFeatColor = featureColorsMap[String(idx)];
+        if (customFeatColor && /^#[0-9a-fA-F]{6}$/.test(customFeatColor)) {
+          nextProps.__sigColor = customFeatColor;
+        }
+        if (String(idx) in featureFillOpacitiesMap) {
+          nextProps.__sigFillOpacity = featureFillOpacitiesMap[String(idx)];
+        }
+        keptFeatures.push({
+          ...feat,
+          properties: nextProps,
+        });
+      }
+      if (keptFeatures.length > 0) {
+        layersToInsert.push({
+          layerId: layer.layerId,
+          name: layer.name,
+          format: layer.format,
+          collection: { type: 'FeatureCollection', features: keptFeatures },
+        });
+      }
+    }
+
+    if (layersToInsert.length === 0) {
+      return res.status(400).json({ message: 'Sélectionnez au moins une entité ou une couche à importer.' });
+    }
+
     const customName = req.body?.name ? normalizeOriginalFilename(String(req.body.name)) : '';
-    const color = /^#[0-9a-fA-F]{6}$/.test(String(req.body?.color || '')) ? String(req.body.color) : '#dc2626';
-    const layerName = (customName || normalizeOriginalFilename(parsed.baseName)).slice(0, 120);
-    const geojsonStr = JSON.stringify(parsed.collection);
-    const metrics = await computeMetricsFromGeoJson(geojsonStr);
+    const baseColor = /^#[0-9a-fA-F]{6}$/.test(String(req.body?.color || '')) ? String(req.body.color) : '#dc2626';
+    const rawFillOpacity = Number(req.body?.fillOpacity);
+    const baseFillOpacity = Number.isFinite(rawFillOpacity) ? Math.max(0, Math.min(1, rawFillOpacity)) : 0.32;
+    const layerColorsMap = parseJsonStringRecord(req.body?.layerColors);
+    let layerFillOpacitiesMap: Record<string, number> = {};
+    if (req.body?.layerFillOpacities) {
+      try {
+        const parsedOp =
+          typeof req.body.layerFillOpacities === 'string'
+            ? JSON.parse(req.body.layerFillOpacities)
+            : req.body.layerFillOpacities;
+        if (parsedOp && typeof parsedOp === 'object' && !Array.isArray(parsedOp)) {
+          for (const [k, v] of Object.entries(parsedOp)) {
+            const num = Number(v);
+            if (Number.isFinite(num)) layerFillOpacitiesMap[String(k)] = Math.max(0, Math.min(1, num));
+          }
+        }
+      } catch {
+        layerFillOpacitiesMap = {};
+      }
+    }
+    const createdRows: ReturnType<typeof formatWorkLayerRow>[] = [];
 
-    const firstProps = parsed.collection.features[0]?.properties || {};
-    const defaultLabelField =
-      ['Points', 'Point', 'Matricules', 'Borne', 'nom', 'name', 'NOM', 'NAME', 'libelle', 'label'].find((k) => k in firstProps) ||
-      Object.keys(firstProps)[0] ||
-      null;
-
-    const ins = await db.execute(sql`
-      INSERT INTO sig_work_layers (
-        owner_user_id, name, source_format, color, fill_opacity, label_field, show_labels, is_visible,
-        surface_ha, perimeter_km, feature_count, geojson, geom
-      )
-      SELECT
-        ${user.id},
-        ${layerName},
-        ${parsed.format},
-        ${color},
-        0.32,
-        ${defaultLabelField},
-        false,
-        true,
-        ${metrics.surfaceHa},
-        ${metrics.perimeterKm},
-        ${metrics.featureCount},
-        ${geojsonStr}::jsonb,
-        (
-          SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))))
-          FROM jsonb_array_elements((${geojsonStr}::jsonb)->'features') AS f
-          WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+    for (let i = 0; i < layersToInsert.length; i++) {
+      const target = layersToInsert[i];
+      const layerName = (
+        layersToInsert.length === 1
+          ? customName || normalizeOriginalFilename(target.name || parsed.baseName)
+          : normalizeOriginalFilename(target.name)
+      ).slice(0, 120);
+      const customLayerColor = layerColorsMap[target.layerId];
+      const keptCustomColors = Array.from(
+        new Set(
+          target.collection.features
+            .map((f: any) => f?.properties?.__sigColor)
+            .filter((c: any): c is string => typeof c === 'string' && /^#[0-9a-fA-F]{6}$/.test(c))
         )
-      RETURNING *
-    `);
-    return res.status(201).json({ layer: formatWorkLayerRow(extractRows(ins)[0]), meta: parsed.meta });
+      );
+      const allShareCustomColor =
+        keptCustomColors.length === 1 &&
+        target.collection.features.every((f: any) => f?.properties?.__sigColor === keptCustomColors[0]);
+      const color = allShareCustomColor
+        ? keptCustomColors[0]
+        : customLayerColor && /^#[0-9a-fA-F]{6}$/.test(customLayerColor)
+          ? customLayerColor
+          : layersToInsert.length === 1
+            ? baseColor
+            : MULTI_LAYER_PALETTE[i % MULTI_LAYER_PALETTE.length];
+
+      const keptCustomFillOps = target.collection.features
+        .map((f: any) => f?.properties?.__sigFillOpacity)
+        .filter((v: any): v is number => typeof v === 'number' && Number.isFinite(v));
+      const allShareCustomFillOp =
+        keptCustomFillOps.length === target.collection.features.length &&
+        keptCustomFillOps.length > 0 &&
+        keptCustomFillOps.every((v) => v === keptCustomFillOps[0]);
+      const fillOpacity = allShareCustomFillOp
+        ? keptCustomFillOps[0]
+        : target.layerId in layerFillOpacitiesMap
+          ? layerFillOpacitiesMap[target.layerId]
+          : layersToInsert.length === 1
+            ? baseFillOpacity
+            : 0.32;
+      const geojsonStr = JSON.stringify(target.collection);
+      const metrics = await computeMetricsFromGeoJson(geojsonStr);
+
+      const firstProps = target.collection.features[0]?.properties || {};
+      const defaultLabelField =
+        ['Points', 'Point', 'Matricules', 'Borne', 'nom', 'name', 'NOM', 'NAME', 'libelle', 'label'].find((k) => k in firstProps) ||
+        Object.keys(firstProps).find((k) => !k.startsWith('__')) ||
+        null;
+
+      const ins = await db.execute(sql`
+        INSERT INTO sig_work_layers (
+          owner_user_id, name, source_format, color, fill_opacity, label_field, show_labels, is_visible,
+          surface_ha, perimeter_km, feature_count, geojson, geom
+        )
+        SELECT
+          ${user.id},
+          ${layerName},
+          ${target.format},
+          ${color},
+          ${fillOpacity},
+          ${defaultLabelField},
+          false,
+          true,
+          ${metrics.surfaceHa},
+          ${metrics.perimeterKm},
+          ${metrics.featureCount},
+          ${geojsonStr}::jsonb,
+          (
+            SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))))
+            FROM jsonb_array_elements((${geojsonStr}::jsonb)->'features') AS f
+            WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+          )
+        RETURNING *
+      `);
+      createdRows.push(formatWorkLayerRow(extractRows(ins)[0]));
+    }
+
+    return res.status(201).json({
+      layer: createdRows[0],
+      layers: createdRows,
+      meta: parsed.meta,
+    });
   } catch (err: any) {
     console.error('[SIG-WORKBENCH] import failed:', err);
     return res.status(400).json({ message: err?.message || "Impossible d'importer ce fichier SIG." });

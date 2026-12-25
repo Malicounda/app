@@ -1869,6 +1869,7 @@ export function createOfflineFetch() {
     const method = (init?.method || 'GET').toUpperCase();
     const isApiRequest = url.includes('/api/');
     const isAuthRequest = /\/api(?:\/v1)?\/auth\//.test(url);
+    const isSigWorkbenchRequest = url.includes('/api/sig-workbench/');
 
     try {
       // Basculer immédiatement en mode hors-ligne sans attendre le timeout réseau si le navigateur/APK signale offline
@@ -1885,7 +1886,7 @@ export function createOfflineFetch() {
       let response: Response;
       if (isApiRequest && !init?.signal && !isAuthRequest) {
         const controller = new AbortController();
-        const timeoutMs = method === 'GET' ? API_GET_TIMEOUT_MS : API_TIMEOUT_MS;
+        const timeoutMs = method === 'GET' ? API_GET_TIMEOUT_MS : isSigWorkbenchRequest ? 90_000 : API_TIMEOUT_MS;
         const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
         try {
@@ -2039,10 +2040,9 @@ export function createOfflineFetch() {
 
       // Pour les requêtes de modification, les enregistrer pour synchronisation ultérieure
       if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && isApiRequest) {
-        // Les routes gérées par l'outbox dédiée (carnet, upload chunked) ne doivent JAMAIS
-        // passer par la file générique JSON (ni sérialiser de FormData) : on propage l'erreur réseau
-        // afin que le worker outbox gère la persistance binaire et le backoff exponentiel.
-        if (isOutboxManagedRequest(url, init?.headers)) {
+        // Les routes gérées par l'outbox dédiée (carnet, upload chunked) et l'atelier SIG ne doivent JAMAIS
+        // passer par la file générique JSON ni renvoyer le message photo hors-ligne : on propage l'erreur réseau.
+        if (isOutboxManagedRequest(url, init?.headers) || isSigWorkbenchRequest) {
           throw error;
         }
 

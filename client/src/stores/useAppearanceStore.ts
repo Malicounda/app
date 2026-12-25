@@ -27,8 +27,25 @@ const VALID_HEADER_MODES = new Set<AppearanceHeaderMode>(['standard', 'compact',
 const VALID_DENSITIES = new Set<AppearanceDensity>(['compact', 'normal', 'comfortable']);
 const VALID_COLOR_SCHEMES = new Set<AppearanceColorScheme>(['institutional', 'light', 'dark', 'high-contrast']);
 
+export const DEVICE_APPEARANCE_STORAGE_KEY = 'scodi:appearance:v2:device';
+
 export function getAppearanceStorageKey(userId: number | string): string {
   return `scodi:appearance:v2:user:${userId}`;
+}
+
+export function readDeviceAppearancePrefsSync(): UserAppearancePrefs {
+  if (typeof window === 'undefined') {
+    return { ...DEFAULT_APPEARANCE_PREFS };
+  }
+  try {
+    const raw = localStorage.getItem(DEVICE_APPEARANCE_STORAGE_KEY);
+    if (raw) {
+      return sanitizeAppearancePrefs(JSON.parse(raw));
+    }
+  } catch {
+    // fallback silencieux
+  }
+  return { ...DEFAULT_APPEARANCE_PREFS };
 }
 
 function sanitizeScale(value: unknown): AppearanceScale {
@@ -67,13 +84,20 @@ export function sanitizeAppearancePrefs(raw: unknown): UserAppearancePrefs {
 }
 
 export function readAppearancePrefsSync(userId: number | string | null | undefined): UserAppearancePrefs {
-  if (userId === null || userId === undefined || typeof window === 'undefined') {
+  if (typeof window === 'undefined') {
     return { ...DEFAULT_APPEARANCE_PREFS };
+  }
+  if (userId === null || userId === undefined) {
+    return readDeviceAppearancePrefsSync();
   }
   try {
     const raw = localStorage.getItem(getAppearanceStorageKey(userId));
     if (raw) {
       return sanitizeAppearancePrefs(JSON.parse(raw));
+    }
+    const deviceRaw = localStorage.getItem(DEVICE_APPEARANCE_STORAGE_KEY);
+    if (deviceRaw) {
+      return sanitizeAppearancePrefs(JSON.parse(deviceRaw));
     }
     // Reprise transparente de l'ancien réglage sidebar:collapsed lors de la première migration
     const legacySidebar = localStorage.getItem('sidebar:collapsed');
@@ -146,24 +170,30 @@ interface AppearanceStoreState {
   closeLicense: () => void;
 }
 
+const initialDevicePrefs = readDeviceAppearancePrefsSync();
+if (typeof document !== 'undefined') {
+  applyAppearanceToDocument(initialDevicePrefs);
+}
+
 export const useAppearanceStore = create<AppearanceStoreState>((set, get) => ({
   activeUserId: null,
-  prefs: { ...DEFAULT_APPEARANCE_PREFS },
+  prefs: initialDevicePrefs,
   isPanelOpen: false,
   isLicenseOpen: false,
 
   hydrateForUser: (userId) => {
     const prevUserId = get().activeUserId;
     if (userId === null) {
-      const defaults = { ...DEFAULT_APPEARANCE_PREFS };
-      applyAppearanceToDocument(defaults);
-      set({ activeUserId: null, prefs: defaults, isPanelOpen: false });
+      const devicePrefs = readDeviceAppearancePrefsSync();
+      applyAppearanceToDocument(devicePrefs);
+      set({ activeUserId: null, prefs: devicePrefs, isPanelOpen: false });
       return;
     }
 
     const syncPrefs = readAppearancePrefsSync(userId);
     applyAppearanceToDocument(syncPrefs);
     set({ activeUserId: userId, prefs: syncPrefs });
+    void setPreference(DEVICE_APPEARANCE_STORAGE_KEY, JSON.stringify(syncPrefs));
 
     // Si on change d'utilisateur sur APK Capacitor, vérifier aussi Preferences natif de façon asynchrone
     if (prevUserId !== userId && typeof window !== 'undefined' && (window as any).Capacitor) {
@@ -174,6 +204,7 @@ export const useAppearanceStore = create<AppearanceStoreState>((set, get) => ({
           const parsed = sanitizeAppearancePrefs(JSON.parse(nativeRaw));
           applyAppearanceToDocument(parsed);
           set({ prefs: parsed });
+          void setPreference(DEVICE_APPEARANCE_STORAGE_KEY, JSON.stringify(parsed));
         } catch {
           // ignore
         }
@@ -187,9 +218,11 @@ export const useAppearanceStore = create<AppearanceStoreState>((set, get) => ({
     applyAppearanceToDocument(next);
     set({ prefs: next });
 
+    const serialized = JSON.stringify(next);
+    void setPreference(DEVICE_APPEARANCE_STORAGE_KEY, serialized);
     if (activeUserId !== null) {
       const key = getAppearanceStorageKey(activeUserId);
-      void setPreference(key, JSON.stringify(next));
+      void setPreference(key, serialized);
     }
   },
 
@@ -207,9 +240,11 @@ export const useAppearanceStore = create<AppearanceStoreState>((set, get) => ({
     applyAppearanceToDocument(defaults);
     set({ prefs: defaults });
 
+    const serialized = JSON.stringify(defaults);
+    void setPreference(DEVICE_APPEARANCE_STORAGE_KEY, serialized);
     if (activeUserId !== null) {
       const key = getAppearanceStorageKey(activeUserId);
-      void setPreference(key, JSON.stringify(defaults));
+      void setPreference(key, serialized);
     }
   },
 

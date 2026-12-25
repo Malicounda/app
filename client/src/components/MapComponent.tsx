@@ -217,6 +217,7 @@ export interface MapComponentProps {
   sigAvoidRect?: { left: number; top: number; width: number; height: number } | null;
   rightControlsReservePx?: number;
   infractionsOpen?: boolean;
+  infractionsAvoidRect?: { left: number; top: number; width: number; height: number } | null;
   colorizeRegionsByStatus?: boolean;
   showAlerts?: boolean;
   alerts?: Array<{ id: number; title: string | null; message: string | null; nature: string | null; region: string | null; departement?: string | null; lat: number; lon: number; created_at: string; sender?: { first_name: string | null; last_name: string | null; phone: string | null; role?: string | null; region?: string | null; departement?: string | null; grade?: string | null; roleMetier?: string | null } }>;
@@ -1036,26 +1037,33 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
                 fillOpacity: 0.68,
               };
             }
-            if (pat === 'outline') {
+            const fProps = (feature?.properties || {}) as Record<string, any>;
+            const featColor =
+              typeof fProps.__sigColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(fProps.__sigColor)
+                ? fProps.__sigColor
+                : wl.color || '#dc2626';
+            const featFillOpRaw = fProps.__sigFillOpacity !== undefined ? Number(fProps.__sigFillOpacity) : NaN;
+            const hasFeatFillOp = Number.isFinite(featFillOpRaw);
+            if (pat === 'outline' || (hasFeatFillOp && featFillOpRaw === 0)) {
               return {
                 renderer: slotRenderer,
                 pane: slotPaneName,
                 interactive: isTargetForSelect,
                 bubblingMouseEvents: !selectMode,
-                color: wl.color || '#dc2626',
+                color: featColor,
                 weight: 2.8,
                 fill: true,
-                fillColor: wl.color || '#dc2626',
+                fillColor: featColor,
                 fillOpacity: 0.01,
               };
             }
-            if (patUrl) {
+            if (patUrl && !fProps.__sigColor) {
               return {
                 renderer: slotRenderer,
                 pane: slotPaneName,
                 interactive: isTargetForSelect,
                 bubblingMouseEvents: !selectMode,
-                color: wl.color || '#dc2626',
+                color: featColor,
                 weight: 2.5,
                 fillColor: patUrl,
                 fillOpacity: 0.92,
@@ -1066,17 +1074,26 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
               pane: slotPaneName,
               interactive: isTargetForSelect,
               bubblingMouseEvents: !selectMode,
-              color: wl.color || '#dc2626',
+              color: featColor,
               weight: 2.5,
-              fillColor: wl.color || '#dc2626',
-              fillOpacity: Number.isFinite(wl.fillOpacity) ? wl.fillOpacity : 0.32,
+              fillColor: featColor,
+              fillOpacity: hasFeatFillOp
+                ? featFillOpRaw
+                : Number.isFinite(wl.fillOpacity)
+                  ? wl.fillOpacity
+                  : 0.32,
             };
           },
           pointToLayer: (feature, latlng) => {
-            const idx = Number((feature?.properties as any)?.__sigIdx ?? -1);
+            const fProps = (feature?.properties || {}) as Record<string, any>;
+            const idx = Number(fProps.__sigIdx ?? -1);
             const isHl = Boolean(hlSet && hlSet.has(idx));
             const sym = wl.pointSymbol || 'dot';
-            const fill = isHl ? '#facc15' : (wl.color || '#dc2626');
+            const featColor =
+              typeof fProps.__sigColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(fProps.__sigColor)
+                ? fProps.__sigColor
+                : wl.color || '#dc2626';
+            const fill = isHl ? '#facc15' : featColor;
             const stroke = isHl ? '#ca8a04' : '#ffffff';
             const baseSize = Number.isFinite(wl.pointSize) ? Number(wl.pointSize) : 14;
 
@@ -1870,10 +1887,25 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         }
       }
 
+      // Synchroniser automatiquement Leaflet lors de tout redimensionnement (fenêtre, sidebar, Apparence)
+      const mapContainerNode = map.getContainer();
+      let mapResizeObserver: ResizeObserver | null = null;
+      if (typeof ResizeObserver !== 'undefined' && mapContainerNode) {
+        mapResizeObserver = new ResizeObserver(() => {
+          try {
+            map.invalidateSize({ animate: false });
+          } catch {
+            // ignore
+          }
+        });
+        mapResizeObserver.observe(mapContainerNode);
+      }
+
       mapInitializedRef.current = true;
       setMapReady(true);
 
       return () => {
+        mapResizeObserver?.disconnect();
         if (layersRef.current.baseOsm && map.hasLayer(layersRef.current.baseOsm)) {
           map.removeLayer(layersRef.current.baseOsm);
         }
@@ -2374,30 +2406,98 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       braconnage: true,
     });
 
-    // --- Panneau filtre alertes déplaçable ---
+    // --- Panneau filtre alertes déplaçable (GPU translate3d fluide 120fps, zéro re-render pendant le glisser) ---
     const [alertFilterPos, setAlertFilterPos] = useState<{ left: number; top: number } | null>(null);
-    const alertFilterDragRef = useRef<{ startX: number; startY: number; origLeft: number; origTop: number; dragging: boolean }>({ startX: 0, startY: 0, origLeft: 0, origTop: 0, dragging: false });
+    const alertFilterDragRef = useRef<{
+      startX: number;
+      startY: number;
+      origLeft: number;
+      origTop: number;
+      maxLeft: number;
+      maxTop: number;
+      finalLeft: number;
+      finalTop: number;
+      moved: boolean;
+      dragging: boolean;
+    }>({
+      startX: 0,
+      startY: 0,
+      origLeft: 0,
+      origTop: 0,
+      maxLeft: 1000,
+      maxTop: 600,
+      finalLeft: 0,
+      finalTop: 0,
+      moved: false,
+      dragging: false,
+    });
     const alertFilterRef = useRef<HTMLDivElement>(null);
 
     const onAlertFilterPointerDown = (e: React.PointerEvent) => {
       const target = e.target as HTMLElement;
       if (!target.closest('.alert-filter-drag-handle')) return;
+      const el = alertFilterRef.current;
+      if (!el) return;
       e.preventDefault();
       e.stopPropagation();
-      const rect = alertFilterRef.current?.getBoundingClientRect();
-      const origLeft = alertFilterPos?.left ?? (rect?.left ?? 48);
-      const origTop = alertFilterPos?.top ?? (rect?.top ?? 125);
-      alertFilterDragRef.current = { startX: e.clientX, startY: e.clientY, origLeft, origTop, dragging: true };
-      target.setPointerCapture(e.pointerId);
+      const parent = (el.offsetParent as HTMLElement | null) || mapRef.current?.getContainer() || null;
+      const containerW = parent?.clientWidth || window.innerWidth || 1200;
+      const containerH = parent?.clientHeight || window.innerHeight || 720;
+      const rightSafe = Math.max(76, props.rightControlsReservePx ?? 76);
+      const origLeft = el.offsetLeft;
+      const origTop = el.offsetTop;
+      const maxLeft = Math.max(8, containerW - rightSafe - el.offsetWidth - 8);
+      const maxTop = Math.max(8, containerH - el.offsetHeight - 8);
+      alertFilterDragRef.current = {
+        startX: e.clientX,
+        startY: e.clientY,
+        origLeft,
+        origTop,
+        maxLeft,
+        maxTop,
+        finalLeft: origLeft,
+        finalTop: origTop,
+        moved: false,
+        dragging: true,
+      };
+      el.style.transition = 'none';
+      el.style.willChange = 'transform';
+      try {
+        target.setPointerCapture(e.pointerId);
+      } catch {
+        // ignore
+      }
     };
     const onAlertFilterPointerMove = (e: React.PointerEvent) => {
-      if (!alertFilterDragRef.current.dragging) return;
-      const dx = e.clientX - alertFilterDragRef.current.startX;
-      const dy = e.clientY - alertFilterDragRef.current.startY;
-      setAlertFilterPos({ left: alertFilterDragRef.current.origLeft + dx, top: alertFilterDragRef.current.origTop + dy });
+      const st = alertFilterDragRef.current;
+      const el = alertFilterRef.current;
+      if (!st.dragging || !el) return;
+      const nextLeft = Math.round(Math.min(st.maxLeft, Math.max(8, st.origLeft + (e.clientX - st.startX))));
+      const nextTop = Math.round(Math.min(st.maxTop, Math.max(8, st.origTop + (e.clientY - st.startY))));
+      st.finalLeft = nextLeft;
+      st.finalTop = nextTop;
+      st.moved = true;
+      el.style.transform = `translate3d(${nextLeft - st.origLeft}px, ${nextTop - st.origTop}px, 0)`;
     };
     const onAlertFilterPointerUp = () => {
-      alertFilterDragRef.current.dragging = false;
+      const st = alertFilterDragRef.current;
+      const el = alertFilterRef.current;
+      if (!st.dragging) return;
+      st.dragging = false;
+      if (el) {
+        el.style.transform = '';
+        el.style.willChange = '';
+        if (st.moved) {
+          el.style.left = `${st.finalLeft}px`;
+          el.style.top = `${st.finalTop}px`;
+        }
+        window.requestAnimationFrame(() => {
+          if (el) el.style.transition = 'left 160ms ease, top 160ms ease';
+        });
+      }
+      if (st.moved) {
+        setAlertFilterPos({ left: st.finalLeft, top: st.finalTop });
+      }
     };
 
     // Rendu des alertes en tant que marqueurs
@@ -5192,6 +5292,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
               onPointerDown={onAlertFilterPointerDown}
               onPointerMove={onAlertFilterPointerMove}
               onPointerUp={onAlertFilterPointerUp}
+              onPointerCancel={onAlertFilterPointerUp}
               style={{
               position: 'absolute',
               ...(alertFilterPos
@@ -5284,12 +5385,14 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
           if (avoid && avoid.width > 0 && avoid.height > 0) {
             obstacles.push(avoid);
           }
-          if (props.infractionsOpen) {
-            const infH = 310;
+          if (props.infractionsAvoidRect && props.infractionsAvoidRect.width > 0 && props.infractionsAvoidRect.height > 0) {
+            obstacles.push(props.infractionsAvoidRect);
+          } else if (props.infractionsOpen) {
+            const infH = 265;
             obstacles.push({
               left: 16,
               top: Math.max(12, containerH - infH - (isSmallScreen ? 80 : 16)),
-              width: 325,
+              width: 340,
               height: infH,
             });
           }

@@ -124,6 +124,9 @@ export default function AppearanceDialog() {
                 <Plus className="h-3.5 w-3.5" />
               </Button>
             </div>
+            <p className="text-[11px] text-muted-foreground">
+              Seul ce réglage contrôle le zoom de l&apos;application (Ctrl + molette et raccourcis navigateur verrouillés) et reste mémorisé sur Web et Desktop.
+            </p>
           </section>
 
           {/* 2. Hauteur de l'en-tête */}
