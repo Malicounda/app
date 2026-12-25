@@ -1,6 +1,6 @@
 import { db } from '../db.js';
 import { users } from '../../shared/schema.js';
-import bcrypt from 'bcryptjs';
+import { hashPassword } from '../lib/passwordHash.js';
 import dotenv from 'dotenv';
 import path from 'path';
 
@@ -9,8 +9,8 @@ dotenv.config({ path: path.resolve(process.cwd(), '.env') });
 const createDefaultUsers = async () => {
   try {
     // Hash des mots de passe
-    const hashDiop = await bcrypt.hash('decoder22', 10);
-    const hashAdmin = await bcrypt.hash('password', 10);
+    const hashDiop = await hashPassword('decoder22', 10);
+    const hashAdmin = await hashPassword('password', 10);
 
     // Créer les utilisateurs par défaut
     await db.insert(users).values([

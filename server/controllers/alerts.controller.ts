@@ -9,6 +9,7 @@ import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
 import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
 import { parsePaginationParams, setPaginationHeaders } from '../lib/pagination.js';
 import { emitSocketEventToUser } from '../lib/socketEvents.js';
+import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
 const DEBUG_LOGS = process.env.DEBUG_GEO === '1';
 
 export type AlertTreatmentStatus = 'nouvelle' | 'en_cours' | 'resolue';
@@ -2318,16 +2319,44 @@ export const updateAlertStatus = async (req: Request, res: Response, next: NextF
                     ? cleanNote
                     : existingAlert.resolution_note ?? null;
 
-        await db.execute(sql`
+        const versionCheck = extractExpectedVersion(req);
+        if (!versionCheck.ok) {
+            return res.status(400).json({ code: 'INVALID_EXPECTED_VERSION', message: versionCheck.message });
+        }
+
+        const updatedAlertRows: any[] = (await db.execute(sql`
             UPDATE alerts
             SET treatment_status = ${nextStatus},
                 treated_by_user_id = ${nextStatus === 'nouvelle' ? null : authenticatedUser.id},
                 treated_at = ${nextStatus === 'nouvelle' ? sql`NULL` : sql`NOW()`},
                 resolution_note = ${effectiveNote},
                 is_read = true,
-                updated_at = NOW()
+                updated_at = NOW(),
+                version = COALESCE(version, 1) + 1
             WHERE id = ${numericAlertId}
-        `);
+              ${versionCheck.expectedVersion !== null ? sql`AND COALESCE(version, 1) = ${versionCheck.expectedVersion}` : sql``}
+            RETURNING id, treatment_status, version
+        `)) as any[];
+        if (!Array.isArray(updatedAlertRows) || updatedAlertRows.length === 0) {
+            const currentAlertRows: any[] = (await db.execute(sql`
+                SELECT id, treatment_status, resolution_note, version
+                FROM alerts
+                WHERE id = ${numericAlertId}
+                LIMIT 1
+            `)) as any[];
+            if (!currentAlertRows?.[0]) {
+                return res.status(404).json({ message: "Alerte introuvable." });
+            }
+            return sendVersionConflict(res, {
+                entity: 'alert',
+                id: numericAlertId,
+                expectedVersion: versionCheck.expectedVersion!,
+                currentVersion: Number(currentAlertRows[0]?.version ?? 1),
+                serverRecord: currentAlertRows[0],
+            });
+        }
+        const nextAlertVersion = Number(updatedAlertRows[0]?.version ?? 1);
+        res.setHeader('ETag', `"${nextAlertVersion}"`);
 
         // Marquer la notification de ce superviseur comme lue pour cette alerte
         await db.update(notifications as any)

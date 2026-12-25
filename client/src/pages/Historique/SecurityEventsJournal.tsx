@@ -16,6 +16,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { TableSkeleton } from "@/components/ui/TableSkeleton";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { useToast } from "@/hooks/use-toast";
 import {
   CLIENT_APP_REGISTRY,
@@ -396,6 +398,11 @@ export default function SecurityEventsJournal({
   const vitals = overview?.vitals;
   const kpis = overview?.kpis;
   const allVisibleSelected = events.length > 0 && events.every((e) => selectedIds.has(e.id));
+  const eventsWindow = useVirtualTableWindow(events, {
+    rowHeight: 68,
+    threshold: 40,
+    resetKey: `${page}-${search}-${severity}-${status}-${category}-${appNameFilter}-${domainFilter}`,
+  });
 
   const appFilterItems = React.useMemo(() => {
     const map = new Map<string, { appName: string; events: number }>();
@@ -772,9 +779,24 @@ export default function SecurityEventsJournal({
           )}
 
           {/* Tableau */}
-          <div className="border rounded-md overflow-x-auto">
-            <table className="w-full min-w-[980px] text-sm">
-              <thead className="bg-slate-50 text-slate-700 border-b">
+          <div
+            ref={eventsWindow.scrollRef}
+            onScroll={eventsWindow.onScroll}
+            className="border rounded-md overflow-auto max-h-[68vh]"
+          >
+            <table className="w-full min-w-[980px] table-fixed text-sm">
+              <colgroup>
+                <col className="w-[40px]" />
+                <col className="w-[125px]" />
+                <col className="w-[140px]" />
+                <col className="w-[120px]" />
+                <col className="w-[130px]" />
+                <col className="w-[145px]" />
+                <col className="w-auto" />
+                <col className="w-[105px]" />
+                <col className="w-[88px]" />
+              </colgroup>
+              <thead className="bg-slate-50 text-slate-700 border-b sticky top-0 z-10">
                 <tr>
                   <th className="py-2.5 px-3 w-10">
                     <input
@@ -785,23 +807,19 @@ export default function SecurityEventsJournal({
                       aria-label="Tout sélectionner"
                     />
                   </th>
-                  <th className="py-2.5 px-3 text-left font-semibold">Date / Freq.</th>
-                  <th className="py-2.5 px-3 text-left font-semibold whitespace-nowrap">Origine et Domaine</th>
-                  <th className="py-2.5 px-3 text-left font-semibold">Gravité et Risque</th>
-                  <th className="py-2.5 px-3 text-left font-semibold">Catégorie / Règle</th>
-                  <th className="py-2.5 px-3 text-left font-semibold">Source (IP / Compte)</th>
-                  <th className="py-2.5 px-3 text-left font-semibold">Événement et Cible</th>
-                  <th className="py-2.5 px-3 text-left font-semibold">Statut</th>
-                  <th className="py-2.5 px-3 text-right font-semibold">Actions</th>
+                  <th className="py-2.5 px-3 text-left font-semibold truncate">Date / Freq.</th>
+                  <th className="py-2.5 px-3 text-left font-semibold whitespace-nowrap truncate">Origine et Domaine</th>
+                  <th className="py-2.5 px-3 text-left font-semibold truncate">Gravité et Risque</th>
+                  <th className="py-2.5 px-3 text-left font-semibold truncate">Catégorie / Règle</th>
+                  <th className="py-2.5 px-3 text-left font-semibold truncate">Source (IP / Compte)</th>
+                  <th className="py-2.5 px-3 text-left font-semibold truncate">Événement et Cible</th>
+                  <th className="py-2.5 px-3 text-left font-semibold truncate">Statut</th>
+                  <th className="py-2.5 px-3 text-right font-semibold truncate">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {listLoading ? (
-                  <tr>
-                    <td colSpan={9} className="py-10 text-center text-slate-500">
-                      Analyse des journaux sécurité en cours...
-                    </td>
-                  </tr>
+                  <TableSkeleton columns={9} rows={6} rowClassName="h-[68px]" />
                 ) : events.length === 0 ? (
                   <tr>
                     <td colSpan={9} className="py-10 text-center text-slate-500">
@@ -810,7 +828,13 @@ export default function SecurityEventsJournal({
                     </td>
                   </tr>
                 ) : (
-                  events.map((ev) => {
+                  <>
+                  {eventsWindow.topSpacerHeight > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={9} style={{ height: eventsWindow.topSpacerHeight, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                  {eventsWindow.visibleItems.map((ev) => {
                     const sev = SEVERITY_META[ev.severity] || SEVERITY_META.info;
                     const st = STATUS_META[ev.status] || STATUS_META.open;
                     const appOrigin =
@@ -971,7 +995,13 @@ export default function SecurityEventsJournal({
                         </td>
                       </tr>
                     );
-                  })
+                  })}
+                  {eventsWindow.bottomSpacerHeight > 0 && (
+                    <tr aria-hidden="true">
+                      <td colSpan={9} style={{ height: eventsWindow.bottomSpacerHeight, padding: 0, border: 0 }} />
+                    </tr>
+                  )}
+                  </>
                 )}
               </tbody>
             </table>

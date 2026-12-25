@@ -307,6 +307,12 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
 
   return (
     <div className="w-full overflow-hidden flex flex-col bg-[#f4f6f9]" style={{ height: '100dvh' }}>
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[9999] focus:px-3 focus:py-2 focus:rounded-md focus:bg-emerald-700 focus:text-white focus:text-sm focus:font-medium focus:shadow-lg"
+      >
+        Aller au contenu principal
+      </a>
       {/* Header (masqué pour l'amodiataire et le pilotage territorial qui disposent de leur propre entête vert unifié) */}
       {!hideMinistryHeader && !chromeless && !hideAmodiataireChrome && !hidePilotageChrome && (
         <Header
@@ -452,6 +458,8 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
 
           {/* Main Section - responsive */}
           <main
+            id="main-content"
+            tabIndex={-1}
             ref={mainScrollRef}
             className={[
               "main-content flex-1 min-h-0 overflow-x-hidden transition-colors duration-200",

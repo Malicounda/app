@@ -1,4 +1,4 @@
-import bcrypt from 'bcryptjs';
+import { hashPassword } from '../lib/passwordHash.js';
 import { sql } from 'drizzle-orm';
 import express, { Request, Response } from 'express';
 import fs from 'fs';
@@ -257,7 +257,7 @@ async function createAndActivateChasseAmodiataireAccount(params: {
     throw new Error('Le mot de passe doit contenir au moins 6 caractères.');
   }
 
-  const hashed = await bcrypt.hash(cleanPassword, 10);
+  const hashed = await hashPassword(cleanPassword, 10);
   const explicitEmail = params.email && String(params.email).trim() ? String(params.email).trim() : '';
   if (explicitEmail) {
     const emailCheck = await validateEmailDomainDeliverable(explicitEmail);
@@ -689,7 +689,7 @@ router.put('/me/profile', async (req: Request, res: Response) => {
       if (nextPassword.length < 6) {
         return res.status(400).json({ message: 'Le mot de passe doit contenir au moins 6 caractères.' });
       }
-      const hashed = await bcrypt.hash(nextPassword, 10);
+      const hashed = await hashPassword(nextPassword, 10);
       await db.execute(sql`
         UPDATE users
         SET phone = ${nextPhone}, email = COALESCE(${nextEmail}, email), password = ${hashed}

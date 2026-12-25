@@ -17,6 +17,8 @@ import {
 } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
+import { TableSkeleton } from "@/components/ui/TableSkeleton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -231,6 +233,12 @@ export default function PartnerApiAccountsTab({
     });
   }, [items, search, statusFilter]);
 
+  const accountsWindow = useVirtualTableWindow(filteredItems, {
+    rowHeight: 88,
+    threshold: 40,
+    resetKey: `${search}-${statusFilter}`,
+  });
+
   const getDisplayName = (item: PartnerDirectoryItem) => {
     const full = [item.contact.firstName, item.contact.lastName].filter(Boolean).join(" ").trim();
     return full || item.primaryIdentifier;
@@ -322,34 +330,47 @@ export default function PartnerApiAccountsTab({
 
       {/* Tableau principal */}
       <div className="rounded-xl border border-border overflow-hidden bg-white min-w-0">
-        <div className="overflow-x-auto">
-          <Table className="min-w-[980px]">
-            <TableHeader className="bg-slate-50/80">
+        <Table
+          wrapperRef={accountsWindow.scrollRef}
+          onWrapperScroll={accountsWindow.onScroll}
+          wrapperClassName="max-h-[68vh] overflow-auto"
+          className="table-fixed min-w-[1020px]"
+        >
+          <colgroup>
+            <col className="w-[230px]" />
+            <col className="w-[110px]" />
+            <col className="w-[170px]" />
+            <col className="w-[190px]" />
+            <col className="w-[95px]" />
+            <col className="w-auto" />
+            <col className="w-[165px]" />
+          </colgroup>
+          <TableHeader className="bg-slate-50/95 sticky top-0 z-10">
+            <TableRow>
+              <TableHead className="truncate">Partenaire et Contact</TableHead>
+              <TableHead className="truncate">Pays</TableHead>
+              <TableHead className="truncate">Clé et Abonnement</TableHead>
+              <TableHead className="truncate">Présence, Heure et Appareil</TableHead>
+              <TableHead className="text-center truncate">Connexions</TableHead>
+              <TableHead className="truncate">Tables consultées et Téléchargements</TableHead>
+              <TableHead className="text-right truncate">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {isLoading ? (
+              <TableSkeleton columns={7} rows={5} rowClassName="h-[72px]" />
+            ) : filteredItems.length === 0 ? (
               <TableRow>
-                <TableHead>Partenaire et Contact</TableHead>
-                <TableHead>Pays</TableHead>
-                <TableHead>Clé et Abonnement</TableHead>
-                <TableHead>Présence, Heure et Appareil</TableHead>
-                <TableHead className="text-center">Connexions</TableHead>
-                <TableHead>Tables consultées et Téléchargements</TableHead>
-                <TableHead className="text-right">Actions</TableHead>
+                <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
+                  Aucun partenaire API trouvé pour ce filtre.
+                </TableCell>
               </TableRow>
-            </TableHeader>
-            <TableBody>
-              {isLoading ? (
-                <TableRow>
-                  <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
-                    Chargement de l&apos;activité des partenaires API...
-                  </TableCell>
-                </TableRow>
-              ) : filteredItems.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
-                    Aucun partenaire API trouvé pour ce filtre.
-                  </TableCell>
-                </TableRow>
-              ) : (
-                filteredItems.map((item) => {
+            ) : (
+              <>
+              {accountsWindow.topSpacerHeight > 0 && (
+                <tr aria-hidden="true"><td colSpan={7} style={{ height: accountsWindow.topSpacerHeight, padding: 0, border: 0 }} /></tr>
+              )}
+              {accountsWindow.visibleItems.map((item) => {
                   const sub = getSubscriptionBadge(item);
                   const displayName = getDisplayName(item);
                   return (
@@ -545,11 +566,14 @@ export default function PartnerApiAccountsTab({
                       </TableCell>
                     </TableRow>
                   );
-                })
+                })}
+                {accountsWindow.bottomSpacerHeight > 0 && (
+                  <tr aria-hidden="true"><td colSpan={7} style={{ height: accountsWindow.bottomSpacerHeight, padding: 0, border: 0 }} /></tr>
+                )}
+                </>
               )}
             </TableBody>
           </Table>
-        </div>
       </div>
 
       {/* Modale Détails d'activité du partenaire */}

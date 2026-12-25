@@ -1,5 +1,6 @@
 // @ts-nocheck
-import bcrypt from "bcryptjs";
+import { hashPassword as hashPasswordNative } from "./lib/passwordHash.js";
+import { deleteObject, extractS3Key, resolveS3PointerString } from "./lib/objectStorage.js";
 import { and, count, desc, eq, getTableColumns, gte, inArray, lt, or, sql, isNull } from "drizzle-orm";
 import { sql as sqlRaw } from 'drizzle-orm/sql';
 import jwt from "jsonwebtoken";
@@ -91,10 +92,9 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
     return new Date().toISOString().split('T')[0];
   }
 
-  // --- Password hashing helpers (bcrypt) ---
+  // --- Password hashing helpers (bcrypt natif non bloquant via passwordHash.ts) ---
   async function hashPassword(plain: string): Promise<string> {
-    const salt = await bcrypt.genSalt(10);
-    return bcrypt.hash(plain, salt);
+    return hashPasswordNative(plain, 10);
   }
 
   function isBcryptHash(value: string | null | undefined): boolean {
@@ -815,121 +815,157 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
       return candidates[0];
     }
 
-    async deleteUser(id: number): Promise<boolean> {
+    private async runOptionalTxStep(
+      tx: any,
+      savepointName: string,
+      fn: () => Promise<void>,
+      label: string
+    ): Promise<void> {
+      const sp = savepointName.replace(/[^a-zA-Z0-9_]/g, '_');
+      await tx.execute(sqlRaw.raw(`SAVEPOINT ${sp}`));
       try {
-        console.log(`Tentative de suppression de l'utilisateur ${id}`);
-
-        // Vérifier si l'utilisateur existe
-        const user = await this.getUser(id);
-        if (!user) {
-          console.error(`L'utilisateur ${id} n'existe pas ou a déjà été supprimé`);
-          return false;
-        }
-
-        // Supprimer d'abord l'agent et ses affectations pour éviter les violations de clés étrangères
+        await fn();
+        await tx.execute(sqlRaw.raw(`RELEASE SAVEPOINT ${sp}`));
+      } catch (err: any) {
         try {
-          const agentRows = await db.select().from(agents).where(eq(agents.userId, id));
-          if (agentRows.length > 0) {
-            const agentId = agentRows[0].idAgent;
-            console.log(`Suppression des affectations de l'agent ID: ${agentId}`);
-            await db.delete(affectations).where(eq(affectations.agentId, agentId));
-            console.log(`Suppression de l'agent associé ID: ${agentId}`);
-            await db.delete(agents).where(eq(agents.idAgent, agentId));
-          }
+          await tx.execute(sqlRaw.raw(`ROLLBACK TO SAVEPOINT ${sp}`));
+        } catch {
+          // ignore nested rollback error
+        }
+        if (err?.code === '42P01' || err?.code === '42703') {
+          console.log(`Info (${label}): table ou colonne absente (${err.code}), étape ignorée`);
+          return;
+        }
+        throw err;
+      }
+    }
+
+    private collectS3KeysFromValues(values: unknown[], target: Set<string>): void {
+      for (const raw of values) {
+        const ptr = resolveS3PointerString(raw);
+        if (ptr) {
+          const key = extractS3Key(ptr);
+          if (key) target.add(key);
+        }
+      }
+    }
+
+    private async cleanupS3KeysBestEffort(keys: Set<string>, context: string): Promise<void> {
+      if (keys.size === 0) return;
+      for (const key of keys) {
+        try {
+          await deleteObject(key);
         } catch (err) {
-          console.log(`Erreur lors de la suppression en cascade de l'agent/affectations:`, err);
+          console.warn(`[${context}] Nettoyage S3 post-commit échoué pour ${key}:`, err);
         }
+      }
+    }
 
-        // Si l'utilisateur est associé à un chasseur, détacher le chasseur au lieu de refuser
-        if (user.hunterId) {
-          console.log(`L'utilisateur ${id} est associé au chasseur ${user.hunterId}, détachement...`);
-          // Mettre à jour l'utilisateur pour supprimer la référence au chasseur
-          await db.update(users)
-            .set({ hunterId: null })
-            .where(eq(users.id, id))
-            .returning();
+    private async deleteUserWithinTx(
+      tx: any,
+      id: number,
+      s3KeysToCleanup: Set<string>,
+      invalidatedUserIds: Set<number>
+    ): Promise<boolean> {
+      const existingUsers = await tx.select().from(users).where(eq(users.id, id)).limit(1);
+      const user = existingUsers[0];
+      if (!user) {
+        console.error(`L'utilisateur ${id} n'existe pas ou a déjà été supprimé`);
+        return false;
+      }
+
+      // 1. Supprimer d'abord l'agent et ses affectations
+      await this.runOptionalTxStep(tx, `sp_user_agent_${id}`, async () => {
+        const agentRows = await tx.select().from(agents).where(eq(agents.userId, id));
+        if (agentRows.length > 0) {
+          const agentId = agentRows[0].idAgent;
+          await tx.delete(affectations).where(eq(affectations.agentId, agentId));
+          await tx.delete(agents).where(eq(agents.idAgent, agentId));
         }
+      }, 'deleteUser.agent');
 
-        // Nullifier les références createdByUserId dans la table hunters
-        try {
-          console.log(`Nullification de hunters.createdByUserId pour l'utilisateur ${id}`);
-          await db.update(hunters)
-            .set({ createdByUserId: null })
-            .where(eq(hunters.createdByUserId, id));
-        } catch (err) {
-          console.log(`Erreur lors de la nullification de hunters.createdByUserId:`, err);
+      // 2. Détacher le chasseur si nécessaire
+      if (user.hunterId) {
+        await tx.update(users)
+          .set({ hunterId: null })
+          .where(eq(users.id, id));
+      }
+
+      // 3. Nullifier createdByUserId dans hunters
+      await this.runOptionalTxStep(tx, `sp_user_hunters_creator_${id}`, async () => {
+        await tx.update(hunters)
+          .set({ createdByUserId: null })
+          .where(eq(hunters.createdByUserId, id));
+      }, 'deleteUser.huntersCreatedBy');
+
+      // 4. Collecter les clés S3 des pièces jointes de messages puis supprimer les messages
+      await this.runOptionalTxStep(tx, `sp_user_messages_${id}`, async () => {
+        const msgRows = await tx
+          .select({ attachmentPath: messages.attachmentPath })
+          .from(messages)
+          .where(or(eq(messages.senderId, id), eq(messages.recipientId, id)));
+        this.collectS3KeysFromValues(msgRows.map((r: any) => r.attachmentPath), s3KeysToCleanup);
+        await tx.delete(messages)
+          .where(or(eq(messages.senderId, id), eq(messages.recipientId, id)));
+      }, 'deleteUser.messages');
+
+      // 5. Lectures et messages groupés
+      await this.runOptionalTxStep(tx, `sp_user_grp_reads_${id}`, async () => {
+        await tx.delete(groupMessageReads).where(eq(groupMessageReads.userId, id));
+      }, 'deleteUser.groupMessageReads');
+
+      await this.runOptionalTxStep(tx, `sp_user_grp_msgs_${id}`, async () => {
+        const grpRows = await tx
+          .select({ attachmentPath: groupMessages.attachmentPath })
+          .from(groupMessages)
+          .where(eq(groupMessages.senderId, id));
+        this.collectS3KeysFromValues(grpRows.map((r: any) => r.attachmentPath), s3KeysToCleanup);
+        await tx.delete(groupMessages).where(eq(groupMessages.senderId, id));
+      }, 'deleteUser.groupMessages');
+
+      // 6. Domaines utilisateur
+      await this.runOptionalTxStep(tx, `sp_user_domains_${id}`, async () => {
+        await tx.delete(userDomains).where(eq(userDomains.userId, id));
+      }, 'deleteUser.userDomains');
+      invalidatedUserIds.add(id);
+
+      // 7. Abonnements push, sessions actives et demandes de permis
+      await this.runOptionalTxStep(tx, `sp_user_push_${id}`, async () => {
+        await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, id));
+      }, 'deleteUser.pushSubscriptions');
+
+      await this.runOptionalTxStep(tx, `sp_user_sessions_${id}`, async () => {
+        await tx.execute(sql`DELETE FROM user_sessions WHERE user_id = ${id}`);
+      }, 'deleteUser.userSessions');
+
+      await this.runOptionalTxStep(tx, `sp_user_permits_req_${id}`, async () => {
+        await tx.delete(permitRequests).where(eq(permitRequests.userId, id));
+      }, 'deleteUser.permitRequests');
+
+      // 8. Finalement supprimer l'utilisateur
+      const result = await tx.delete(users).where(eq(users.id, id)).returning();
+      return result.length > 0;
+    }
+
+    async deleteUser(id: number): Promise<boolean> {
+      const s3KeysToCleanup = new Set<string>();
+      const invalidatedUserIds = new Set<number>();
+      try {
+        console.log(`Tentative de suppression transactionnelle de l'utilisateur ${id}`);
+        const success = await db.transaction(async (tx) => {
+          return await this.deleteUserWithinTx(tx, id, s3KeysToCleanup, invalidatedUserIds);
+        });
+
+        for (const uid of invalidatedUserIds) {
+          invalidateUserDomainsCache(uid);
         }
-
-        // Supprimer les messages envoyés ou reçus par cet utilisateur
-        try {
-          console.log(`Suppression des messages de l'utilisateur ${id}`);
-          await db.delete(messages)
-            .where(or(eq(messages.senderId, id), eq(messages.recipientId, id)));
-        } catch (err) {
-          console.log(`Erreur lors de la suppression des messages:`, err);
+        if (success) {
+          await this.cleanupS3KeysBestEffort(s3KeysToCleanup, `deleteUser:${id}`);
         }
-
-        // Supprimer les lectures de messages groupés de cet utilisateur
-        try {
-          console.log(`Suppression des lectures de messages groupés de l'utilisateur ${id}`);
-          await db.delete(groupMessageReads)
-            .where(eq(groupMessageReads.userId, id));
-        } catch (err) {
-          console.log(`Erreur lors de la suppression des groupMessageReads:`, err);
-        }
-
-        // Supprimer les messages groupés envoyés par cet utilisateur
-        try {
-          console.log(`Suppression des messages groupés envoyés par l'utilisateur ${id}`);
-          await db.delete(groupMessages)
-            .where(eq(groupMessages.senderId, id));
-        } catch (err) {
-          console.log(`Erreur lors de la suppression des groupMessages:`, err);
-        }
-
-        // Supprimer les domaines de l'utilisateur
-        try {
-          console.log(`Suppression des userDomains de l'utilisateur ${id}`);
-          await db.delete(userDomains)
-            .where(eq(userDomains.userId, id));
-          invalidateUserDomainsCache(id);
-        } catch (err) {
-          console.log(`Erreur lors de la suppression des userDomains:`, err);
-        }
-
-        // Supprimer les abonnements push de l'utilisateur
-        try {
-          console.log(`Suppression des pushSubscriptions de l'utilisateur ${id}`);
-          await db.delete(pushSubscriptions)
-            .where(eq(pushSubscriptions.userId, id));
-        } catch (err: any) {
-          if (err.code === '42P01') {
-            console.log(`Info: La table push_subscriptions n'existe pas encore (ignoré)`);
-          } else {
-            console.log(`Erreur lors de la suppression des pushSubscriptions:`, err);
-          }
-        }
-
-        // Supprimer toutes les demandes de permis créées par cet utilisateur
-        try {
-          console.log(`Suppression des demandes de permis associées à l'utilisateur ${id}`);
-          await db.delete(permitRequests)
-            .where(eq(permitRequests.userId, id));
-        } catch (err) {
-          console.log(`Erreur lors de la suppression des demandes de permis:`, err);
-          // On continue malgré l'erreur
-        }
-
-        // Finalement supprimer l'utilisateur
-        console.log(`Suppression de l'utilisateur ${id}`);
-        const result = await db.delete(users).where(eq(users.id, id)).returning();
-
-        const success = result.length > 0;
         console.log(`Résultat de la suppression de l'utilisateur ${id}:`, success ? "Succès" : "Échec");
-
         return success;
       } catch (error) {
-        console.error(`Erreur lors de la suppression de l'utilisateur ${id}:`, error);
+        console.error(`Erreur lors de la suppression transactionnelle de l'utilisateur ${id}:`, error);
         return false;
       }
     }
@@ -1300,97 +1336,100 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
     }
 
     async deleteHunter(id: number, force: boolean = false): Promise<boolean> {
+      const s3KeysToCleanup = new Set<string>();
+      const invalidatedUserIds = new Set<number>();
       try {
-        console.log(`🚀 Tentative de suppression du chasseur ${id}, force=${force}`);
+        console.log(`🚀 Tentative de suppression transactionnelle du chasseur ${id}, force=${force}`);
 
-        // 1. Récupérer les permis associés au chasseur
-        const hunterPermits = await this.getPermitsByHunterId(id);
-        console.log(`🔍 Chasseur ${id} possède ${hunterPermits.length} permis`);
+        const success = await db.transaction(async (tx) => {
+          // 1. Vérifier que le chasseur existe
+          const existingHunterRows = await tx.select().from(hunters).where(eq(hunters.id, id)).limit(1);
+          if (existingHunterRows.length === 0) {
+            console.error(`❓ Le chasseur ${id} n'existe pas ou a déjà été supprimé`);
+            return false;
+          }
 
-        // Si le chasseur a des permis actifs et qu'on ne force pas la suppression,
-        // on refuse de le supprimer
-        const activePermits = hunterPermits.filter(p => p.status === 'active');
-        if (activePermits.length > 0 && !force) {
-          console.error(`❌ Suppression refusée : Le chasseur ${id} possède ${activePermits.length} permis actifs et force=false`);
-          return false; // Ne pas supprimer le chasseur s'il a des permis
-        }
+          // 2. Récupérer les permis associés au chasseur
+          const hunterPermits = await tx.select().from(permits).where(eq(permits.hunterId, id));
+          const activePermits = hunterPermits.filter((p: any) => p.status === 'active');
+          if (activePermits.length > 0 && !force) {
+            console.error(`❌ Suppression refusée : Le chasseur ${id} possède ${activePermits.length} permis actifs et force=false`);
+            return false;
+          }
 
-        console.log(`✅ Vérification des permis actifs passée : ${activePermits.length} permis actifs, force=${force}`);
+          // 3. Suspendre les permis actifs au lieu de les supprimer
+          if (activePermits.length > 0) {
+            await tx.update(permits)
+              .set({ status: 'suspended' })
+              .where(and(eq(permits.hunterId, id), eq(permits.status, 'active')));
+          }
 
-        // 2. Pour tous les permis liés, les désactiver plutôt que de les supprimer
-        if (hunterPermits.length > 0) {
-          for (const permit of hunterPermits) {
-            if (permit.status === 'active') {
-              console.log(`🔄 Désactivation du permis ${permit.id} (${permit.permitNumber})`);
-
-              // Mettre à jour le statut des permis en "suspended" au lieu de les supprimer
-              const updateResult = await db.update(permits)
-                .set({ status: 'suspended' })
-                .where(eq(permits.id, permit.id));
-
-              console.log(`📊 Résultat de la désactivation du permis:`, updateResult.length > 0 ? "Succès" : "Échec");
+          // 4. Collecter les pointeurs S3 des pièces jointes chasseur avant suppression
+          await this.runOptionalTxStep(tx, `sp_hunter_att_${id}`, async () => {
+            const attRows = await tx
+              .select({
+                idCardData: hunterAttachments.idCardData,
+                weaponPermitData: hunterAttachments.weaponPermitData,
+                hunterPhotoData: hunterAttachments.hunterPhotoData,
+                treasuryStampData: hunterAttachments.treasuryStampData,
+                weaponReceiptData: hunterAttachments.weaponReceiptData,
+                insuranceData: hunterAttachments.insuranceData,
+                moralCertificateData: hunterAttachments.moralCertificateData,
+              })
+              .from(hunterAttachments)
+              .where(eq(hunterAttachments.hunterId, id));
+            for (const row of attRows) {
+              this.collectS3KeysFromValues([
+                row.idCardData,
+                row.weaponPermitData,
+                row.hunterPhotoData,
+                row.treasuryStampData,
+                row.weaponReceiptData,
+                row.insuranceData,
+                row.moralCertificateData,
+              ], s3KeysToCleanup);
             }
-          }
-        }
+            await tx.delete(hunterAttachments).where(eq(hunterAttachments.hunterId, id));
+          }, 'deleteHunter.hunterAttachments');
 
-        // 3. Supprimer définitivement les utilisateurs associés à ce chasseur pour éviter les comptes fantômes
-        console.log(`👥 Suppression des utilisateurs liés au chasseur ${id}`);
-        try {
-          const linkedUsers = await db.select().from(users).where(eq(users.hunterId, id));
+          // 5. Supprimer définitivement les utilisateurs associés dans la même transaction
+          const linkedUsers = await tx.select({ id: users.id }).from(users).where(eq(users.hunterId, id));
           for (const u of linkedUsers) {
-            await this.deleteUser(u.id);
+            await this.deleteUserWithinTx(tx, u.id, s3KeysToCleanup, invalidatedUserIds);
           }
-          console.log(`👤 ${linkedUsers.length} utilisateurs supprimés pour le chasseur ${id}`);
-        } catch (err) {
-          console.log(`⚠️ Erreur lors de la suppression des utilisateurs liés:`, err);
+
+          // 6. Supprimer les tables dépendantes métier
+          await this.runOptionalTxStep(tx, `sp_hunter_assoc_${id}`, async () => {
+            await tx.delete(guideHunterAssociations).where(eq(guideHunterAssociations.hunterId, id));
+          }, 'deleteHunter.guideAssociations');
+
+          await this.runOptionalTxStep(tx, `sp_hunter_taxes_${id}`, async () => {
+            await tx.delete(taxes).where(eq(taxes.hunterId, id));
+          }, 'deleteHunter.taxes');
+
+          await this.runOptionalTxStep(tx, `sp_hunter_req_${id}`, async () => {
+            await tx.delete(permitRequests).where(eq(permitRequests.hunterId, id));
+          }, 'deleteHunter.permitRequests');
+
+          await this.runOptionalTxStep(tx, `sp_hunter_reports_${id}`, async () => {
+            await tx.delete(huntingReports).where(eq(huntingReports.hunterId, id));
+          }, 'deleteHunter.huntingReports');
+
+          // 7. Supprimer le chasseur
+          const result = await tx.delete(hunters).where(eq(hunters.id, id)).returning();
+          return result.length > 0;
+        });
+
+        for (const uid of invalidatedUserIds) {
+          invalidateUserDomainsCache(uid);
         }
-
-        // 4. Vérifier si le chasseur existe avant de le supprimer
-        const hunterExists = await this.getHunter(id);
-        if (!hunterExists) {
-          console.error(`❓ Le chasseur ${id} n'existe pas ou a déjà été supprimé`);
-          return false;
+        if (success) {
+          await this.cleanupS3KeysBestEffort(s3KeysToCleanup, `deleteHunter:${id}`);
         }
-
-        // 5. Supprimer les taxes associées (si existantes)
-        try {
-          console.log(`💰 Suppression des taxes associées au chasseur ${id}`);
-          await db.delete(taxes)
-            .where(eq(taxes.hunterId, id));
-        } catch (err) {
-          console.log(`⚠️ Erreur lors de la suppression des taxes:`, err);
-        }
-
-        // 6. Supprimer les demandes de permis associées (si existantes)
-        try {
-          console.log(`📝 Suppression des demandes de permis associées au chasseur ${id}`);
-          await db.delete(permitRequests)
-            .where(eq(permitRequests.hunterId, id));
-        } catch (err) {
-          console.log(`⚠️ Erreur lors de la suppression des demandes de permis:`, err);
-        }
-
-        // 7. Supprimer les déclarations de chasse associées (si existantes)
-        try {
-          console.log(`📊 Suppression des rapports de chasse associés au chasseur ${id}`);
-          await db.delete(huntingReports)
-            .where(eq(huntingReports.hunterId, id));
-        } catch (err) {
-          console.log(`⚠️ Erreur lors de la suppression des rapports de chasse:`, err);
-        }
-
-        // 8. Enfin, supprimer le chasseur
-        console.log(`🗑️ Suppression du chasseur ${id}`);
-        const result = await db.delete(hunters)
-          .where(eq(hunters.id, id))
-          .returning();
-
-        const success = result.length > 0;
         console.log(`📊 Résultat de la suppression du chasseur ${id}:`, success ? "Succès ✓" : "Échec ×");
-
         return success;
       } catch (error) {
-        console.error("Erreur lors de la suppression du chasseur:", error);
+        console.error("Erreur lors de la suppression transactionnelle du chasseur:", error);
         return false;
       }
     }
@@ -1916,7 +1955,11 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
       return result[0];
     }
 
-    async updateHuntingReport(id: number, huntingReportData: Partial<InsertHuntingReport>): Promise<HuntingReport | undefined> {
+    async updateHuntingReport(
+      id: number,
+      huntingReportData: Partial<InsertHuntingReport>,
+      expectedVersion?: number | null
+    ): Promise<HuntingReport | undefined> {
       const valuesToUpdate: { [key: string]: any } = { ...huntingReportData };
 
       if (huntingReportData.reportDate !== undefined) {
@@ -1933,10 +1976,16 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
 
       // Remove updatedAt as it's handled by the DB on update
       delete valuesToUpdate.updatedAt;
+      valuesToUpdate.version = sql`COALESCE(${huntingReports.version}, 1) + 1`;
+
+      const whereCond =
+        typeof expectedVersion === 'number' && Number.isInteger(expectedVersion)
+          ? and(eq(huntingReports.id, id), eq(huntingReports.version, expectedVersion))
+          : eq(huntingReports.id, id);
 
       const result = await db.update(huntingReports)
         .set(valuesToUpdate)
-        .where(eq(huntingReports.id, id))
+        .where(whereCond)
         .returning();
       return result[0];
     }

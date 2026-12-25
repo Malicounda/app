@@ -14,6 +14,7 @@ import {
   extractFirstCoordFromGeometry,
   syncZoneMetricsAndAdmin,
 } from '../lib/zoneGeometryIntegrity.js';
+import { invalidateProtectedZonesCache } from './protectedZones.controller.js';
 
 interface ShapefileFiles {
   shp?: Express.Multer.File[];
@@ -1045,6 +1046,10 @@ export async function uploadShapefile(req: Request, res: Response) {
         ok: false,
         error: `Aucune entité n'a pu être insérée dans ${destTable}.${firstInsertError ? ` Détail: ${firstInsertError}` : ' Vérifiez le format et la validité des géométries du shapefile.'}`
       });
+    }
+
+    if (destTable === 'protected_zones' && insertedCount > 0) {
+      invalidateProtectedZonesCache();
     }
 
     res.json({

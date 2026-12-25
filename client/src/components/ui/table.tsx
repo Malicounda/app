@@ -4,9 +4,17 @@ import { cn } from "@/lib/utils"
 
 const Table = React.forwardRef<
   HTMLTableElement,
-  React.HTMLAttributes<HTMLTableElement> & { wrapperClassName?: string }
->(({ className, wrapperClassName, ...props }, ref) => (
-  <div className={cn("relative w-full overflow-auto", wrapperClassName)}>
+  React.HTMLAttributes<HTMLTableElement> & {
+    wrapperClassName?: string;
+    wrapperRef?: React.Ref<HTMLDivElement>;
+    onWrapperScroll?: React.UIEventHandler<HTMLDivElement>;
+  }
+>(({ className, wrapperClassName, wrapperRef, onWrapperScroll, ...props }, ref) => (
+  <div
+    ref={wrapperRef}
+    onScroll={onWrapperScroll}
+    className={cn("relative w-full overflow-auto", wrapperClassName)}
+  >
     <table
       ref={ref}
       className={cn("w-full caption-bottom text-sm", className)}

@@ -1,4 +1,4 @@
-import bcrypt from 'bcryptjs';
+import { hashPassword } from '../lib/passwordHash.js';
 import crypto from 'crypto';
 import { sql } from 'drizzle-orm';
 import type { Request, Response } from 'express';
@@ -3488,7 +3488,7 @@ export async function publicRequestCitesRegisterOtp(req: Request, res: Response)
       return res.status(409).json({ message: 'Un compte existe déjà avec cet identifiant ou cette adresse email.' });
     }
 
-    const passwordHash = await bcrypt.hash(d.password, 10);
+    const passwordHash = await hashPassword(d.password, 10);
     const challengeToken = crypto.randomBytes(24).toString('hex');
     const otpCode = generateSixDigitOtp();
     const codeHash = hashCitesOtpCode(challengeToken, otpCode);
@@ -3962,7 +3962,7 @@ export async function publicConfirmCitesPasswordReset(req: Request, res: Respons
     }
 
     const resetUserId = Number(otpRow.user_id);
-    const nextHash = await bcrypt.hash(parsed.data.newPassword, 10);
+    const nextHash = await hashPassword(parsed.data.newPassword, 10);
     await ensureNavMenuAndPasswordAuditSchema();
     const updatedUserRes = await db.execute(sql`
       UPDATE users
@@ -4160,7 +4160,7 @@ export async function publicRegisterCitesApplicant(req: Request, res: Response) 
       return res.status(409).json({ message: 'Un compte existe déjà avec cet identifiant ou cette adresse email.' });
     }
 
-    const passwordHash = await bcrypt.hash(d.password, 10);
+    const passwordHash = await hashPassword(d.password, 10);
     const createdUserRes = await db.execute(sql`
       INSERT INTO users (username, password, email, first_name, last_name, phone, role, is_active, active, is_suspended)
       VALUES (${d.username}, ${passwordHash}, ${d.email}, ${d.firstName}, ${d.lastName}, ${d.phone}, 'cites-applicant', true, true, false)

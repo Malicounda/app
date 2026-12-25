@@ -6,6 +6,7 @@ import { generateUniqueActivityNumber } from '../lib/activityNumber.js';
 import { emitCarnetUpdated } from '../lib/socketEvents.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { checkDomain } from './middlewares/domain.middleware.js';
+import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
 
 const router = Router();
 router.use(isAuthenticated, checkDomain('CHASSE'));
@@ -166,18 +167,45 @@ router.post('/:declarationId/review', async (req, res) => {
       return res.status(403).json({ message: 'Non autorisé à traiter cette déclaration' });
     }
 
-    // Mettre à jour le statut de la déclaration avec toutes les colonnes nécessaires
+    const versionCheck = extractExpectedVersion(req);
+    if (!versionCheck.ok) {
+      return res.status(400).json({ code: 'INVALID_EXPECTED_VERSION', message: versionCheck.message });
+    }
+
+    // Mettre à jour le statut de la déclaration avec verrouillage optimiste
     const result = await db.execute(sql`
       UPDATE declaration_especes
       SET status = ${action === 'approve' ? 'approved' : 'rejected'},
           reviewed_at = NOW(),
-          review_notes = ${notes || ''}
+          review_notes = ${notes || ''},
+          version = COALESCE(version, 1) + 1
       WHERE id = ${declarationId}
+        ${versionCheck.expectedVersion !== null ? sql`AND COALESCE(version, 1) = ${versionCheck.expectedVersion}` : sql``}
       RETURNING
         id, hunter_id, guide_id, permit_id, permit_number,
         espece_id, nom_espece, nom_scientifique, sexe, quantity,
-        location, lat, lon, photo_data, photo_mime, photo_name, created_at
+        location, lat, lon, photo_data, photo_mime, photo_name, created_at, version
     `);
+
+    const updatedDeclRow = Array.isArray(result) ? result[0] : (result as any)?.rows?.[0];
+    if (!updatedDeclRow) {
+      const currentRows: any[] = (await db.execute(sql`
+        SELECT id, status, version FROM declaration_especes WHERE id = ${declarationId} LIMIT 1
+      `)) as any[];
+      if (!currentRows?.[0]) {
+        return res.status(404).json({ message: 'Déclaration non trouvée' });
+      }
+      return sendVersionConflict(res, {
+        entity: 'declaration_espece',
+        id: declarationId,
+        expectedVersion: versionCheck.expectedVersion!,
+        currentVersion: Number(currentRows[0]?.version ?? 1),
+        serverRecord: currentRows[0],
+      });
+    }
+    if ((updatedDeclRow as any)?.version !== undefined) {
+      res.setHeader('ETag', `"${(updatedDeclRow as any).version}"`);
+    }
 
     // Si approuvée, ajouter automatiquement aux activités de chasse du chasseur
     if (action === 'approve') {

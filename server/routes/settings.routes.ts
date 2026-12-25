@@ -11,6 +11,7 @@ import {
 } from '../lib/messageAttachmentStorage.js';
 import { resolveStoredBinary } from '../lib/objectStorage.js';
 import { resolveSpeciesPhotoBinary } from '../lib/speciesPhotoFallback.js';
+import { invalidateProtectedZonesCache } from '../controllers/protectedZones.controller.js';
 import { storage } from '../storage.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import {
@@ -1645,6 +1646,7 @@ router.put('/protected-zone-types/:id', isAuthenticated, async (req, res) => {
         SET type = ${cleanKey}
         WHERE LOWER(type) = LOWER(${oldKey})
       `);
+      invalidateProtectedZonesCache();
     }
 
     return res.json({ ok: true });
@@ -1707,10 +1709,12 @@ router.delete('/protected-zone-types/:id', isAuthenticated, async (req, res) => 
           SET type = ${String(destRows[0].key)}
           WHERE LOWER(type) = LOWER(${typeKey})
         `);
+        invalidateProtectedZonesCache();
       } else if (mode === 'cascade') {
         await db.execute(sql`
           DELETE FROM protected_zones WHERE LOWER(type) = LOWER(${typeKey})
         `);
+        invalidateProtectedZonesCache();
       } else {
         return res.status(409).json({
           ok: false,

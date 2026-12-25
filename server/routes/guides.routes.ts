@@ -1,5 +1,5 @@
 // @ts-nocheck
-import bcrypt from 'bcryptjs';
+import { hashPassword } from "../lib/passwordHash.js";
 import { sql } from 'drizzle-orm';
 import { Router } from 'express';
 import { db } from '../db.js';
@@ -373,7 +373,7 @@ router.post('/', isAuthenticated, async (req, res) => {
 
     // 1. D'abord, créer un utilisateur avec le rôle "hunting-guide" (mot de passe haché bcrypt)
     // IMPORTANT: la table users n'a pas de colonne 'zone'. On ne doit pas l'insérer.
-    const hashedPassword = await bcrypt.hash(_password, 10);
+    const hashedPassword = await hashPassword(_password, 10);
     const newUsers: any[] = await db.execute(sql`
       INSERT INTO users (username, password, email, first_name, last_name, phone, region, departement, role, is_active)
       VALUES (${_username}, ${hashedPassword}, ${_username + '@guide.scodippc.com'}, ${_firstName}, ${_lastName}, ${_phone}, ${_region}, ${_departement}, 'hunting-guide', TRUE)
@@ -496,7 +496,7 @@ router.put('/:id', isAuthenticated, async (req, res) => {
     // 2. Si le guide a un userId, mettre à jour les informations de l'utilisateur correspondant
     if (updatedGuide.userId) {
       const hashedPassword = typeof password === 'string' && password.trim().length > 0
-        ? await bcrypt.hash(password, 10)
+        ? await hashPassword(password, 10)
         : null;
       await db.execute(sql`
         UPDATE users SET

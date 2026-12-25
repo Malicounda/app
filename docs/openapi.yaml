@@ -678,6 +678,24 @@ paths:
         '401':
           $ref: '#/components/responses/Unauthorized'
 
+  /auth/me/export:
+    get:
+      tags: [Authentification & Sessions]
+      summary: Export portable des données personnelles du compte connecté (RGPD / CDP)
+      parameters:
+        - in: query
+          name: download
+          schema:
+            type: boolean
+          description: Si true (ou 1), force le téléchargement en fichier JSON (Content-Disposition attachment).
+      responses:
+        '200':
+          description: Archive JSON des données personnelles (sans mot de passe, jeton ni secret).
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          description: Compte introuvable
+
   /auth/heartbeat:
     get:
       tags: [Authentification & Sessions]

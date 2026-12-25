@@ -40,6 +40,12 @@ export interface ApiTelemetryOptions {
   purgeIntervalMs?: number;
   retentionDays?: number;
   enableTimers?: boolean;
+  /** Taux d'échantillonnage (0..1) pour les réponses 2xx rapides (<= fast2xxThresholdMs). Défaut: 1 (100 %). */
+  fast2xxSampleRate?: number;
+  /** Seuil en millisecondes en dessous duquel une réponse 2xx est considérée rapide. Défaut: 250 ms. */
+  fast2xxThresholdMs?: number;
+  /** Générateur pseudo-aléatoire injectable pour les tests unitaires. */
+  randomFn?: () => number;
 }
 
 export interface ApiTelemetryStats {
@@ -47,6 +53,7 @@ export interface ApiTelemetryStats {
   enqueued: number;
   flushed: number;
   dropped: number;
+  sampledOut: number;
   failedFlushes: number;
   purged: number;
 }
@@ -160,6 +167,28 @@ export function createDrizzleTelemetryStore(): ApiTelemetryStore {
   };
 }
 
+function resolveFast2xxSampleRate(explicit?: number): number {
+  const candidate =
+    typeof explicit === 'number'
+      ? explicit
+      : process.env.API_TELEMETRY_FAST_2XX_SAMPLE_RATE !== undefined
+        ? Number(process.env.API_TELEMETRY_FAST_2XX_SAMPLE_RATE)
+        : 1;
+  if (!Number.isFinite(candidate)) return 1;
+  return Math.max(0, Math.min(1, candidate));
+}
+
+function resolveFast2xxThresholdMs(explicit?: number): number {
+  const candidate =
+    typeof explicit === 'number'
+      ? explicit
+      : process.env.API_TELEMETRY_FAST_2XX_THRESHOLD_MS !== undefined
+        ? Number(process.env.API_TELEMETRY_FAST_2XX_THRESHOLD_MS)
+        : 250;
+  if (!Number.isFinite(candidate) || candidate < 0) return 250;
+  return candidate;
+}
+
 export function createApiTelemetryCollector(options: ApiTelemetryOptions = {}) {
   const store = options.store ?? createDrizzleTelemetryStore();
   const maxBufferSize = Math.max(10, options.maxBufferSize ?? 1000);
@@ -168,6 +197,9 @@ export function createApiTelemetryCollector(options: ApiTelemetryOptions = {}) {
   const purgeIntervalMs = Math.max(1_000, options.purgeIntervalMs ?? 6 * 60 * 60 * 1000);
   const retentionDays = Math.max(1, options.retentionDays ?? 30);
   const enableTimers = options.enableTimers ?? process.env.NODE_ENV !== 'test';
+  const fast2xxSampleRate = resolveFast2xxSampleRate(options.fast2xxSampleRate);
+  const fast2xxThresholdMs = resolveFast2xxThresholdMs(options.fast2xxThresholdMs);
+  const randomFn = options.randomFn ?? Math.random;
 
   const buffer: TelemetryEventRecord[] = [];
   let flushing = false;
@@ -179,6 +211,7 @@ export function createApiTelemetryCollector(options: ApiTelemetryOptions = {}) {
     enqueued: 0,
     flushed: 0,
     dropped: 0,
+    sampledOut: 0,
     failedFlushes: 0,
     purged: 0,
   };
@@ -295,6 +328,16 @@ export function createApiTelemetryCollector(options: ApiTelemetryOptions = {}) {
           : res.statusCode === 409
             ? 'HTTP_409'
             : null);
+
+      const isFast2xx =
+        res.statusCode >= 200 &&
+        res.statusCode < 300 &&
+        !finalErrorCode &&
+        durationMs <= fast2xxThresholdMs;
+      if (isFast2xx && fast2xxSampleRate < 1 && randomFn() >= fast2xxSampleRate) {
+        stats.sampledOut += 1;
+        return;
+      }
 
       const userObj = (req as any).user;
       const rawUserId = userObj?.id ?? (req as any).session?.userId;

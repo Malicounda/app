@@ -735,6 +735,34 @@ export const register = async (req: Request, res: Response) => {
             }
         }
 
+        // Traçabilité RGPD / CDP : enregistrement horodaté du consentement lors de l'auto-inscription
+        try {
+            const clientIp =
+                req.headers['x-forwarded-for']?.toString().split(',')[0]?.trim() ||
+                req.socket?.remoteAddress ||
+                '-';
+            const consentAccepted = req.body?.consentAccepted !== false;
+            const consentVersion = typeof req.body?.consentVersion === 'string' && req.body.consentVersion.trim()
+                ? req.body.consentVersion.trim().slice(0, 32)
+                : 'cdp-v1';
+            const consentAt = new Date().toISOString();
+            await storage.createHistory({
+                userId: newUser.id,
+                operation: 'rgpd_consent_recorded',
+                entityType: 'auth',
+                entityId: newUser.id,
+                details: JSON.stringify({
+                    consentAccepted,
+                    consentVersion,
+                    consentAt,
+                    ip: clientIp,
+                    channel: String(req.headers['x-client-channel'] || 'web').slice(0, 32),
+                }),
+            });
+        } catch (consentErr) {
+            console.warn('[REGISTER] Impossible de journaliser le consentement RGPD:', consentErr);
+        }
+
         console.log('[REGISTER] Utilisateur créé avec succès:', newUser.username);
         const { password: _p, ...safeUser } = newUser as any;
         return res.status(201).json({ message: "Inscription réussie", user: safeUser });
@@ -1147,6 +1175,160 @@ export const getMe = async (req: Request, res: Response) => {
         });
     } catch (e: any) {
         return res.status(500).json({ message: e?.message || 'Erreur serveur' });
+    }
+};
+
+/**
+ * Export portable RGPD / CDP (Loi sénégalaise n° 2008-12) des données personnelles
+ * strictement limité au compte authentifié (zéro fuite de mot de passe, jeton ou secret).
+ */
+export const exportMyPersonalData = async (req: Request, res: Response) => {
+    const sessionUser = ((req.session as any)?.user || (req as any).user) as any;
+    const userId = Number(sessionUser?.id);
+    if (!Number.isInteger(userId) || userId <= 0) {
+        return res.status(401).json({ message: "Non authentifié" });
+    }
+    try {
+        const accountRows = await db
+            .select({
+                id: users.id,
+                publicId: users.publicId,
+                username: users.username,
+                email: users.email,
+                firstName: users.firstName,
+                lastName: users.lastName,
+                phone: users.phone,
+                matricule: users.matricule,
+                serviceLocation: users.serviceLocation,
+                role: users.role,
+                region: users.region,
+                departement: users.departement,
+                commune: users.commune,
+                arrondissement: users.arrondissement,
+                hunterId: users.hunterId,
+                createdAt: users.createdAt,
+            })
+            .from(users)
+            .where(eq(users.id as any, userId as any))
+            .limit(1);
+
+        const account = accountRows[0];
+        if (!account) {
+            return res.status(404).json({ message: "Compte introuvable" });
+        }
+
+        const hunterId = account.hunterId ? Number(account.hunterId) : null;
+        const [userDomainsRows, hunterRecord, permitsList, permitRequestsList, huntingReportsList, historyRows] =
+            await Promise.all([
+                storage.getUserDomainsByUserId(userId).catch(() => []),
+                hunterId ? storage.getHunter(hunterId).catch(() => null) : Promise.resolve(null),
+                hunterId ? storage.getPermitsByHunterId(hunterId).catch(() => []) : Promise.resolve([]),
+                hunterId
+                    ? storage.getPermitRequestsByHunterId(hunterId).catch(() => [])
+                    : storage.getPermitRequestsByUserId(userId).catch(() => []),
+                hunterId ? storage.getHuntingReportsByHunterId(hunterId).catch(() => []) : Promise.resolve([]),
+                db
+                    .execute(
+                        sql`SELECT id, operation, entity_type, entity_id, details, created_at
+                            FROM history
+                            WHERE user_id = ${userId}
+                            ORDER BY created_at DESC
+                            LIMIT 100`
+                    )
+                    .then((r: any) => (Array.isArray(r) ? r : r?.rows || []))
+                    .catch(() => []),
+            ]);
+
+        // Exclure tout blob binaire éventuellement présent sur hunterRecord
+        let safeHunter: Record<string, unknown> | null = null;
+        if (hunterRecord && typeof hunterRecord === 'object') {
+            safeHunter = {
+                id: (hunterRecord as any).id,
+                firstName: (hunterRecord as any).firstName ?? null,
+                lastName: (hunterRecord as any).lastName ?? null,
+                dateOfBirth: (hunterRecord as any).dateOfBirth ?? null,
+                idNumber: (hunterRecord as any).idNumber ?? null,
+                phone: (hunterRecord as any).phone ?? null,
+                address: (hunterRecord as any).address ?? null,
+                profession: (hunterRecord as any).profession ?? null,
+                category: (hunterRecord as any).category ?? null,
+                region: (hunterRecord as any).region ?? null,
+                zone: (hunterRecord as any).zone ?? null,
+                nationality: (hunterRecord as any).nationality ?? null,
+                isActive: (hunterRecord as any).isActive ?? null,
+                createdAt: (hunterRecord as any).createdAt ?? null,
+            };
+        }
+
+        const exportPayload = {
+            exportedAt: new Date().toISOString(),
+            legalBasis: "Loi sénégalaise n° 2008-12 (CDP) et RGPD - Droit d'accès et de portabilité",
+            account,
+            domains: Array.isArray(userDomainsRows)
+                ? userDomainsRows.map((d: any) => ({
+                    domain: d.domain ?? d.code ?? null,
+                    role: d.role ?? null,
+                    active: d.active ?? true,
+                }))
+                : [],
+            hunterProfile: safeHunter,
+            permits: Array.isArray(permitsList)
+                ? permitsList.map((p: any) => ({
+                    id: p.id,
+                    permitNumber: p.permitNumber,
+                    status: p.status,
+                    type: p.type,
+                    issueDate: p.issueDate,
+                    expiryDate: p.expiryDate,
+                    price: p.price,
+                }))
+                : [],
+            permitRequests: Array.isArray(permitRequestsList)
+                ? permitRequestsList.map((pr: any) => ({
+                    id: pr.id,
+                    status: pr.status,
+                    permitType: pr.permitType,
+                    region: pr.region,
+                    createdAt: pr.createdAt,
+                }))
+                : [],
+            huntingReports: Array.isArray(huntingReportsList)
+                ? huntingReportsList.map((hr: any) => ({
+                    id: hr.id,
+                    reportDate: hr.reportDate,
+                    location: hr.location,
+                    createdAt: hr.createdAt,
+                }))
+                : [],
+            recentHistory: historyRows,
+        };
+
+        // Traçabilité de l'export RGPD
+        try {
+            const clientIp = extractClientIp(req);
+            await storage.createHistory({
+                userId,
+                operation: 'rgpd_data_export',
+                entityType: 'auth',
+                entityId: userId,
+                details: `Export portable RGPD / CDP demandé par ${account.username} - IP: ${clientIp}`,
+            });
+        } catch {}
+
+        res.setHeader('Cache-Control', 'no-store');
+        const downloadFlag = String(req.query?.download || '').toLowerCase();
+        if (downloadFlag === '1' || downloadFlag === 'true') {
+            const safeName = String(account.username || `user_${userId}`).replace(/[^a-zA-Z0-9._-]/g, '_');
+            const datePart = new Date().toISOString().slice(0, 10);
+            res.setHeader(
+                'Content-Disposition',
+                `attachment; filename="scodi-donnees-personnelles-${safeName}-${datePart}.json"`
+            );
+        }
+        return res.status(200).json(exportPayload);
+    } catch (e: any) {
+        console.error('[AUTH] Erreur export RGPD /me/export:', e);
+        return res.status(500).json({ message: "Erreur lors de l'export des données personnelles" });
     }
 };
 

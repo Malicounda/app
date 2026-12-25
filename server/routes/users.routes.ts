@@ -1,5 +1,5 @@
 // @ts-nocheck
-import bcrypt from 'bcryptjs';
+import { hashPassword } from '../lib/passwordHash.js';
 import { and, count, asc as dslAsc, desc as dslDesc, eq, ilike, isNotNull, or, SQL, sql } from 'drizzle-orm';
 import express, { Request, Router } from 'express';
 import { z } from 'zod';
@@ -467,7 +467,7 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
         return res.status(400).json({ message: `${field} déjà utilisé.` });
       }
 
-      const hashedPassword = await bcrypt.hash(validatedData.password, 10);
+      const hashedPassword = await hashPassword(validatedData.password, 10);
       const deptCoords = getDepartementCentroid(validatedData.departement);
 
       const insertValues = {
@@ -603,7 +603,7 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
             }
           }
 
-          const hashedPassword = validatedData.password ? await bcrypt.hash(validatedData.password, 10) : undefined;
+          const hashedPassword = validatedData.password ? await hashPassword(validatedData.password, 10) : undefined;
 
           await db
             .update(usersTableSchema)
@@ -697,7 +697,7 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
         }
         return res.status(400).json({ message: `${field} déjà utilisé.` });
       }
-      const hashedPassword = await bcrypt.hash(validatedData.password, 10);
+      const hashedPassword = await hashPassword(validatedData.password, 10);
       // Déterminer coordonnées par défaut à partir du département (centroïde)
       const deptCoords = getDepartementCentroid(validatedData.departement);
 
@@ -829,7 +829,7 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
           }
         }
 
-        const hashedPassword = validatedData.password ? await bcrypt.hash(validatedData.password, 10) : undefined;
+        const hashedPassword = validatedData.password ? await hashPassword(validatedData.password, 10) : undefined;
 
         await db
           .update(usersTableSchema)
@@ -929,7 +929,7 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
       return res.status(400).json({ message: `${field} déjà utilisé.` });
     }
 
-    const hashedPassword = await bcrypt.hash(validatedData.password, 10);
+    const hashedPassword = await hashPassword(validatedData.password, 10);
 
     // Ecarter explicitement tout champ inconnu (ex: 'zone') et ne garder que les colonnes de la table users
     // Déterminer coordonnées par défaut depuis région ou département selon le rôle
@@ -1658,7 +1658,7 @@ router.put('/:id', isAuthenticated, async (req, res) => {
     });
 
     if (validatedData.password) {
-      updateValues.password = await bcrypt.hash(validatedData.password, 10);
+      updateValues.password = await hashPassword(validatedData.password, 10);
     }
 
     let updatedDbUser: any = null;

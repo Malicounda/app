@@ -15,6 +15,8 @@ import {
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { TableSkeleton } from "@/components/ui/TableSkeleton";
+import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { useToast } from "@/hooks/use-toast";
 import {
   CLIENT_APP_REGISTRY,
@@ -317,6 +319,12 @@ export default function ApkDiagnosticsTab() {
   const topDevice = overview?.topDevices?.[0];
   const allVisibleSelected = reports.length > 0 && reports.every((r) => selectedIds.has(r.id));
 
+  const reportsWindow = useVirtualTableWindow(reports, {
+    rowHeight: 68,
+    threshold: 40,
+    resetKey: `${page}-${search}-${severity}-${status}-${errorType}-${appName}-${domainFilter}`,
+  });
+
   // Liste dynamique fusionnant le registre officiel (toujours visible) + toute future APK/Desktop remontee par l'API
   const appFilterItems = React.useMemo(() => {
     const map = new Map<
@@ -592,8 +600,22 @@ export default function ApkDiagnosticsTab() {
           )}
         </CardHeader>
 
-        <CardContent className="p-0 flex-1 overflow-auto">
-          <table className="w-full min-w-[1050px] text-sm">
+        <CardContent
+          ref={reportsWindow.scrollRef}
+          onScroll={reportsWindow.onScroll}
+          className="p-0 flex-1 overflow-auto"
+        >
+          <table className="w-full min-w-[1050px] table-fixed text-sm">
+            <colgroup>
+              <col className="w-[40px]" />
+              <col className="w-[125px]" />
+              <col className="w-[165px]" />
+              <col className="w-[175px]" />
+              <col className="w-[155px]" />
+              <col className="w-auto" />
+              <col className="w-[105px]" />
+              <col className="w-[110px]" />
+            </colgroup>
             <thead className="bg-slate-100 text-slate-700 sticky top-0 z-10 shadow-sm">
               <tr>
                 <th className="py-2.5 px-3 w-10">
@@ -605,22 +627,18 @@ export default function ApkDiagnosticsTab() {
                     aria-label="Tout sélectionner"
                   />
                 </th>
-                <th className="py-2.5 px-3 text-left font-semibold">Date / Freq.</th>
-                <th className="py-2.5 px-3 text-left font-semibold">Application et Version</th>
-                <th className="py-2.5 px-3 text-left font-semibold">Téléphone et Système</th>
-                <th className="py-2.5 px-3 text-left font-semibold">Utilisateur</th>
-                <th className="py-2.5 px-3 text-left font-semibold">Erreur et Écran</th>
-                <th className="py-2.5 px-3 text-left font-semibold">Statut</th>
-                <th className="py-2.5 px-3 text-right font-semibold">Actions</th>
+                <th className="py-2.5 px-3 text-left font-semibold truncate">Date / Freq.</th>
+                <th className="py-2.5 px-3 text-left font-semibold truncate">Application et Version</th>
+                <th className="py-2.5 px-3 text-left font-semibold truncate">Téléphone et Système</th>
+                <th className="py-2.5 px-3 text-left font-semibold truncate">Utilisateur</th>
+                <th className="py-2.5 px-3 text-left font-semibold truncate">Erreur et Écran</th>
+                <th className="py-2.5 px-3 text-left font-semibold truncate">Statut</th>
+                <th className="py-2.5 px-3 text-right font-semibold truncate">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {listLoading ? (
-                <tr>
-                  <td colSpan={8} className="py-12 text-center text-slate-500">
-                    Chargement des rapports de crashs APK...
-                  </td>
-                </tr>
+                <TableSkeleton columns={8} rows={6} rowClassName="h-[68px]" />
               ) : reports.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-12 text-center text-slate-500">
@@ -629,7 +647,13 @@ export default function ApkDiagnosticsTab() {
                   </td>
                 </tr>
               ) : (
-                reports.map((r) => {
+                <>
+                {reportsWindow.topSpacerHeight > 0 && (
+                  <tr aria-hidden="true">
+                    <td colSpan={8} style={{ height: reportsWindow.topSpacerHeight, padding: 0, border: 0 }} />
+                  </tr>
+                )}
+                {reportsWindow.visibleItems.map((r) => {
                   const sev = SEVERITY_META[r.severity] || SEVERITY_META.error;
                   const st = STATUS_META[r.status] || STATUS_META.new;
                   const normalizedApp = normalizeStoredClientApp({
@@ -777,7 +801,13 @@ export default function ApkDiagnosticsTab() {
                       </td>
                     </tr>
                   );
-                })
+                })}
+                {reportsWindow.bottomSpacerHeight > 0 && (
+                  <tr aria-hidden="true">
+                    <td colSpan={8} style={{ height: reportsWindow.bottomSpacerHeight, padding: 0, border: 0 }} />
+                  </tr>
+                )}
+                </>
               )}
             </tbody>
           </table>

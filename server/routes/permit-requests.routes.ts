@@ -2,6 +2,50 @@ import { Router, type Request, type Response, type NextFunction } from 'express'
 import { db } from '../db.js';
 import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { hunters, permits, permitRequests, users, type InsertPermitRequest } from '../../shared/schema.js';
+import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
+
+async function updatePermitRequestStatusOptimistic(
+  req: Request,
+  res: Response,
+  requestId: number,
+  nextStatus: string
+): Promise<any | null> {
+  const versionCheck = extractExpectedVersion(req);
+  if (!versionCheck.ok) {
+    res.status(400).json({ code: 'INVALID_EXPECTED_VERSION', message: versionCheck.message });
+    return null;
+  }
+  const rows: any[] = (await db.execute(sql`
+    UPDATE permit_requests
+    SET status = ${nextStatus},
+        updated_at = NOW(),
+        version = COALESCE(version, 1) + 1
+    WHERE id = ${requestId}
+      ${versionCheck.expectedVersion !== null ? sql`AND COALESCE(version, 1) = ${versionCheck.expectedVersion}` : sql``}
+    RETURNING id, status, version, updated_at
+  `)) as any[];
+  if (!Array.isArray(rows) || rows.length === 0) {
+    const currentRows: any[] = (await db.execute(sql`
+      SELECT id, status, version, updated_at FROM permit_requests WHERE id = ${requestId} LIMIT 1
+    `)) as any[];
+    if (!currentRows?.[0]) {
+      res.status(404).json({ message: 'Demande non trouvée.' });
+      return null;
+    }
+    sendVersionConflict(res, {
+      entity: 'permit_request',
+      id: requestId,
+      expectedVersion: versionCheck.expectedVersion!,
+      currentVersion: Number(currentRows[0]?.version ?? 1),
+      serverRecord: currentRows[0],
+    });
+    return null;
+  }
+  if (rows[0]?.version !== undefined) {
+    res.setHeader('ETag', `"${rows[0].version}"`);
+  }
+  return rows[0];
+}
 
 
 // Fonction simplifiée de validation (les colonnes de documents n'existent pas dans le schéma actuel)
@@ -112,14 +156,19 @@ router.post('/:requestId/process', isAuthenticated, isAdminAgentOrSubAgent, asyn
       return res.status(404).json({ message: 'Demande non trouvée.' });
     }
 
-    // Mettre à jour le statut de la demande
-    await db.update(permitRequests)
-      .set({ status: action === 'approve' ? 'approved' : 'rejected', updatedAt: new Date() } as any)
-      .where(eq(permitRequests.id, parseInt(requestId)));
+    // Mettre à jour le statut de la demande avec verrouillage optimiste
+    const updatedRow = await updatePermitRequestStatusOptimistic(
+      req,
+      res,
+      parseInt(requestId, 10),
+      action === 'approve' ? 'approved' : 'rejected'
+    );
+    if (!updatedRow) return;
 
     res.json({
       message: action === 'approve' ? 'Demande approuvée avec succès' : 'Demande rejetée',
       action,
+      version: updatedRow.version,
       processedAt: new Date()
     });
   } catch (error) {
@@ -289,9 +338,9 @@ router.post<RequestParams, any, any, any>(
 // Approuver une demande (staff uniquement)
 router.post('/:requestId/approve', isAuthenticated, isAdminAgentOrSubAgent, async (req, res) => {
   try {
-    const { requestId } = req.params;
-    await db.update(permitRequests).set({ status: 'approved', updatedAt: new Date() } as any).where(eq(permitRequests.id, parseInt(requestId)));
-    res.json({ success: true, message: 'Demande approuvée' });
+    const updated = await updatePermitRequestStatusOptimistic(req, res, parseInt(req.params.requestId, 10), 'approved');
+    if (!updated) return;
+    res.json({ success: true, message: 'Demande approuvée', version: updated.version });
   } catch (error) {
     console.error(error);
     res.status(500).json({ message: 'Erreur' });
@@ -301,9 +350,9 @@ router.post('/:requestId/approve', isAuthenticated, isAdminAgentOrSubAgent, asyn
 // Rejeter une demande (staff uniquement)
 router.post('/:requestId/reject', isAuthenticated, isAdminAgentOrSubAgent, async (req, res) => {
   try {
-    const { requestId } = req.params;
-    await db.update(permitRequests).set({ status: 'rejected', updatedAt: new Date() } as any).where(eq(permitRequests.id, parseInt(requestId)));
-    res.json({ success: true, message: 'Demande rejetée' });
+    const updated = await updatePermitRequestStatusOptimistic(req, res, parseInt(req.params.requestId, 10), 'rejected');
+    if (!updated) return;
+    res.json({ success: true, message: 'Demande rejetée', version: updated.version });
   } catch (error) {
     console.error(error);
     res.status(500).json({ message: 'Erreur' });
@@ -313,9 +362,9 @@ router.post('/:requestId/reject', isAuthenticated, isAdminAgentOrSubAgent, async
 // Réexaminer une demande (staff uniquement)
 router.post('/:requestId/reexamine', isAuthenticated, isAdminAgentOrSubAgent, async (req, res) => {
   try {
-    const { requestId } = req.params;
-    await db.update(permitRequests).set({ status: 'pending', updatedAt: new Date() } as any).where(eq(permitRequests.id, parseInt(requestId)));
-    res.json({ success: true, message: 'Demande réexaminée' });
+    const updated = await updatePermitRequestStatusOptimistic(req, res, parseInt(req.params.requestId, 10), 'pending');
+    if (!updated) return;
+    res.json({ success: true, message: 'Demande réexaminée', version: updated.version });
   } catch (error) {
     console.error(error);
     res.status(500).json({ message: 'Erreur' });
@@ -325,9 +374,9 @@ router.post('/:requestId/reexamine', isAuthenticated, isAdminAgentOrSubAgent, as
 // Délivrer le permis (staff uniquement)
 router.post('/:requestId/deliver', isAuthenticated, isAdminAgentOrSubAgent, async (req, res) => {
   try {
-    const { requestId } = req.params;
-    await db.update(permitRequests).set({ status: 'delivered', updatedAt: new Date() } as any).where(eq(permitRequests.id, parseInt(requestId)));
-    res.json({ success: true, message: 'Permis délivré' });
+    const updated = await updatePermitRequestStatusOptimistic(req, res, parseInt(req.params.requestId, 10), 'delivered');
+    if (!updated) return;
+    res.json({ success: true, message: 'Permis délivré', version: updated.version });
   } catch (error) {
     console.error(error);
     res.status(500).json({ message: 'Erreur' });

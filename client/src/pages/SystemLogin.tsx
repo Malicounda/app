@@ -174,6 +174,7 @@ export default function SystemLogin({ stealthMode = false, onExitStealth }: Syst
                           <User className="h-4 w-4 text-slate-400" />
                         </div>
                         <Input
+                          aria-label="Nom d'utilisateur"
                           placeholder="Nom d'utilisateur"
                           autoComplete="username"
                           {...field}
@@ -198,6 +199,7 @@ export default function SystemLogin({ stealthMode = false, onExitStealth }: Syst
                           <Lock className="h-4 w-4 text-slate-400" />
                         </div>
                         <Input
+                          aria-label="Mot de passe"
                           type={showPassword ? "text" : "password"}
                           placeholder="Mot de passe"
                           autoComplete="current-password"

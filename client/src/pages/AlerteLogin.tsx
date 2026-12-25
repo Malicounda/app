@@ -208,6 +208,7 @@ export default function AlerteLogin() {
                       <User className="absolute left-3 top-3 text-amber-600" style={loginTheme.primary ? { color: loginTheme.primary } : {}} />
                       <Input
                         {...field}
+                        aria-label="Matricule"
                         placeholder="matricule"
                         disabled={isLoading}
                         className="h-12 pl-10 text-base sm:text-[17px] font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 tracking-wide"
@@ -229,6 +230,7 @@ export default function AlerteLogin() {
                       <Lock className="absolute left-3 top-3 text-amber-600" style={loginTheme.primary ? { color: loginTheme.primary } : {}} />
                       <Input
                         {...field}
+                        aria-label="Code secret"
                         type={showPassword ? "text" : "password"}
                         placeholder="Code secret"
                         disabled={isLoading}
@@ -236,6 +238,7 @@ export default function AlerteLogin() {
                       />
                       <button
                         type="button"
+                        aria-label={showPassword ? "Masquer le code secret" : "Afficher le code secret"}
                         onClick={() => setShowPassword(!showPassword)}
                         className="absolute right-3 top-3 text-gray-500 hover:text-amber-600 transition-colors"
                       >

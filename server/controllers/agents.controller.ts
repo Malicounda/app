@@ -1,4 +1,4 @@
-import bcrypt from 'bcryptjs';
+import { hashPassword } from '../lib/passwordHash.js';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { Request, Response } from 'express';
 import { z } from 'zod';
@@ -429,8 +429,7 @@ export async function upsertAgentByUser(req: Request, res: Response) {
     }
 
     if (parsed.password) {
-      const salt = await bcrypt.genSalt(10);
-      userUpdateData.password = await bcrypt.hash(parsed.password, salt);
+      userUpdateData.password = await hashPassword(parsed.password, 10);
     }
 
     if (Object.keys(updateData).length === 0 && Object.keys(userUpdateData).length === 0) {
@@ -656,8 +655,7 @@ export async function createAgent(req: Request, res: Response) {
         userId = existingUser.id;
       } else {
         const defaultPassword = "0000";
-        const salt = await bcrypt.genSalt(10);
-        const hashedPassword = await bcrypt.hash(defaultPassword, salt);
+        const hashedPassword = await hashPassword(defaultPassword, 10);
 
         const [createdUser] = await tx
           .insert(users)
@@ -852,8 +850,7 @@ export async function updateAgent(req: Request, res: Response) {
     }
 
     if (parsed.password) {
-      const salt = await bcrypt.genSalt(10);
-      userUpdateData.password = await bcrypt.hash(parsed.password, salt);
+      userUpdateData.password = await hashPassword(parsed.password, 10);
     }
 
     if (Object.keys(updateData).length === 0 && Object.keys(userUpdateData).length === 0) {

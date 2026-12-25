@@ -400,4 +400,35 @@ describe('SCODI Lot 6A - Télémétrie API (apiTelemetryMiddleware)', () => {
     expect(await failingCollector.purgeOldEvents(30)).toBe(0);
     warnSpy.mockRestore();
   });
+
+  test('9. Échantillonnage configurable des réponses 2xx rapides sans perte sur 4xx/5xx', async () => {
+    const store = createMemoryStore();
+    const rolls = [0.05, 0.75, 0.2, 0.9];
+    let rollIndex = 0;
+    const collector = createApiTelemetryCollector({
+      store,
+      enableTimers: false,
+      batchSize: 20,
+      fast2xxSampleRate: 0.25,
+      fast2xxThresholdMs: 500,
+      randomFn: () => rolls[rollIndex++ % rolls.length],
+    });
+
+    const app = express();
+    app.use('/api/v1', collector.middleware);
+    app.get('/api/v1/ok', (_req, res) => res.status(200).json({ ok: true }));
+    app.get('/api/v1/err', (_req, res) => res.status(500).json({ code: 'INTERNAL_ERR' }));
+
+    await inject(app, { method: 'GET', url: '/api/v1/ok' }); // 0.05 < 0.25 -> gardé
+    await inject(app, { method: 'GET', url: '/api/v1/ok' }); // 0.75 >= 0.25 -> échantillonné hors buffer
+    await inject(app, { method: 'GET', url: '/api/v1/ok' }); // 0.20 < 0.25 -> gardé
+    await inject(app, { method: 'GET', url: '/api/v1/ok' }); // 0.90 >= 0.25 -> échantillonné hors buffer
+    await inject(app, { method: 'GET', url: '/api/v1/err' }); // 500 -> toujours conservé
+
+    await collector.flush();
+    const events = store.batches.flat();
+    expect(events).toHaveLength(3);
+    expect(events.filter((e) => e.statusCode === 500)).toHaveLength(1);
+    expect(collector.getStats().sampledOut).toBe(2);
+  });
 });

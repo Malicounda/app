@@ -2,7 +2,6 @@ import { db } from '../db.js';
 import { storage } from '../storage.js';
 import { agents, rolesMetier, users } from '../../shared/schema.js';
 import { eq } from 'drizzle-orm';
-import bcrypt from 'bcryptjs';
 
 async function main() {
   try {

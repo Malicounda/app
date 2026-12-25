@@ -180,6 +180,7 @@ export default function ReboisementLogin() {
                           <User className="h-5 w-5 text-green-600" style={loginTheme.primary ? { color: loginTheme.primary } : {}} />
                         </div>
                         <Input
+                          aria-label="Nom d'utilisateur ou adresse e-mail"
                           placeholder="nom_utilisateur ou e-mail"
                           {...field}
                           disabled={isLoading}
@@ -203,6 +204,7 @@ export default function ReboisementLogin() {
                           <Lock className="h-5 w-5 text-green-600" style={loginTheme.primary ? { color: loginTheme.primary } : {}} />
                         </div>
                         <Input
+                          aria-label="Mot de passe"
                           type={showPassword ? "text" : "password"}
                           placeholder="********"
                           {...field}
@@ -211,6 +213,7 @@ export default function ReboisementLogin() {
                         />
                         <button
                           type="button"
+                          aria-label={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
                           className="absolute inset-y-0 right-0 pr-3 flex items-center"
                           onClick={() => setShowPassword(!showPassword)}
                           disabled={isLoading}

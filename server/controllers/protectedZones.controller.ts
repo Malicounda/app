@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { Request, Response } from 'express';
 import { db } from '../db.js';
+import { TtlCache } from '../lib/ttlCache.js';
 
 interface ProtectedZoneRecord {
   id: number;
@@ -9,6 +10,20 @@ interface ProtectedZoneRecord {
   surface_ha: number | null;
   perimetre_m: number | null;
   geojson: string; // geometry as GeoJSON string
+}
+
+type GeomSourceMeta = {
+  geomSource: 'geom' | 'zone_geo' | 'geometry' | 'geojson' | null;
+  geomSourceType: string | null;
+};
+
+const protectedZonesGeoJsonCache = new TtlCache<{ type: 'FeatureCollection'; features: any[] }>(2 * 60 * 1000, 64);
+const protectedZonesCountsCache = new TtlCache<Record<string, number>>(2 * 60 * 1000, 8);
+const protectedZonesSchemaMetaCache = new TtlCache<GeomSourceMeta>(10 * 60 * 1000, 4);
+
+export function invalidateProtectedZonesCache(): void {
+  protectedZonesGeoJsonCache.clear();
+  protectedZonesCountsCache.clear();
 }
 
 export const getAllProtectedZonesAsGeoJSON = async (req: Request, res: Response) => {
@@ -41,22 +56,55 @@ export const getAllProtectedZonesAsGeoJSON = async (req: Request, res: Response)
     // Déterminer le SRID source (32628 pour le Sénégal - UTM Zone 28N)
     const fallbackSrid = parseInt(process.env.PROTECTED_ZONES_SRID || '32628', 10);
 
-    // Détecter dynamiquement la colonne contenant la géométrie dans protected_zones
-    const cols = await db.execute(sql`
-      SELECT column_name, data_type
-      FROM information_schema.columns
-      WHERE table_schema = 'public' AND table_name = 'protected_zones'
-    `) as unknown as { column_name: string; data_type: string }[];
+    // Harmoniser avec les rôles du frontend pour construire la clé de cache avant d'interroger PostGIS
+    const isRegionalAgentEarly = !!(userRegion && (
+      userRole === 'regional-agent' ||
+      (userRole === 'agent' && !userDepartement)
+    ));
+    const isSectorAgentEarly = !!(userDepartement && (
+      userRole === 'sector-agent' ||
+      userRole === 'sub-agent' ||
+      (userRole === 'agent')
+    ));
+    const useRegionalGeomFilterEarly = regionalFilterEnabled && (isRegionalAgentEarly || isSectorAgentEarly);
+    const bboxRawKey = (req.query.bbox as string | undefined)?.trim() || '';
+    const cacheKey = [
+      `type:${(typeFilter || '*').toLowerCase()}`,
+      `rf:${useRegionalGeomFilterEarly ? '1' : '0'}`,
+      useRegionalGeomFilterEarly
+        ? `scope:${isSectorAgentEarly ? 'd:' + String(userDepartement || '').toLowerCase() : 'r:' + String(userRegion || '').toLowerCase()}`
+        : 'scope:all',
+      `bbox:${bboxRawKey}`,
+    ].join('|');
 
-    const findCol = (name: string) => cols.find(c => c.column_name === name);
-    const has = (name: string) => !!findCol(name);
-    // Priorités: geom (geometry) -> zone_geo (geometry) -> geometry (json/jsonb/text) -> geojson (json/jsonb/text)
-    let geomSource: 'geom' | 'zone_geo' | 'geometry' | 'geojson' | null = null;
-    let geomSourceType: string | null = null;
-    if (has('geom')) { geomSource = 'geom'; geomSourceType = findCol('geom')!.data_type; }
-    else if (has('zone_geo')) { geomSource = 'zone_geo'; geomSourceType = findCol('zone_geo')!.data_type; }
-    else if (has('geometry')) { geomSource = 'geometry'; geomSourceType = findCol('geometry')!.data_type; }
-    else if (has('geojson')) { geomSource = 'geojson'; geomSourceType = findCol('geojson')!.data_type; }
+    const cachedGeoJson = protectedZonesGeoJsonCache.get(cacheKey);
+    if (cachedGeoJson) {
+      res.setHeader('X-Cache', 'HIT');
+      return res.status(200).json(cachedGeoJson);
+    }
+
+    // Détecter dynamiquement la colonne contenant la géométrie (mis en cache 10 min)
+    let geomMeta = protectedZonesSchemaMetaCache.get('protected_zones');
+    if (!geomMeta) {
+      const cols = await db.execute(sql`
+        SELECT column_name, data_type
+        FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'protected_zones'
+      `) as unknown as { column_name: string; data_type: string }[];
+
+      const findCol = (name: string) => cols.find(c => c.column_name === name);
+      const has = (name: string) => !!findCol(name);
+      let resolvedSource: 'geom' | 'zone_geo' | 'geometry' | 'geojson' | null = null;
+      let resolvedType: string | null = null;
+      if (has('geom')) { resolvedSource = 'geom'; resolvedType = findCol('geom')!.data_type; }
+      else if (has('zone_geo')) { resolvedSource = 'zone_geo'; resolvedType = findCol('zone_geo')!.data_type; }
+      else if (has('geometry')) { resolvedSource = 'geometry'; resolvedType = findCol('geometry')!.data_type; }
+      else if (has('geojson')) { resolvedSource = 'geojson'; resolvedType = findCol('geojson')!.data_type; }
+      geomMeta = { geomSource: resolvedSource, geomSourceType: resolvedType };
+      protectedZonesSchemaMetaCache.set('protected_zones', geomMeta);
+    }
+    const geomSource = geomMeta.geomSource;
+    const geomSourceType = geomMeta.geomSourceType;
 
     if (!geomSource) {
       console.warn("[protectedZones] Table 'protected_zones' existe mais aucune colonne géométrique trouvée (recherché: geom, zone_geo, geometry, geojson). Retour FeatureCollection vide.");
@@ -292,7 +340,10 @@ export const getAllProtectedZonesAsGeoJSON = async (req: Request, res: Response)
       }) : null;
     }).filter(Boolean);
 
-    res.status(200).json({ type: 'FeatureCollection', features });
+    const featureCollection = { type: 'FeatureCollection' as const, features };
+    protectedZonesGeoJsonCache.set(cacheKey, featureCollection);
+    res.setHeader('X-Cache', 'MISS');
+    res.status(200).json(featureCollection);
   } catch (error) {
     console.error('Erreur lors de la récupération des zones protégées:', error);
     const e = error as Error;
@@ -319,6 +370,7 @@ export const deleteProtectedZone = async (req: Request, res: Response) => {
 
     // Supprimer la zone (paramétré)
     await db.execute(sql`DELETE FROM protected_zones WHERE id = ${idNum}`);
+    invalidateProtectedZonesCache();
 
     res.status(200).json({ message: 'Zone protégée supprimée avec succès' });
   } catch (error) {
@@ -361,6 +413,7 @@ export const updateProtectedZone = async (req: Request, res: Response) => {
       WHERE id = ${idNum}
       RETURNING id, name, type, surface_ha, perimetre_m
     `) as unknown as ProtectedZoneRecord[];
+    invalidateProtectedZonesCache();
 
     res.status(200).json({
       message: 'Zone protégée mise à jour avec succès',
@@ -373,9 +426,14 @@ export const updateProtectedZone = async (req: Request, res: Response) => {
   }
 };
 
-// GET /api/protected-zones/counts - Compteurs légers par type
+// GET /api/protected-zones/counts - Compteurs légers par type (mis en cache 2 min)
 export const getProtectedZonesCounts = async (req: Request, res: Response) => {
   try {
+    const cached = protectedZonesCountsCache.get('counts');
+    if (cached) {
+      res.setHeader('X-Cache', 'HIT');
+      return res.status(200).json(cached);
+    }
     const q = sql`SELECT lower(type) as type, COUNT(*)::int as count FROM protected_zones WHERE type IS NOT NULL GROUP BY lower(type)`;
     const rows = await db.execute(q) as unknown as { type: string; count: number }[];
     const counts: Record<string, number> = {};
@@ -385,6 +443,8 @@ export const getProtectedZonesCounts = async (req: Request, res: Response) => {
       total += r.count;
     }
     counts.total = total;
+    protectedZonesCountsCache.set('counts', counts);
+    res.setHeader('X-Cache', 'MISS');
     res.status(200).json(counts);
   } catch (error) {
     res.status(500).json({ message: 'Erreur lors du comptage des zones protégées.' });

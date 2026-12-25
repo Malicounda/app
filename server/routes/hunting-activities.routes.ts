@@ -11,6 +11,7 @@ import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
 import { emitCarnetUpdated } from '../lib/socketEvents.js';
 import { generateUniqueActivityNumber } from '../lib/activityNumber.js';
 import { applyCursorPagination } from '../../shared/carnetOfflineHelpers.js';
+import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
 
 const router = Router();
 router.use(isAuthenticated, checkDomain('CHASSE'));
@@ -275,6 +276,21 @@ router.get('/admin/prelevements', async (req, res) => {
 
     const [activitiesRaw, declarationsRaw, speciesRaw] = await Promise.all([
       db.execute(sql`
+        WITH amodiee_zones AS (
+          SELECT
+            z.id,
+            z.name,
+            ST_Transform(
+              ST_SetSRID(
+                ST_MakeValid(ST_Force2D(z.geometry)),
+                CASE WHEN ST_SRID(z.geometry) > 0 THEN ST_SRID(z.geometry) ELSE 4326 END
+              ),
+              4326
+            ) AS geom4326
+          FROM zones z
+          WHERE z.geometry IS NOT NULL
+            AND LOWER(COALESCE(z.type, '')) IN ('amodiee', 'amodiée', 'zone_amodiee')
+        )
         SELECT
           ha.id,
           'activity'::text AS record_source,
@@ -306,7 +322,7 @@ router.get('/admin/prelevements', async (req, res) => {
                 )
             )
           ) AS has_photo,
-          LEFT(md5(COALESCE(ha.photo_data::text, '') || '|' || COALESCE(ha.species_name, '')), 10) AS photo_version,
+          LEFT(md5(COALESCE(ha.photo_name, '') || '|' || COALESCE(octet_length(ha.photo_data)::text, '0') || '|' || COALESCE(ha.species_name, '') || '|' || COALESCE(ha.created_at::text, '')), 10) AS photo_version,
           COALESCE(ha.source_type, 'direct_declaration') AS source_type,
           ha.source_id,
           COALESCE(NULLIF(TRIM(ha.region), ''), h.region) AS region,
@@ -337,29 +353,33 @@ router.get('/admin/prelevements', async (req, res) => {
           ON hg.id = de_src.guide_id OR hg.user_id = de_src.guide_id
         LEFT JOIN LATERAL (
           SELECT z.id, z.name
-          FROM zones z
-          WHERE z.geometry IS NOT NULL
-            AND LOWER(COALESCE(z.type, '')) IN ('amodiee', 'amodiée', 'zone_amodiee')
-            AND ha.lat IS NOT NULL AND ha.lon IS NOT NULL
+          FROM amodiee_zones z
+          WHERE ha.lat IS NOT NULL AND ha.lon IS NOT NULL
             AND ha.lat::double precision BETWEEN -90 AND 90
             AND ha.lon::double precision BETWEEN -180 AND 180
-            AND ST_Intersects(
-              ST_SetSRID(
-                ST_MakeValid(ST_Force2D(z.geometry)),
-                CASE WHEN ST_SRID(z.geometry) > 0 THEN ST_SRID(z.geometry) ELSE 4326 END
-              ),
-              CASE
-                WHEN ST_SRID(z.geometry) > 0 AND ST_SRID(z.geometry) <> 4326
-                  THEN ST_Transform(ST_SetSRID(ST_MakePoint(ha.lon::double precision, ha.lat::double precision), 4326), ST_SRID(z.geometry))
-                ELSE ST_SetSRID(ST_MakePoint(ha.lon::double precision, ha.lat::double precision), 4326)
-              END
-            )
+            AND z.geom4326 && ST_SetSRID(ST_MakePoint(ha.lon::double precision, ha.lat::double precision), 4326)
+            AND ST_Intersects(z.geom4326, ST_SetSRID(ST_MakePoint(ha.lon::double precision, ha.lat::double precision), 4326))
           LIMIT 1
         ) za ON TRUE
         ORDER BY COALESCE(ha.hunting_date, ha.created_at) DESC, ha.id DESC
         LIMIT 3000
       `),
       db.execute(sql`
+        WITH amodiee_zones AS (
+          SELECT
+            z.id,
+            z.name,
+            ST_Transform(
+              ST_SetSRID(
+                ST_MakeValid(ST_Force2D(z.geometry)),
+                CASE WHEN ST_SRID(z.geometry) > 0 THEN ST_SRID(z.geometry) ELSE 4326 END
+              ),
+              4326
+            ) AS geom4326
+          FROM zones z
+          WHERE z.geometry IS NOT NULL
+            AND LOWER(COALESCE(z.type, '')) IN ('amodiee', 'amodiée', 'zone_amodiee')
+        )
         SELECT
           de.id,
           'declaration'::text AS record_source,
@@ -391,7 +411,7 @@ router.get('/admin/prelevements', async (req, res) => {
                 )
             )
           ) AS has_photo,
-          LEFT(md5(COALESCE(de.photo_data::text, '') || '|' || COALESCE(de.nom_espece, '')), 10) AS photo_version,
+          LEFT(md5(COALESCE(de.photo_name, '') || '|' || COALESCE(octet_length(de.photo_data)::text, '0') || '|' || COALESCE(de.nom_espece, '') || '|' || COALESCE(de.created_at::text, '')), 10) AS photo_version,
           CASE WHEN de.guide_id IS NOT NULL THEN 'guide_declaration' ELSE 'direct_declaration' END AS source_type,
           de.id AS source_id,
           COALESCE(NULLIF(TRIM(de.region), ''), h.region) AS region,
@@ -420,23 +440,12 @@ router.get('/admin/prelevements', async (req, res) => {
           ON hg.id = de.guide_id OR hg.user_id = de.guide_id
         LEFT JOIN LATERAL (
           SELECT z.id, z.name
-          FROM zones z
-          WHERE z.geometry IS NOT NULL
-            AND LOWER(COALESCE(z.type, '')) IN ('amodiee', 'amodiée', 'zone_amodiee')
-            AND de.lat IS NOT NULL AND de.lon IS NOT NULL
+          FROM amodiee_zones z
+          WHERE de.lat IS NOT NULL AND de.lon IS NOT NULL
             AND de.lat::double precision BETWEEN -90 AND 90
             AND de.lon::double precision BETWEEN -180 AND 180
-            AND ST_Intersects(
-              ST_SetSRID(
-                ST_MakeValid(ST_Force2D(z.geometry)),
-                CASE WHEN ST_SRID(z.geometry) > 0 THEN ST_SRID(z.geometry) ELSE 4326 END
-              ),
-              CASE
-                WHEN ST_SRID(z.geometry) > 0 AND ST_SRID(z.geometry) <> 4326
-                  THEN ST_Transform(ST_SetSRID(ST_MakePoint(de.lon::double precision, de.lat::double precision), 4326), ST_SRID(z.geometry))
-                ELSE ST_SetSRID(ST_MakePoint(de.lon::double precision, de.lat::double precision), 4326)
-              END
-            )
+            AND z.geom4326 && ST_SetSRID(ST_MakePoint(de.lon::double precision, de.lat::double precision), 4326)
+            AND ST_Intersects(z.geom4326, ST_SetSRID(ST_MakePoint(de.lon::double precision, de.lat::double precision), 4326))
           LIMIT 1
         ) za ON TRUE
         WHERE COALESCE(de.status, 'pending') <> 'approved'
@@ -732,7 +741,11 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
       const nextCommune = resolvedAdmin?.commune ?? existing.commune;
       const nextArr = resolvedAdmin?.arrondissement ?? existing.arrondissement;
 
-      await db.execute(sql`
+      const declVersionCheck = extractExpectedVersion(req);
+      if (!declVersionCheck.ok) {
+        return res.status(400).json({ code: 'INVALID_EXPECTED_VERSION', message: declVersionCheck.message });
+      }
+      const updatedDeclRows: any[] = (await db.execute(sql`
         UPDATE declaration_especes
         SET
           espece_id = ${nextSpeciesId},
@@ -750,9 +763,33 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
           arrondissement = ${nextArr},
           photo_data = COALESCE(${uploadedStoredPhotoData ?? null}, photo_data),
           photo_mime = COALESCE(${uploadedPhotoMime ?? null}, photo_mime),
-          photo_name = COALESCE(${uploadedPhotoName ?? null}, photo_name)
+          photo_name = COALESCE(${uploadedPhotoName ?? null}, photo_name),
+          version = COALESCE(version, 1) + 1
         WHERE id = ${recordId}
-      `);
+          ${declVersionCheck.expectedVersion !== null ? sql`AND COALESCE(version, 1) = ${declVersionCheck.expectedVersion}` : sql``}
+        RETURNING id, version
+      `)) as any[];
+      if (!Array.isArray(updatedDeclRows) || updatedDeclRows.length === 0) {
+        const currentDeclRows: any[] = (await db.execute(sql`
+          SELECT id, status, version, nom_espece, quantity, location
+          FROM declaration_especes
+          WHERE id = ${recordId}
+          LIMIT 1
+        `)) as any[];
+        if (!currentDeclRows?.[0]) {
+          return res.status(404).json({ message: 'Déclaration introuvable' });
+        }
+        return sendVersionConflict(res, {
+          entity: 'declaration_espece',
+          id: recordId,
+          expectedVersion: declVersionCheck.expectedVersion!,
+          currentVersion: Number(currentDeclRows[0]?.version ?? 1),
+          serverRecord: currentDeclRows[0],
+        });
+      }
+      if (updatedDeclRows[0]?.version !== undefined) {
+        res.setHeader('ETag', `"${updatedDeclRows[0].version}"`);
+      }
 
       // Option : valider officiellement la déclaration (rejetée ou en attente) directement après correction
       if (Boolean(req.body?.validateAfterSave)) {

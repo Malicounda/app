@@ -13,6 +13,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
 import { useToast } from '@/hooks/use-toast';
+import { useVirtualTableWindow } from '@/hooks/useVirtualTableWindow';
 import { useActionPolicy } from '@/hooks/useActionPolicy';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
@@ -216,6 +217,11 @@ function SessionsTab({ sessions, isLoading, error }: { sessions: any[]; isLoadin
   }, [enrichedSessions, searchTerm, statusFilter, appFilter, domainFilter]);
 
   const allVisibleSelected = filteredSessions.length > 0 && filteredSessions.every((s: any) => selectedIds.has(s.id));
+  const sessionsWindow = useVirtualTableWindow(filteredSessions, {
+    rowHeight: 60,
+    threshold: 50,
+    resetKey: `${searchTerm}-${statusFilter}-${appFilter}-${domainFilter}`,
+  });
 
   const toggleSelect = (id: number) => {
     setSelectedIds((prev) => {
@@ -348,7 +354,23 @@ function SessionsTab({ sessions, isLoading, error }: { sessions: any[]; isLoadin
         </div>
       </CardHeader>
       <CardContent className="p-0 flex-1 overflow-hidden flex flex-col">
-        <Table wrapperClassName="flex-1 overflow-auto">
+        <Table
+          wrapperRef={sessionsWindow.scrollRef}
+          onWrapperScroll={sessionsWindow.onScroll}
+          wrapperClassName="flex-1 overflow-auto"
+          className="table-fixed min-w-[1040px]"
+        >
+          <colgroup>
+            <col className="w-[42px]" />
+            <col className="w-[210px]" />
+            <col className="w-[165px]" />
+            <col className="w-[220px]" />
+            <col className="w-[155px]" />
+            <col className="w-[90px]" />
+            <col className="w-[125px]" />
+            <col className="w-[125px]" />
+            <col className="w-[50px]" />
+          </colgroup>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm w-[42px]">
@@ -360,18 +382,23 @@ function SessionsTab({ sessions, isLoading, error }: { sessions: any[]; isLoadin
                   aria-label="Tout sélectionner"
                 />
               </TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Utilisateur</TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 whitespace-nowrap">Application et Domaine</TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Appareil</TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Position GPS</TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Statut</TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Dernière Activité</TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Création</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Utilisateur</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 whitespace-nowrap truncate">Application et Domaine</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Appareil</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Position GPS</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Statut</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Dernière Activité</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Création</TableHead>
               <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm w-[50px]" />
             </TableRow>
           </TableHeader>
           <TableBody>
-            {filteredSessions.length > 0 ? filteredSessions.map((session: any) => {
+            {filteredSessions.length > 0 ? (
+              <>
+              {sessionsWindow.topSpacerHeight > 0 && (
+                <tr aria-hidden="true"><td colSpan={9} style={{ height: sessionsWindow.topSpacerHeight, padding: 0, border: 0 }} /></tr>
+              )}
+              {sessionsWindow.visibleItems.map((session: any) => {
               const name = sessionDisplayName(session);
               const roleLbl = sessionRoleLabel(session.role);
               return (
@@ -472,7 +499,12 @@ function SessionsTab({ sessions, isLoading, error }: { sessions: any[]; isLoadin
                   </TableCell>
                 </TableRow>
               );
-            }) : (
+            })}
+            {sessionsWindow.bottomSpacerHeight > 0 && (
+              <tr aria-hidden="true"><td colSpan={9} style={{ height: sessionsWindow.bottomSpacerHeight, padding: 0, border: 0 }} /></tr>
+            )}
+            </>
+            ) : (
               <TableRow><TableCell colSpan={9} className="h-32 text-center text-slate-500">Aucune session enregistrée.</TableCell></TableRow>
             )}
           </TableBody>
@@ -550,6 +582,11 @@ function AlertesTab({ alerts, isLoading }: { alerts: AlertItem[]; isLoading: boo
   }, [alerts, search, natureFilter, regionFilter]);
 
   const allVisibleSelected = filteredAlerts.length > 0 && filteredAlerts.every((a) => selectedIds.has(a.id));
+  const alertsWindow = useVirtualTableWindow(filteredAlerts, {
+    rowHeight: 60,
+    threshold: 50,
+    resetKey: `${search}-${natureFilter}-${regionFilter}`,
+  });
   const toggleSelect = (id: number) => setSelectedIds((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const toggleSelectAll = () => setSelectedIds((prev) => {
     const n = new Set(prev);
@@ -624,25 +661,47 @@ function AlertesTab({ alerts, isLoading }: { alerts: AlertItem[]; isLoading: boo
         </div>
       </CardHeader>
       <CardContent className="p-0 flex-1 overflow-hidden flex flex-col">
-        <Table wrapperClassName="flex-1 overflow-auto">
+        <Table
+          wrapperRef={alertsWindow.scrollRef}
+          onWrapperScroll={alertsWindow.onScroll}
+          wrapperClassName="flex-1 overflow-auto"
+          className="table-fixed min-w-[1080px]"
+        >
+          <colgroup>
+            <col className="w-[42px]" />
+            <col className="w-[130px]" />
+            <col className="w-[120px]" />
+            <col className="w-[210px]" />
+            <col className="w-[135px]" />
+            <col className="w-[120px]" />
+            <col className="w-[125px]" />
+            <col className="w-[120px]" />
+            <col className="w-[150px]" />
+            <col className="w-[50px]" />
+          </colgroup>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm w-[42px]">
-                <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAll} className="h-4 w-4 rounded border-slate-300 cursor-pointer" />
+                <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAll} className="h-4 w-4 rounded border-slate-300 cursor-pointer" aria-label="Tout sélectionner" />
               </TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 min-w-[130px]">Date</TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Nature</TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Titre / Message</TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Agent</TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Matricule</TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Rôle Métier</TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Service</TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Lieu d&apos;envoi</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Date</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Nature</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Titre / Message</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Agent</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Matricule</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Rôle Métier</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Service</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Lieu d&apos;envoi</TableHead>
               <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm w-[50px]" />
             </TableRow>
           </TableHeader>
           <TableBody>
-            {filteredAlerts.length > 0 ? filteredAlerts.map(a => (
+            {filteredAlerts.length > 0 ? (
+              <>
+              {alertsWindow.topSpacerHeight > 0 && (
+                <tr aria-hidden="true"><td colSpan={10} style={{ height: alertsWindow.topSpacerHeight, padding: 0, border: 0 }} /></tr>
+              )}
+              {alertsWindow.visibleItems.map(a => (
               <TableRow key={a.id} className="hover:bg-slate-50 transition-colors">
                 <TableCell>
                   <input type="checkbox" checked={selectedIds.has(a.id)} onChange={() => toggleSelect(a.id)} className="h-4 w-4 rounded border-slate-300 cursor-pointer" />
@@ -686,7 +745,12 @@ function AlertesTab({ alerts, isLoading }: { alerts: AlertItem[]; isLoading: boo
                   </AlertDialog>
                 </TableCell>
               </TableRow>
-            )) : (
+            ))}
+            {alertsWindow.bottomSpacerHeight > 0 && (
+              <tr aria-hidden="true"><td colSpan={10} style={{ height: alertsWindow.bottomSpacerHeight, padding: 0, border: 0 }} /></tr>
+            )}
+            </>
+            ) : (
               <TableRow><TableCell colSpan={10} className="h-32 text-center text-slate-500">Aucune alerte trouvée.</TableCell></TableRow>
             )}
           </TableBody>
@@ -755,6 +819,11 @@ function MessagesTab({ messages, isLoading }: { messages: MessageItem[]; isLoadi
   }, [messages, search, attachmentFilter, typeFilter]);
 
   const allVisibleSelected = filteredMessages.length > 0 && filteredMessages.every((m) => selectedIds.has(m.id));
+  const messagesWindow = useVirtualTableWindow(filteredMessages, {
+    rowHeight: 56,
+    threshold: 50,
+    resetKey: `${search}-${attachmentFilter}-${typeFilter}`,
+  });
   const toggleSelect = (id: number) => setSelectedIds((prev) => { const n = new Set(prev); n.has(id) ? n.delete(id) : n.add(id); return n; });
   const toggleSelectAll = () => setSelectedIds((prev) => {
     const n = new Set(prev);
@@ -825,24 +894,45 @@ function MessagesTab({ messages, isLoading }: { messages: MessageItem[]; isLoadi
         </div>
       </CardHeader>
       <CardContent className="p-0 flex-1 overflow-hidden flex flex-col">
-        <Table wrapperClassName="flex-1 overflow-auto">
+        <Table
+          wrapperRef={messagesWindow.scrollRef}
+          onWrapperScroll={messagesWindow.onScroll}
+          wrapperClassName="flex-1 overflow-auto"
+          className="table-fixed min-w-[1000px]"
+        >
+          <colgroup>
+            <col className="w-[42px]" />
+            <col className="w-[130px]" />
+            <col className="w-[140px]" />
+            <col className="w-[125px]" />
+            <col className="w-[120px]" />
+            <col className="w-[140px]" />
+            <col className="w-auto" />
+            <col className="w-[40px]" />
+            <col className="w-[50px]" />
+          </colgroup>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
               <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm w-[42px]">
-                <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAll} className="h-4 w-4 rounded border-slate-300 cursor-pointer" />
+                <input type="checkbox" checked={allVisibleSelected} onChange={toggleSelectAll} className="h-4 w-4 rounded border-slate-300 cursor-pointer" aria-label="Tout sélectionner" />
               </TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 min-w-[130px]">Date</TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Expéditeur</TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Rôle Métier</TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Service</TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Destinataire</TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700">Contenu</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Date</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Expéditeur</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Rôle Métier</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Service</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Destinataire</TableHead>
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Contenu</TableHead>
               <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm w-[40px]"><Paperclip className="h-3.5 w-3.5" /></TableHead>
               <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm w-[50px]" />
             </TableRow>
           </TableHeader>
           <TableBody>
-            {filteredMessages.length > 0 ? filteredMessages.map(m => (
+            {filteredMessages.length > 0 ? (
+              <>
+              {messagesWindow.topSpacerHeight > 0 && (
+                <tr aria-hidden="true"><td colSpan={9} style={{ height: messagesWindow.topSpacerHeight, padding: 0, border: 0 }} /></tr>
+              )}
+              {messagesWindow.visibleItems.map(m => (
               <TableRow key={m.id} className="hover:bg-slate-50 transition-colors">
                 <TableCell>
                   <input type="checkbox" checked={selectedIds.has(m.id)} onChange={() => toggleSelect(m.id)} className="h-4 w-4 rounded border-slate-300 cursor-pointer" />
@@ -891,7 +981,12 @@ function MessagesTab({ messages, isLoading }: { messages: MessageItem[]; isLoadi
                   </AlertDialog>
                 </TableCell>
               </TableRow>
-            )) : (
+            ))}
+            {messagesWindow.bottomSpacerHeight > 0 && (
+              <tr aria-hidden="true"><td colSpan={9} style={{ height: messagesWindow.bottomSpacerHeight, padding: 0, border: 0 }} /></tr>
+            )}
+            </>
+            ) : (
               <TableRow><TableCell colSpan={9} className="h-32 text-center text-slate-500">Aucun message trouvé.</TableCell></TableRow>
             )}
           </TableBody>
