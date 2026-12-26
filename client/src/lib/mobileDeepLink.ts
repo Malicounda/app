@@ -74,6 +74,9 @@ export function resolveFcmDataToRoute(rawData: Record<string, any> | null | unde
   if (typeStr === "ALERT") {
     return cleanId ? `/alerts?alertId=${encodeURIComponent(cleanId)}` : "/alerts";
   }
+  if (typeStr === "GUIDE_DECLARATION") {
+    return "/hunting-declarations";
+  }
   if (typeStr === "CITES" || typeStr.startsWith("CITES_")) {
     return "/cites";
   }

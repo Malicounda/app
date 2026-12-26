@@ -389,6 +389,8 @@ export function useNotifications(enabled = true, userId?: number | null) {
         queryClient.invalidateQueries({ queryKey: ['/api/hunting-activities/admin/prelevements'] });
         queryClient.invalidateQueries({ queryKey: ['/api/taxes'] });
         queryClient.invalidateQueries({ queryKey: ['/api/taxes/by-permit'] });
+        queryClient.invalidateQueries({ queryKey: ['hunter-active-guide'] });
+        queryClient.invalidateQueries({ queryKey: ['/api/declaration-especes/guide-declarations'] });
         window.dispatchEvent(new CustomEvent('carnet-socket-updated', { detail: payload }));
       });
 

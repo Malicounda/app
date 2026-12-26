@@ -9,7 +9,7 @@ import { stripTokenQueryParam } from "../../../../shared/carnetOfflineHelpers";
 import { useMutation, useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
-import { AlertCircle, Calendar, Check, Clock, FileText, MapPin, Trash2, User, X } from "lucide-react";
+import { AlertCircle, Calendar, Check, Clock, Crosshair, FileText, MapPin, Trash2, User, X } from "lucide-react";
 import { useState } from "react";
 import { useLocation } from "wouter";
 import AgentTopHeader from "@/components/layout/AgentTopHeader";
@@ -38,26 +38,40 @@ type GuideDeclaration = {
   photo_data?: any;
   has_photo?: boolean;
   photo_url?: string | null;
+  default_photo_url?: string | null;
   photo_mime?: string;
   photo_name?: string;
   status: "pending" | "approved" | "rejected";
   created_at: string;
 };
 
-function getRemainingValidationBadge(createdAt: string): { label: string; tone: "ok" | "warn" | "expired" } {
+function cleanDeclarationLocation(raw?: string | null): string {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  return s.replace(/\s*\[[^\]]*\d{4}-\d{2}-\d{2}[^\]]*\]\s*$/g, "").trim();
+}
+
+function getRemainingValidationBadge(
+  createdAt: string,
+  delayHours: number
+): { label: string; tone: "ok" | "warn" | "expired" } {
+  const hoursLimit = Math.max(1, Math.min(168, Math.round(delayHours || 24)));
   const createdMs = new Date(createdAt).getTime();
   if (!Number.isFinite(createdMs)) {
-    return { label: "24h pour valider", tone: "ok" };
+    return { label: `${hoursLimit}h pour valider`, tone: "ok" };
   }
-  const deadlineMs = createdMs + 24 * 60 * 60 * 1000;
+  const deadlineMs = createdMs + hoursLimit * 60 * 60 * 1000;
   const remainingMs = deadlineMs - Date.now();
   if (remainingMs <= 0) {
-    return { label: "Délai 24h dépassé", tone: "expired" };
+    return { label: `Délai ${hoursLimit}h dépassé`, tone: "expired" };
   }
   const hours = Math.floor(remainingMs / (60 * 60 * 1000));
   const mins = Math.floor((remainingMs % (60 * 60 * 1000)) / (60 * 1000));
-  const label = hours >= 1 ? `${hours}h${mins > 0 ? String(mins).padStart(2, "0") : ""} restantes` : `${Math.max(1, mins)} min restantes`;
-  return { label, tone: hours < 6 ? "warn" : "ok" };
+  const label =
+    hours >= 1
+      ? `${hours}h${mins > 0 ? String(mins).padStart(2, "0") : ""} rest.`
+      : `${Math.max(1, mins)} min rest.`;
+  return { label, tone: hours < Math.min(6, Math.ceil(hoursLimit / 4)) ? "warn" : "ok" };
 }
 
 export default function HuntingDeclarationsPage() {
@@ -112,6 +126,27 @@ export default function HuntingDeclarationsPage() {
     refetchOnWindowFocus: false,
     placeholderData: keepPreviousData,
   });
+
+  // Option administrative : validation automatique et délai (défaut 24h)
+  const { data: validationConfig } = useQuery<{
+    autoApproveImmediate: boolean;
+    autoApproveDelayHours: number;
+  }>({
+    queryKey: ["/api/settings/guide-declaration-validation"],
+    queryFn: () =>
+      apiRequest({
+        url: "/api/settings/guide-declaration-validation",
+        method: "GET",
+      }),
+    enabled: !!user,
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+  });
+  const autoApproveImmediate = Boolean(validationConfig?.autoApproveImmediate);
+  const validationDelayHours = Math.max(
+    1,
+    Math.min(168, Math.round(Number(validationConfig?.autoApproveDelayHours) || 24))
+  );
 
   // Déclarations faites par le guide (mode léger sans Base64 inline)
   const { data: guideDeclarations = [], isLoading: isLoadingDeclarations } = useQuery<GuideDeclaration[]>({
@@ -179,6 +214,7 @@ export default function HuntingDeclarationsPage() {
       queryClient.invalidateQueries({ queryKey: ["/api/declaration-especes/guide-declarations"] });
       queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities"] });
       queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities", user?.hunterId] });
+      queryClient.invalidateQueries({ queryKey: ["hunter-active-guide"] });
     },
     onError: (error, variables) => {
       setPendingActionById((prev) => {
@@ -323,25 +359,24 @@ export default function HuntingDeclarationsPage() {
                 <div className="min-w-0">
                   <div className="text-sm font-bold text-slate-800 truncate">Aucun guide associé</div>
                   <div className="text-[11px] text-slate-500 truncate">
-                    Associez un guide pour recevoir ses déclarations.
+                    Votre guide peut vous associer depuis son compte.
                   </div>
                 </div>
               </div>
-              <Button
-                size="sm"
-                onClick={() => setLocation("/guides")}
-                className="h-8 px-3 text-xs font-semibold bg-emerald-700 hover:bg-emerald-800 rounded-lg shrink-0"
-              >
-                Trouver un guide
-              </Button>
             </div>
           )}
 
-          {/* Ligne 3 : Bandeau d'information délai de validation 24h (toujours visible) */}
-          <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-1.5 text-[11px] sm:text-xs text-amber-950">
+          {/* Ligne 3 : Bandeau compact délai de validation (dynamique) */}
+          <div className="flex items-center gap-2 rounded-xl border border-amber-200/90 bg-amber-50/90 px-3 py-1.5 text-[11px] sm:text-xs text-amber-950">
             <Clock className="h-3.5 w-3.5 text-amber-600 shrink-0" />
-            <span className="leading-snug">
-              <strong>Délai de validation : 24h</strong> - Validez ou rejetez chaque déclaration soumise par votre guide avant son ajout au carnet.
+            <span className="leading-snug truncate">
+              {autoApproveImmediate ? (
+                <strong>Validation automatique activée</strong>
+              ) : (
+                <>
+                  <strong>Délai de validation : {validationDelayHours}h</strong> - Validez ou rejetez
+                </>
+              )}
             </span>
           </div>
         </div>
@@ -351,7 +386,7 @@ export default function HuntingDeclarationsPage() {
       <CitesMobileScrollArea
         itemCount={sortedPending.length}
         endLabel="Fin des déclarations"
-        contentClassName="max-w-6xl mx-auto px-3 sm:px-5 pt-3 pb-24 space-y-3"
+        contentClassName="max-w-6xl mx-auto px-3 sm:px-5 pt-3 pb-28 space-y-2.5"
       >
           {/* Liste continue des déclarations */}
           {pendingGuideDeclarations.length === 0 ? (
@@ -369,100 +404,132 @@ export default function HuntingDeclarationsPage() {
                 <AlertCircle className="h-4 w-4 text-blue-600" />
                 <AlertTitle className="text-blue-800 text-xs sm:text-sm">Rappel</AlertTitle>
                 <AlertDescription className="text-blue-700 text-xs">
-                  Dès que votre guide déclare une prise sur l&apos;un de vos permis, elle s&apos;affiche ici avec un délai de 24h pour validation.
+                  {autoApproveImmediate
+                    ? "Les nouvelles déclarations de votre guide sont validées et ajoutées automatiquement à votre carnet."
+                    : `Dès que votre guide déclare une prise, elle s'affiche ici avec un délai de ${validationDelayHours}h.`}
                 </AlertDescription>
               </Alert>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3.5">
               {sortedPending.map((declaration) => {
-                const deadline = getRemainingValidationBadge(declaration.created_at);
+                const deadline = getRemainingValidationBadge(declaration.created_at, validationDelayHours);
                 const deadlineClass =
                   deadline.tone === "expired"
                     ? "bg-red-50 text-red-700 border-red-200"
                     : deadline.tone === "warn"
                       ? "bg-amber-50 text-amber-800 border-amber-200"
                       : "bg-emerald-50 text-emerald-800 border-emerald-200";
-                const imgSrc = declaration.photo_data
+                const customImgSrc = declaration.photo_data
                   ? `data:${declaration.photo_mime || "image/jpeg"};base64,${declaration.photo_data}`
                   : declaration.has_photo || declaration.photo_url
                     ? stripTokenQueryParam(
                         declaration.photo_url || `/api/hunting-reports/${declaration.id}/photo`
                       )
                     : null;
+                const defaultSpeciesSrc =
+                  !customImgSrc && declaration.default_photo_url
+                    ? stripTokenQueryParam(declaration.default_photo_url)
+                    : null;
+                const imgSrc = customImgSrc || defaultSpeciesSrc || null;
+                const isCatalogPhoto = !customImgSrc && Boolean(defaultSpeciesSrc);
+                const cleanedLocation = cleanDeclarationLocation(declaration.location);
 
                 return (
-                  <Card
+                  <article
                     key={declaration.id}
-                    className="overflow-hidden border border-slate-200 rounded-2xl shadow-2xs hover:shadow-md transition-shadow bg-white"
+                    className="overflow-hidden border border-slate-200/90 rounded-2xl shadow-2xs bg-white transition-shadow active:shadow-none sm:hover:shadow-md"
                   >
-                    <CardHeader className="p-3.5 border-b border-slate-100 bg-white">
+                    <div className="p-3 space-y-2.5">
+                      {/* Ligne principale : Photo nette + Titre espèce + Date + Guide + Délai */}
                       <div className="flex items-start gap-3">
-                        <div className="w-14 h-14 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center overflow-hidden shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => imgSrc && setExpandedImage(imgSrc)}
+                          disabled={!imgSrc}
+                          aria-label={imgSrc ? `Agrandir la photo de ${declaration.nom_espece}` : declaration.nom_espece}
+                          className={`relative w-[68px] h-[68px] rounded-xl bg-slate-100 border border-slate-200/90 flex items-center justify-center overflow-hidden shrink-0 ${
+                            imgSrc ? "cursor-zoom-in active:scale-95 transition-transform" : "cursor-default"
+                          }`}
+                        >
                           {imgSrc ? (
-                            <AuthenticatedImage
-                              src={imgSrc}
-                              alt={`Photo de ${declaration.nom_espece}`}
-                              className="w-full h-full object-cover cursor-zoom-in"
-                              onClick={() => setExpandedImage(imgSrc)}
-                            />
+                            <>
+                              <AuthenticatedImage
+                                src={imgSrc}
+                                alt={`Photo de ${declaration.nom_espece}`}
+                                className="w-full h-full object-cover"
+                                fallback={
+                                  <Crosshair className="h-5 w-5 text-slate-400" />
+                                }
+                              />
+                              {isCatalogPhoto && (
+                                <span className="absolute bottom-0 inset-x-0 bg-slate-900/60 text-white text-[9px] font-medium text-center py-0.5 leading-none">
+                                  Catalogue
+                                </span>
+                              )}
+                            </>
                           ) : (
-                            <span className="text-xl">🦌</span>
+                            <Crosshair className="h-6 w-6 text-slate-400" />
                           )}
-                        </div>
-                        <div className="min-w-0 flex-1">
+                        </button>
+
+                        <div className="min-w-0 flex-1 space-y-1">
                           <div className="flex items-start justify-between gap-2">
-                            <CardTitle className="text-sm sm:text-base font-bold text-slate-900 truncate">
+                            <h3 className="text-[15px] font-bold text-slate-900 leading-tight line-clamp-1 min-w-0">
                               {declaration.nom_espece}
-                            </CardTitle>
-                            <span className="text-[10px] sm:text-xs text-slate-500 flex items-center gap-1 shrink-0">
+                            </h3>
+                            <span className="text-[11px] text-slate-500 flex items-center gap-1 shrink-0 whitespace-nowrap pt-0.5">
                               <Calendar className="h-3 w-3" />
                               {format(new Date(declaration.created_at), "dd MMM", { locale: fr })}
                             </span>
                           </div>
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                            <span className="text-xs text-slate-600 flex items-center gap-1 truncate">
-                              <User className="h-3 w-3 shrink-0" />
-                              {declaration.guideName}
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-xs text-slate-600 inline-flex items-center gap-1 truncate max-w-[160px]">
+                              <User className="h-3 w-3 text-slate-400 shrink-0" />
+                              <span className="truncate">{declaration.guideName || "Guide"}</span>
                             </span>
-                            <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-semibold ${deadlineClass}`}>
+                            <span
+                              className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full border text-[10px] font-semibold whitespace-nowrap ${deadlineClass}`}
+                            >
                               <Clock className="h-2.5 w-2.5 shrink-0" />
                               {deadline.label}
                             </span>
                           </div>
+
+                          <div className="flex flex-wrap items-center gap-1 pt-0.5 text-[11px]">
+                            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold whitespace-nowrap">
+                              Qté {declaration.quantity || 1}
+                            </span>
+                            {declaration.sexe && (
+                              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 whitespace-nowrap">
+                                {declaration.sexe}
+                              </span>
+                            )}
+                            {declaration.permit_number && (
+                              <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold whitespace-nowrap truncate max-w-full">
+                                {declaration.permit_number}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
-                    </CardHeader>
 
-                    <CardContent className="p-3.5">
-                      <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                        <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-medium">
-                          {declaration.category || "N/A"}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700">
-                          Sexe: {declaration.sexe}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-semibold">
-                          Qté: {declaration.quantity || 1}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 font-semibold truncate max-w-full">
-                          {declaration.permit_number}
-                        </span>
-                      </div>
-
-                      {declaration.location && (
-                        <div className="mt-2 text-xs text-slate-600 flex items-center gap-1.5 truncate">
+                      {/* Localisation propre sans timestamp brut */}
+                      {cleanedLocation && (
+                        <div className="text-[11px] text-slate-600 bg-slate-50 border border-slate-100 rounded-lg px-2.5 py-1.5 flex items-center gap-1.5 min-w-0">
                           <MapPin className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                          <span className="truncate">{declaration.location}</span>
+                          <span className="truncate">{cleanedLocation}</span>
                         </div>
                       )}
 
                       {declaration.observations && (
-                        <div className="mt-2 text-xs text-slate-600 line-clamp-2">{declaration.observations}</div>
+                        <p className="text-xs text-slate-600 line-clamp-2 px-0.5">{declaration.observations}</p>
                       )}
 
+                      {/* Barre d'actions tactiles */}
                       {declaration.status === "pending" && (
-                        <div className="mt-3.5 pt-3 border-t border-slate-100 grid grid-cols-2 gap-2">
+                        <div className="pt-2 border-t border-slate-100 grid grid-cols-2 gap-2">
                           <Button
                             onClick={() => {
                               if (pendingActionById[declaration.id] || resolvedIds[declaration.id]) return;
@@ -472,11 +539,11 @@ export default function HuntingDeclarationsPage() {
                                 notes: "",
                               });
                             }}
-                            className="bg-emerald-600 hover:bg-emerald-700 h-10 rounded-xl font-semibold text-xs sm:text-sm"
+                            className="bg-emerald-600 hover:bg-emerald-700 h-9 rounded-xl font-semibold text-xs whitespace-nowrap"
                             size="sm"
                             disabled={Boolean(pendingActionById[declaration.id]) || Boolean(resolvedIds[declaration.id])}
                           >
-                            <Check className="h-4 w-4 mr-1" />
+                            <Check className="h-3.5 w-3.5 mr-1 shrink-0" />
                             {pendingActionById[declaration.id] === "approve" ? "Validation..." : "Approuver"}
                           </Button>
                           <Button
@@ -485,18 +552,18 @@ export default function HuntingDeclarationsPage() {
                               setRejectingDeclarationId(declaration.id);
                               setRejectReason("");
                             }}
-                            variant="destructive"
-                            className="h-10 rounded-xl font-semibold text-xs sm:text-sm"
+                            variant="outline"
+                            className="h-9 rounded-xl font-semibold text-xs border-red-200 text-red-600 bg-red-50/60 hover:bg-red-100 hover:text-red-700 whitespace-nowrap"
                             size="sm"
                             disabled={Boolean(pendingActionById[declaration.id]) || Boolean(resolvedIds[declaration.id])}
                           >
-                            <X className="h-4 w-4 mr-1" />
+                            <X className="h-3.5 w-3.5 mr-1 shrink-0" />
                             {pendingActionById[declaration.id] === "reject" ? "Rejet..." : "Rejeter"}
                           </Button>
                         </div>
                       )}
-                    </CardContent>
-                  </Card>
+                    </div>
+                  </article>
                 );
               })}
             </div>

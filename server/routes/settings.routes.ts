@@ -2128,6 +2128,46 @@ router.post('/declaration-gps-tolerance', isAuthenticated, async (req, res) => {
   }
 });
 
+// GET /api/settings/guide-declaration-validation -> { autoApproveImmediate, autoApproveDelayHours }
+router.get('/guide-declaration-validation', isAuthenticated, async (_req, res) => {
+  try {
+    const { getGuideDeclarationValidationConfig } = await import('../lib/declarationValidationSettings.js');
+    const config = await getGuideDeclarationValidationConfig();
+    return res.json(config);
+  } catch (error) {
+    console.error('[GET /api/settings/guide-declaration-validation] error', error);
+    return res.json({ autoApproveImmediate: false, autoApproveDelayHours: 24 });
+  }
+});
+
+// POST /api/settings/guide-declaration-validation -> { autoApproveImmediate, autoApproveDelayHours } (admin / superadmin)
+router.post('/guide-declaration-validation', isAuthenticated, async (req, res) => {
+  try {
+    const role = (req as any)?.user?.role;
+    const isSuper = await isRequestSuperAdmin(req);
+    if (role !== 'admin' && !isSuper) {
+      return res.status(403).json({ message: 'Accès refusé.' });
+    }
+
+    const body = req.body || {};
+    const autoApproveImmediate = Boolean(body.autoApproveImmediate);
+    const rawHours = Number(body.autoApproveDelayHours);
+    if (!Number.isFinite(rawHours) || rawHours < 1 || rawHours > 168) {
+      return res.status(400).json({ message: 'Le délai doit être compris entre 1 et 168 heures.' });
+    }
+
+    const { saveGuideDeclarationValidationConfig } = await import('../lib/declarationValidationSettings.js');
+    const saved = await saveGuideDeclarationValidationConfig({
+      autoApproveImmediate,
+      autoApproveDelayHours: Math.round(rawHours),
+    });
+    return res.json(saved);
+  } catch (error) {
+    console.error('[POST /api/settings/guide-declaration-validation] error', error);
+    return res.status(500).json({ message: 'Erreur interne du serveur.' });
+  }
+});
+
 // ============ PERSONNALISATION CARNET DE CHASSE & CARTE PERMIS PDF ============
 
 const CARNET_DESIGN_SETTING_KEY = 'carnet_design_config';

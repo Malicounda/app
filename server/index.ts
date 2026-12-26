@@ -906,16 +906,10 @@ const startServer = async (): Promise<HttpServer> => {
           }
           log('⏰ Exécution de l\'auto-validation des déclarations...', 'cron');
           try {
-            // Exécuter le script optionnel d'auto-validation uniquement s'il est présent sur disque
-            const absPath = path.resolve(process.cwd(), 'scripts/auto-approve-declarations.ts');
-            if (fs.existsSync(absPath)) {
-              const fileUrl = new URL('file://' + absPath.replace(/\\/g, '/'));
-              // @ts-ignore - import dynamique hors périmètre TS
-              const mod = await (Function('u', 'return import(u)') as any)(fileUrl.href);
-              const fn = (mod as any).autoApproveDeclarations as (() => Promise<void>) | undefined;
-              if (typeof fn === 'function') {
-                await fn();
-              }
+            const { autoApproveExpiredGuideDeclarations } = await import('./lib/declarationValidationSettings.js');
+            const autoApproved = await autoApproveExpiredGuideDeclarations(app);
+            if (autoApproved > 0) {
+              log(`✅ [declarations] ${autoApproved} déclaration(s) de guide validée(s) automatiquement`, 'cron');
             }
           } catch (error) {
             log('❌ Erreur lors de l\'auto-validation:', 'cron');

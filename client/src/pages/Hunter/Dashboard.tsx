@@ -14,6 +14,7 @@ import { readOfflineSnapshot, writeOfflineSnapshot } from '@/lib/offlineSnapshot
 import { isNetworkLikelyOffline } from '@/lib/pwaUtils';
 import { getApiBaseUrl, getAppLogo } from '@/utils/environment';
 import { downloadPermitPdfCard } from '@/utils/permitPdfDownload';
+import PermitQrFullscreenModal from '@/components/permits/PermitQrFullscreenModal';
 import CitesMobileScrollArea from '@/pages/Cites/CitesMobileScrollArea';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
@@ -678,16 +679,26 @@ export default function HunterDashboard() {
     staleTime: 5 * 60_000,
   });
 
-  // Vérification de l'association avec un guide
+  // Vérification de l'association avec un guide + compteur temps réel de déclarations à valider
   const { data: guideStatus } = useQuery({
     queryKey: ['hunter-active-guide', user?.id],
     enabled: Boolean(user?.id),
-    initialData: () => readOfflineSnapshot<{ hasActiveGuide: boolean }>(user?.id, 'hunter_active_guide')?.data,
+    initialData: () =>
+      readOfflineSnapshot<{ hasActiveGuide: boolean; pendingDeclarationsCount?: number }>(
+        user?.id,
+        'hunter_active_guide'
+      )?.data,
     initialDataUpdatedAt: 0,
     queryFn: async () => {
-      const existing = readOfflineSnapshot<{ hasActiveGuide: boolean }>(user?.id, 'hunter_active_guide')?.data;
+      const existing = readOfflineSnapshot<{
+        hasActiveGuide: boolean;
+        pendingDeclarationsCount?: number;
+      }>(user?.id, 'hunter_active_guide')?.data;
       try {
-        const response = await apiRequest<{ hasActiveGuide: boolean }>('GET', '/api/hunters/me/active-guide');
+        const response = await apiRequest<{
+          hasActiveGuide: boolean;
+          pendingDeclarationsCount?: number;
+        }>('GET', '/api/hunters/me/active-guide');
         if (
           response &&
           response.ok &&
@@ -695,21 +706,38 @@ export default function HunterDashboard() {
           !Array.isArray(response.data) &&
           typeof response.data.hasActiveGuide === 'boolean'
         ) {
+          const normalized = {
+            hasActiveGuide: response.data.hasActiveGuide,
+            pendingDeclarationsCount: Math.max(0, Number(response.data.pendingDeclarationsCount ?? 0)),
+          };
           if (!isNetworkLikelyOffline()) {
-            writeOfflineSnapshot(user?.id, 'hunter_active_guide', response.data);
+            writeOfflineSnapshot(user?.id, 'hunter_active_guide', normalized);
           }
-          return response.data;
+          return normalized;
         }
       } catch {
         // Fallback sécurisé
       }
-      return existing ?? { hasActiveGuide: false };
+      return existing ?? { hasActiveGuide: false, pendingDeclarationsCount: 0 };
     },
     refetchOnMount: true,
     refetchOnWindowFocus: false,
     refetchOnReconnect: true,
     staleTime: 60_000,
   });
+
+  useEffect(() => {
+    if (!user?.id || typeof window === 'undefined') return;
+    const onRefreshGuideStatus = () => {
+      void queryClient.invalidateQueries({ queryKey: ['hunter-active-guide', user.id] });
+    };
+    window.addEventListener('carnet-socket-updated', onRefreshGuideStatus);
+    window.addEventListener('scodi:manual-refresh', onRefreshGuideStatus);
+    return () => {
+      window.removeEventListener('carnet-socket-updated', onRefreshGuideStatus);
+      window.removeEventListener('scodi:manual-refresh', onRefreshGuideStatus);
+    };
+  }, [user?.id, queryClient]);
 
   // Statut de vérification / validation du dossier par l'administration (tenant compte de la campagne)
   const { data: dossierStatus } = useQuery({
@@ -1241,25 +1269,47 @@ export default function HunterDashboard() {
                   );
                 })()}
 
-                {/* Déclarations du Guide - Visible uniquement si associé à un guide */}
-                {guideStatus?.hasActiveGuide && (
-                  <motion.button
-                    whileTap={{ scale: 0.98 }}
-                    onClick={() => setLocation('/hunting-declarations')}
-                    className="col-span-2 group relative flex items-center justify-between gap-3 rounded-2xl border border-slate-200/90 bg-white px-3.5 py-3 text-left transition-colors hover:border-blue-300 hover:bg-blue-50/40 active:bg-slate-50"
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="h-11 w-11 rounded-xl bg-blue-600 flex items-center justify-center shadow-xs shrink-0">
-                        <Users className="h-5 w-5 text-white" strokeWidth={2} />
+                {/* Déclarations du Guide - Visible uniquement si associé à un guide ou s'il reste des déclarations à valider */}
+                {(guideStatus?.hasActiveGuide || (guideStatus?.pendingDeclarationsCount ?? 0) > 0) && (() => {
+                  const pendingCount = Math.max(0, Number(guideStatus?.pendingDeclarationsCount ?? 0));
+                  return (
+                    <motion.button
+                      whileTap={{ scale: 0.98 }}
+                      onClick={() => setLocation('/hunting-declarations')}
+                      className={`col-span-2 group relative flex items-center justify-between gap-3 rounded-2xl border px-3.5 py-3 text-left transition-colors active:bg-slate-50 ${
+                        pendingCount > 0
+                          ? 'border-amber-300 bg-amber-50/60 hover:border-amber-400 hover:bg-amber-50'
+                          : 'border-slate-200/90 bg-white hover:border-blue-300 hover:bg-blue-50/40'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="relative h-11 w-11 rounded-xl bg-blue-600 flex items-center justify-center shadow-xs shrink-0">
+                          <Users className="h-5 w-5 text-white" strokeWidth={2} />
+                          {pendingCount > 0 && (
+                            <span className="absolute -top-1.5 -right-1.5 min-w-[20px] h-5 px-1 rounded-full bg-red-600 text-white text-[10px] font-bold flex items-center justify-center border-2 border-white shadow-sm">
+                              {pendingCount > 99 ? '99+' : pendingCount}
+                            </span>
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <span className="block text-[13px] font-bold text-slate-800 leading-tight truncate">
+                            Déclarations du Guide
+                          </span>
+                          <span className={`block text-[11px] font-medium mt-0.5 truncate ${
+                            pendingCount > 0 ? 'text-amber-800' : 'text-slate-500'
+                          }`}>
+                            {pendingCount > 0
+                              ? `${pendingCount} déclaration${pendingCount > 1 ? 's' : ''} en attente de validation`
+                              : 'Valider/invalider et association'}
+                          </span>
+                        </div>
                       </div>
-                      <div>
-                        <span className="block text-[13px] font-bold text-slate-800 leading-tight">Déclarations du Guide</span>
-                        <span className="block text-[11px] font-medium text-slate-500 mt-0.5">Valider/invalider et association</span>
-                      </div>
-                    </div>
-                    <ChevronRight className="h-5 w-5 text-blue-600 transition-transform group-hover:translate-x-1" strokeWidth={2.5} />
-                  </motion.button>
-                )}
+                      <ChevronRight className={`h-5 w-5 shrink-0 transition-transform group-hover:translate-x-1 ${
+                        pendingCount > 0 ? 'text-amber-600' : 'text-blue-600'
+                      }`} strokeWidth={2.5} />
+                    </motion.button>
+                  );
+                })()}
               </div>
             </div>
           </div>
@@ -1656,9 +1706,30 @@ export default function HunterDashboard() {
         </DialogContent>
       </Dialog>
 
-      {/* Modal de détails du permis - Adaptatif mobile & desktop */}
-      <Dialog open={!!selectedPermit} onOpenChange={() => setSelectedPermit(null)}>
-        <DialogContent hideClose className="w-[95vw] max-w-4xl max-h-[90vh] p-0 overflow-hidden flex flex-col rounded-2xl border-emerald-900/20">
+      {/* Modal de détails du permis - Adaptatif mobile et desktop */}
+      <Dialog
+        open={!!selectedPermit}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && showQrFullscreen) {
+            setShowQrFullscreen(false);
+            return;
+          }
+          if (!nextOpen) setSelectedPermit(null);
+        }}
+      >
+        <DialogContent
+          hideClose
+          onInteractOutside={(e) => {
+            if (showQrFullscreen) e.preventDefault();
+          }}
+          onEscapeKeyDown={(e) => {
+            if (showQrFullscreen) {
+              e.preventDefault();
+              setShowQrFullscreen(false);
+            }
+          }}
+          className="w-[95vw] max-w-4xl max-h-[90dvh] p-0 overflow-hidden flex flex-col rounded-2xl border-emerald-900/20"
+        >
           {/* En-tête harmonisé (personnalisable depuis Paramètres > Carnet de Chasse) */}
           <div
             className="sticky top-0 z-20 px-4 sm:px-6 py-3.5 flex items-center justify-between shrink-0"
@@ -2049,46 +2120,15 @@ export default function HunterDashboard() {
         </Dialog>
       )}
 
-      {/* Mode Grand Écran QR Code uniquement pour scan rapide par téléphone */}
-      <Dialog open={showQrFullscreen} onOpenChange={setShowQrFullscreen}>
-        <DialogContent
-          hideClose
-          className="w-fit max-w-[calc(100vw-1.5rem)] max-h-[92dvh] p-5 sm:p-6 bg-white rounded-3xl border shadow-2xl flex flex-col items-center gap-4"
-        >
-          <DialogTitle className="flex items-center gap-2 text-sm sm:text-base font-bold text-slate-900">
-            <QrCode className="h-5 w-5 text-emerald-700 shrink-0" />
-            <span>QR Code du Permis</span>
-          </DialogTitle>
-          {qrCodeUrl && (
-            <div className="p-4 bg-white rounded-2xl border-2 border-slate-200 shadow-inner">
-              <img
-                src={qrCodeUrl}
-                alt={`QR Code ${selectedPermit?.permitNumber || ''}`}
-                className="w-64 h-64 sm:w-80 sm:h-80 object-contain"
-                style={{ imageRendering: 'pixelated' }}
-              />
-            </div>
-          )}
-          <div className="text-center space-y-0.5">
-            <p className="text-sm sm:text-base font-bold font-mono text-slate-900">
-              {selectedPermit?.permitNumber}
-            </p>
-            {hunterInfo && (
-              <p className="text-xs sm:text-sm font-medium text-slate-600">
-                {hunterInfo.firstName} {hunterInfo.lastName}
-              </p>
-            )}
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => setShowQrFullscreen(false)}
-            className="w-full rounded-xl h-10 font-semibold whitespace-nowrap"
-          >
-            Fermer
-          </Button>
-        </DialogContent>
-      </Dialog>
+      {/* Mode Grand Écran QR Code style Wave */}
+      <PermitQrFullscreenModal
+        open={showQrFullscreen}
+        onClose={() => setShowQrFullscreen(false)}
+        qrCodeUrl={qrCodeUrl}
+        permitNumber={selectedPermit?.permitNumber}
+        permitType={selectedPermit?.categoryId || selectedPermit?.type}
+        hunterName={hunterInfo ? `${hunterInfo.firstName} ${hunterInfo.lastName}` : null}
+      />
 
       <FileUploadDialog
         open={isUploadDialogOpen}

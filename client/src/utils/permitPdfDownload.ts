@@ -1,3 +1,19 @@
+import { authenticatedFetch } from "@/lib/authenticatedFetch";
+import { resolveApiUrl } from "@/utils/environment";
+
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = typeof reader.result === "string" ? reader.result : "";
+      const commaIdx = result.indexOf(",");
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () => reject(reader.error || new Error("Lecture du PDF impossible."));
+    reader.readAsDataURL(blob);
+  });
+}
+
 export interface PermitPdfCardInput {
   permitNumber: string;
   permitType: string;
@@ -176,28 +192,60 @@ export async function downloadPermitPdfCard(input: PermitPdfCardInput): Promise<
   const filename = `permis-${safeNum}.pdf`;
   const pdfBlob = pdf.output("blob");
 
-  // Sur APK / mobile WebView : tenter le partage/enregistrement natif si disponible
+  // Sur APK / mobile WebView : Android ne télécharge pas les URL blob: via <a download>.
+  // On passe par un jeton serveur temporaire (120s) ouvert dans le navigateur système / DownloadManager.
   const isCapacitorNative =
     typeof window !== "undefined" && Boolean((window as any).Capacitor?.isNativePlatform?.());
-  if (isCapacitorNative && typeof navigator !== "undefined" && typeof navigator.share === "function") {
+  if (isCapacitorNative) {
     try {
-      const pdfFile = new File([pdfBlob], filename, { type: "application/pdf" });
-      if (!navigator.canShare || navigator.canShare({ files: [pdfFile] })) {
-        await navigator.share({
-          title: `Permis de chasse ${input.permitNumber}`,
-          files: [pdfFile],
-        });
-        return "shared";
+      const pdfBase64 = await blobToBase64(pdfBlob);
+      const ticketRes = await authenticatedFetch("/api/permits/pdf-ticket", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ filename, pdfBase64 }),
+      });
+      if (ticketRes.ok) {
+        const ticketData = (await ticketRes.json()) as { ticketUrl?: string };
+        if (ticketData?.ticketUrl) {
+          const fullUrl = resolveApiUrl(ticketData.ticketUrl);
+          const opened = window.open(fullUrl, "_system", "noopener,noreferrer");
+          if (!opened) {
+            const link = document.createElement("a");
+            link.href = fullUrl;
+            link.target = "_blank";
+            link.rel = "noopener noreferrer";
+            link.style.display = "none";
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+          }
+          return "downloaded";
+        }
       }
-    } catch (shareErr: any) {
-      if (shareErr?.name === "AbortError") {
-        return "shared";
-      }
-      // Continuer vers le téléchargement direct
+    } catch {
+      // Fallback ci-dessous (partage natif si disponible)
     }
+
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+      try {
+        const pdfFile = new File([pdfBlob], filename, { type: "application/pdf" });
+        if (!navigator.canShare || navigator.canShare({ files: [pdfFile] })) {
+          await navigator.share({
+            title: `Permis de chasse ${input.permitNumber}`,
+            files: [pdfFile],
+          });
+          return "shared";
+        }
+      } catch (shareErr: any) {
+        if (shareErr?.name === "AbortError") {
+          return "shared";
+        }
+      }
+    }
+    throw new Error("Téléchargement impossible sur cet appareil. Vérifiez votre connexion Internet.");
   }
 
-  // Téléchargement fiable Web / Electron / Android browser
+  // Téléchargement fiable Web / Electron
   const blobUrl = URL.createObjectURL(pdfBlob);
   try {
     const link = document.createElement("a");

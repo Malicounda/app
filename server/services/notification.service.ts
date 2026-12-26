@@ -105,6 +105,8 @@ export class NotificationService {
                 if (!canonicalRoute) {
                   if (typeStr === 'ALERT') {
                     canonicalRoute = targetIdStr ? `/alert/${encodeURIComponent(targetIdStr)}` : '/alerts';
+                  } else if (typeStr === 'GUIDE_DECLARATION') {
+                    canonicalRoute = '/hunting-declarations';
                   } else if (typeStr === 'CITES' || typeStr.startsWith('CITES_')) {
                     canonicalRoute = '/cites';
                   } else {

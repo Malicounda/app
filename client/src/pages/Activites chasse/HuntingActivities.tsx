@@ -18,7 +18,7 @@ import { mergeActivitiesWithOutbox, mergeDeltaActivityLists } from '../../../../
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { format, isValid, parseISO } from 'date-fns';
 import { Camera, Eye, Feather, FileText, X, ZoomIn } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 
 // Types pour les activités de chasse
@@ -164,6 +164,34 @@ export default function HuntingActivities() {
   const [activeTab, setActiveTab] = useState('list');
   const [openConflictsModal, setOpenConflictsModal] = useState(false);
   const [zoomPhoto, setZoomPhoto] = useState<{ src?: string; localPhotoId?: string; alt: string } | null>(null);
+  const [sheetDragY, setSheetDragY] = useState(0);
+  const [sheetClosing, setSheetClosing] = useState(false);
+  const sheetTouchStartYRef = useRef<number | null>(null);
+  const sheetCloseTimerRef = useRef<number | null>(null);
+
+  const dismissActivitySheet = () => {
+    if (sheetClosing) return;
+    setSheetClosing(true);
+    setSheetDragY(window.innerHeight || 600);
+    if (sheetCloseTimerRef.current !== null) {
+      window.clearTimeout(sheetCloseTimerRef.current);
+    }
+    sheetCloseTimerRef.current = window.setTimeout(() => {
+      setZoomPhoto(null);
+      setSelectedActivityIndex(null);
+      setSheetClosing(false);
+      setSheetDragY(0);
+      sheetCloseTimerRef.current = null;
+    }, 200);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (sheetCloseTimerRef.current !== null) {
+        window.clearTimeout(sheetCloseTimerRef.current);
+      }
+    };
+  }, []);
   // Pagination (5 éléments par page)
   const [page, setPage] = useState(1);
   const pageSize = 5;
@@ -961,6 +989,12 @@ export default function HuntingActivities() {
         open={selectedActivityIndex !== null}
         onOpenChange={(open) => {
           if (!open) {
+            if (sheetCloseTimerRef.current !== null) {
+              window.clearTimeout(sheetCloseTimerRef.current);
+              sheetCloseTimerRef.current = null;
+            }
+            setSheetClosing(false);
+            setSheetDragY(0);
             setZoomPhoto(null);
             setSelectedActivityIndex(null);
           }
@@ -976,10 +1010,51 @@ export default function HuntingActivities() {
             const serverPhotoUrl = !hasLocalPhoto && activity.photoAvailable && activity.reportId ? getActivityPhotoUrl(activity) : '';
             const catalogPhotoUrl = !hasLocalPhoto && !serverPhotoUrl ? getSpeciesCatalogPhotoUrl(activity) : '';
             return (
-              <DialogContent className="top-auto bottom-0 left-0 right-0 translate-x-0 translate-y-0 w-full max-w-full rounded-t-2xl rounded-b-none h-[88dvh] max-h-[88dvh] sm:top-[50%] sm:bottom-auto sm:left-[50%] sm:right-auto sm:translate-x-[-50%] sm:translate-y-[-50%] sm:w-[calc(100vw-2rem)] sm:max-w-xl sm:rounded-2xl sm:h-auto sm:max-h-[88dvh] flex flex-col overflow-hidden p-0 gap-0 border-0 bg-stone-50 shadow-2xl">
-                {/* En-tête compacte : Espèce + Date + Compteur + Statut visibles sans scroller */}
-                <div className="bg-gradient-to-r from-amber-100 via-amber-50 to-amber-100 px-4 pt-3 pb-2.5 border-b border-amber-200/80 shrink-0">
-                  <div className="w-10 h-1 rounded-full bg-amber-300/90 mx-auto mb-2 sm:hidden" />
+              <DialogContent
+                style={
+                  sheetDragY > 0 || sheetClosing
+                    ? {
+                        transform: `translateY(${sheetDragY}px)`,
+                        transition: sheetTouchStartYRef.current !== null ? 'none' : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+                      }
+                    : undefined
+                }
+                className="top-auto bottom-0 left-0 right-0 translate-x-0 translate-y-0 w-full max-w-full rounded-t-2xl rounded-b-none h-[88dvh] max-h-[88dvh] sm:top-[50%] sm:bottom-auto sm:left-[50%] sm:right-auto sm:translate-x-[-50%] sm:translate-y-[-50%] sm:w-[calc(100vw-2rem)] sm:max-w-xl sm:rounded-2xl sm:h-auto sm:max-h-[88dvh] flex flex-col overflow-hidden p-0 gap-0 border-0 bg-stone-50 shadow-2xl"
+              >
+                {/* En-tête compacte : Poignée rabattable (clic ou glissement vers le bas) + Espèce + Date */}
+                <div
+                  className="bg-gradient-to-r from-amber-100 via-amber-50 to-amber-100 px-4 pt-2 pb-2.5 border-b border-amber-200/80 shrink-0 touch-none"
+                  onTouchStart={(e) => {
+                    if (window.innerWidth >= 640) return;
+                    sheetTouchStartYRef.current = e.touches[0]?.clientY ?? null;
+                  }}
+                  onTouchMove={(e) => {
+                    if (sheetTouchStartYRef.current === null || window.innerWidth >= 640) return;
+                    const dy = (e.touches[0]?.clientY ?? 0) - sheetTouchStartYRef.current;
+                    if (dy > 0) setSheetDragY(dy);
+                  }}
+                  onTouchEnd={() => {
+                    if (sheetTouchStartYRef.current === null) return;
+                    sheetTouchStartYRef.current = null;
+                    if (sheetDragY > 90) {
+                      dismissActivitySheet();
+                    } else {
+                      setSheetDragY(0);
+                    }
+                  }}
+                  onTouchCancel={() => {
+                    sheetTouchStartYRef.current = null;
+                    setSheetDragY(0);
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={dismissActivitySheet}
+                    aria-label="Rabattre et fermer la fiche"
+                    className="sm:hidden w-full flex items-center justify-center py-2 -mt-1 mb-0.5 cursor-pointer active:opacity-70 focus:outline-none"
+                  >
+                    <span className="w-12 h-1.5 rounded-full bg-amber-400/90 shadow-xs" />
+                  </button>
                   <DialogHeader className="space-y-1 text-left">
                     <div className="flex items-start justify-between gap-2 pr-6">
                       <div className="min-w-0">

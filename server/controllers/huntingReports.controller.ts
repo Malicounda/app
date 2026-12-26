@@ -9,7 +9,8 @@ import { resolveStoredBinary, storeBinaryMedia } from '../lib/objectStorage.js';
 import { resolveSpeciesDefaultPhoto } from '../lib/speciesPhotoFallback.js';
 import { enqueueBackgroundJob } from '../lib/jobQueue.js';
 import { generateUniqueActivityNumber } from '../lib/activityNumber.js';
-import { emitCarnetUpdated } from '../lib/socketEvents.js';
+import { emitCarnetUpdated, emitSocketEventToUser } from '../lib/socketEvents.js';
+import { getGuideDeclarationValidationConfig } from '../lib/declarationValidationSettings.js';
 import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
 import { TtlCache } from '../lib/ttlCache.js';
 
@@ -373,8 +374,12 @@ export const createHuntingReport = async (req: Request, res: Response) => {
     };
 
     if (finalGuideId) {
-      const { photo_data, photo_checksum } = await persistPhoto();
-      // Cas GUIDE: on crée une déclaration en attente dans declaration_especes
+      const [{ photo_data, photo_checksum }, validationConfig] = await Promise.all([
+        persistPhoto(),
+        getGuideDeclarationValidationConfig(),
+      ]);
+      const shouldAutoApprove = validationConfig.autoApproveImmediate;
+      // Cas GUIDE: en attente par défaut, ou validée immédiatement selon l'option administrative
       const insertQuery = sql`
         INSERT INTO declaration_especes (
           user_id, hunter_id, guide_id, permit_id, permit_number,
@@ -382,28 +387,113 @@ export const createHuntingReport = async (req: Request, res: Response) => {
           sexe, quantity, lat, lon, location,
           arrondissement, commune, departement, region,
           photo_data, photo_mime, photo_name, photo_checksum,
-          status, domain_id
+          status, reviewed_at, review_notes, domain_id
         ) VALUES (
           ${userId}, ${finalHunterId}, ${finalGuideId}, ${permitId}, ${permitNumber},
           ${category ?? null}, ${speciesId}, ${nom_espece ?? null}, ${nom_scientifique ?? null},
           ${sex}, ${quantity}, ${lat}, ${lon}, ${location ?? null},
           ${arrondissement ?? null}, ${commune ?? null}, ${departement ?? null}, ${region ?? null},
           ${photo_data}, ${photo_mime}, ${photo_name}, ${photo_checksum},
-          'pending', ${chasseDomainId}
+          ${shouldAutoApprove ? 'approved' : 'pending'},
+          ${shouldAutoApprove ? sql`NOW()` : null},
+          ${shouldAutoApprove ? 'Validation automatique (option administrative)' : null},
+          ${chasseDomainId}
         )
         RETURNING id, created_at
       `;
 
       const result: any[] = await db.execute(insertQuery as any);
       const row = Array.isArray(result) ? result[0] : (result as any)[0];
+
+      if (shouldAutoApprove && row?.id) {
+        const activityNumber = await generateUniqueActivityNumber(Number(finalHunterId));
+        await db.execute(sql`
+          INSERT INTO hunting_activities (
+            activity_number, hunter_id, permit_id, permit_number, species_id, species_name,
+            scientific_name, sex, quantity, location, lat, lon,
+            region, departement, arrondissement, commune,
+            hunting_date, photo_data, photo_mime, photo_name,
+            source_type, source_id, domain_id, created_at
+          ) VALUES (
+            ${activityNumber}, ${finalHunterId}, ${permitId}, ${permitNumber},
+            ${speciesId}, ${nom_espece ?? null}, ${nom_scientifique ?? null},
+            ${sex}, ${quantity}, ${location ?? null}, ${lat}, ${lon},
+            ${region ?? null}, ${departement ?? null}, ${arrondissement ?? null}, ${commune ?? null},
+            ${row.created_at ?? sql`NOW()`}, ${photo_data ?? null}, ${photo_mime ?? null}, ${photo_name ?? null},
+            'guide_declaration', ${row.id}, ${chasseDomainId}, NOW()
+          )
+        ` as any);
+      }
+
       void emitCarnetUpdated((req as any).app, {
         userId,
         hunterId: finalHunterId,
         guideId: finalGuideId,
-        action: 'created',
+        action: shouldAutoApprove ? 'approved' : 'created',
         activityId: row?.id ?? null,
       });
-      return res.status(201).json({ ok: true, id: row?.id, created_at: row?.created_at });
+
+      // Notifier le chasseur concerné (in-app + Socket.IO + push FCM avec lien profond)
+      void (async () => {
+        try {
+          const hunterUserRows: any[] = (await db.execute(
+            sql`SELECT id FROM users WHERE hunter_id = ${finalHunterId} LIMIT 1` as any
+          )) as any[];
+          const hunterUser = Array.isArray(hunterUserRows)
+            ? hunterUserRows[0]
+            : (hunterUserRows as any)?.rows?.[0];
+          const hunterUserId = Number(hunterUser?.id || 0);
+          if (!hunterUserId) return;
+
+          const speciesLabel = String(nom_espece || 'Espèce déclarée').trim();
+          const qtyLabel = Number(quantity) > 1 ? ` (Qté : ${quantity})` : '';
+          const title = shouldAutoApprove
+            ? 'Prise ajoutée au carnet'
+            : 'Nouvelle déclaration à valider';
+          const body = shouldAutoApprove
+            ? `Votre guide a déclaré ${speciesLabel}${qtyLabel}.`
+            : `Votre guide a déclaré ${speciesLabel}${qtyLabel}. Vous avez ${validationConfig.autoApproveDelayHours}h pour valider ou rejeter.`;
+          const targetRoute = shouldAutoApprove ? '/hunting-activities' : '/hunting-declarations';
+
+          await db.execute(sql`
+            INSERT INTO notifications (user_id, alert_id, message, is_read, type, status, created_at, updated_at)
+            VALUES (
+              ${hunterUserId},
+              NULL,
+              ${`${title} : ${body}`},
+              false,
+              'GUIDE_DECLARATION',
+              'NON_LU',
+              NOW(),
+              NOW()
+            )
+          ` as any);
+
+          emitSocketEventToUser((req as any).app, hunterUserId, 'unread:updated', { scope: 'alerts' });
+
+          const notifService = ((req as any).app as any)?.notificationService;
+          if (notifService && typeof notifService.sendToUser === 'function') {
+            await notifService.sendToUser(hunterUserId, {
+              title,
+              body,
+              data: {
+                type: 'GUIDE_DECLARATION',
+                targetId: String(row?.id ?? ''),
+                route: targetRoute,
+              },
+            });
+          }
+        } catch (notifErr) {
+          console.warn('[huntingReports] Notification chasseur ignorée:', notifErr);
+        }
+      })();
+
+      return res.status(201).json({
+        ok: true,
+        id: row?.id,
+        created_at: row?.created_at,
+        status: shouldAutoApprove ? 'approved' : 'pending',
+      });
     } else {
       // Cas CHASSEUR (déclaration directe): on n'insère PAS dans declaration_especes, 
       // on crée directement une activité validée dans hunting_activities

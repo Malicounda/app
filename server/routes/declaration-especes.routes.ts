@@ -3,7 +3,7 @@ import { Router } from 'express';
 import { db } from '../db.js';
 import { toBase64DataString } from '../lib/binaryData.js';
 import { generateUniqueActivityNumber } from '../lib/activityNumber.js';
-import { emitCarnetUpdated } from '../lib/socketEvents.js';
+import { emitCarnetUpdated, emitSocketEventToUser } from '../lib/socketEvents.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { checkDomain } from './middlewares/domain.middleware.js';
 import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
@@ -24,7 +24,7 @@ router.get('/guide-declarations/:hunterId', async (req, res) => {
 
     const includePhotos = String(req.query.includePhotos ?? 'true').toLowerCase() !== 'false';
 
-    // Requête SQL unique (suppression du SELECT COUNT(*) redondant)
+    // Requête SQL unique avec photo par défaut de l'espèce et nom réel du guide
     const result = includePhotos
       ? await db.execute(sql`
           SELECT
@@ -51,8 +51,27 @@ router.get('/guide-declarations/:hunterId', async (req, res) => {
             de.reviewed_at,
             de.review_notes,
             de.created_at,
-            'Guide' as guideName
+            COALESCE(NULLIF(TRIM(CONCAT(COALESCE(hg.first_name, ''), ' ', COALESCE(hg.last_name, ''))), ''), 'Guide') as guidename,
+            ef.id as default_species_id,
+            ef.photo_url as default_species_photo_url,
+            (ef.photo_data IS NOT NULL AND ef.photo_data <> '') as has_default_species_photo
           FROM declaration_especes de
+          LEFT JOIN hunting_guides hg
+            ON hg.id = de.guide_id OR hg.user_id = de.guide_id
+          LEFT JOIN LATERAL (
+            SELECT sp.id, sp.photo_data, sp.photo_url
+            FROM especes sp
+            WHERE (
+              sp.id::text = de.espece_id::text
+              OR (NULLIF(TRIM(COALESCE(de.nom_espece, '')), '') IS NOT NULL AND LOWER(TRIM(sp.nom)) = LOWER(TRIM(de.nom_espece)))
+              OR (NULLIF(TRIM(COALESCE(de.nom_scientifique, '')), '') IS NOT NULL AND LOWER(TRIM(COALESCE(sp.nom_scientifique, ''))) = LOWER(TRIM(de.nom_scientifique)))
+            )
+            ORDER BY
+              CASE WHEN (sp.photo_data IS NOT NULL AND sp.photo_data <> '') OR (sp.photo_url IS NOT NULL AND sp.photo_url <> '') THEN 0 ELSE 1 END,
+              CASE WHEN sp.id::text = de.espece_id::text THEN 0 ELSE 1 END,
+              sp.id ASC
+            LIMIT 1
+          ) ef ON TRUE
           WHERE de.hunter_id = ${hunterId}
             AND de.guide_id IS NOT NULL
             AND (de.status IS NULL OR de.status = 'pending')
@@ -83,8 +102,27 @@ router.get('/guide-declarations/:hunterId', async (req, res) => {
             de.reviewed_at,
             de.review_notes,
             de.created_at,
-            'Guide' as guideName
+            COALESCE(NULLIF(TRIM(CONCAT(COALESCE(hg.first_name, ''), ' ', COALESCE(hg.last_name, ''))), ''), 'Guide') as guidename,
+            ef.id as default_species_id,
+            ef.photo_url as default_species_photo_url,
+            (ef.photo_data IS NOT NULL AND ef.photo_data <> '') as has_default_species_photo
           FROM declaration_especes de
+          LEFT JOIN hunting_guides hg
+            ON hg.id = de.guide_id OR hg.user_id = de.guide_id
+          LEFT JOIN LATERAL (
+            SELECT sp.id, sp.photo_data, sp.photo_url
+            FROM especes sp
+            WHERE (
+              sp.id::text = de.espece_id::text
+              OR (NULLIF(TRIM(COALESCE(de.nom_espece, '')), '') IS NOT NULL AND LOWER(TRIM(sp.nom)) = LOWER(TRIM(de.nom_espece)))
+              OR (NULLIF(TRIM(COALESCE(de.nom_scientifique, '')), '') IS NOT NULL AND LOWER(TRIM(COALESCE(sp.nom_scientifique, ''))) = LOWER(TRIM(de.nom_scientifique)))
+            )
+            ORDER BY
+              CASE WHEN (sp.photo_data IS NOT NULL AND sp.photo_data <> '') OR (sp.photo_url IS NOT NULL AND sp.photo_url <> '') THEN 0 ELSE 1 END,
+              CASE WHEN sp.id::text = de.espece_id::text THEN 0 ELSE 1 END,
+              sp.id ASC
+            LIMIT 1
+          ) ef ON TRUE
           WHERE de.hunter_id = ${hunterId}
             AND de.guide_id IS NOT NULL
             AND (de.status IS NULL OR de.status = 'pending')
@@ -95,6 +133,15 @@ router.get('/guide-declarations/:hunterId', async (req, res) => {
     const resultRows = Array.isArray(result) ? result : [];
     const declarations = resultRows.map((row: any) => {
       const hasPhoto = Boolean(row.has_photo);
+      const rawDefaultUrl =
+        typeof row.default_species_photo_url === 'string' && row.default_species_photo_url.trim()
+          ? row.default_species_photo_url.trim()
+          : '';
+      const defaultPhotoUrl = rawDefaultUrl
+        ? rawDefaultUrl
+        : row.has_default_species_photo && row.default_species_id != null
+          ? `/api/settings/species/${row.default_species_id}/photo?format=raw`
+          : null;
       return {
         id: row.id,
         user_id: row.user_id,
@@ -114,6 +161,7 @@ router.get('/guide-declarations/:hunterId', async (req, res) => {
         location: row.location,
         has_photo: hasPhoto,
         photo_url: hasPhoto ? `/api/hunting-reports/${row.id}/photo` : null,
+        default_photo_url: defaultPhotoUrl,
         photo_data: includePhotos ? toBase64DataString(row.photo_data) : null,
         photo_mime: row.photo_mime,
         photo_name: row.photo_name,
@@ -123,6 +171,23 @@ router.get('/guide-declarations/:hunterId', async (req, res) => {
         created_at: row.created_at,
       };
     });
+
+    // Lorsque le chasseur ouvre ses déclarations, marquer les notifications cloche comme lues
+    // (le badge du bouton "Déclarations du Guide" continue d'afficher les déclarations encore en attente)
+    if (req.user?.hunterId === hunterId && req.user?.id) {
+      void (async () => {
+        try {
+          await db.execute(sql`
+            UPDATE notifications
+            SET is_read = true, status = 'LU', updated_at = NOW()
+            WHERE user_id = ${Number(req.user!.id)}
+              AND UPPER(COALESCE(type, '')) = 'GUIDE_DECLARATION'
+              AND is_read = false
+          ` as any);
+          emitSocketEventToUser((req as any).app, Number(req.user!.id), 'unread:updated', { scope: 'alerts' });
+        } catch {}
+      })();
+    }
 
     res.json(declarations);
   } catch (error: any) {

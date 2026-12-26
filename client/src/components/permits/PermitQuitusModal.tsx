@@ -11,6 +11,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { useResolvedCarnetDesign } from "@/hooks/useCarnetDesign";
 import { downloadPermitPdfCard } from "@/utils/permitPdfDownload";
+import PermitQrFullscreenModal from "@/components/permits/PermitQrFullscreenModal";
 
 const quitusQrCache = new Map<string, string>();
 let cachedForetsLogoPromise: Promise<HTMLImageElement | null> | null = null;
@@ -298,9 +299,27 @@ export default function PermitQuitusModal({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen && showQrFullscreen) {
+          setShowQrFullscreen(false);
+          return;
+        }
+        onOpenChange(nextOpen);
+      }}
+    >
       <DialogContent
         hideClose
+        onInteractOutside={(e) => {
+          if (showQrFullscreen) e.preventDefault();
+        }}
+        onEscapeKeyDown={(e) => {
+          if (showQrFullscreen) {
+            e.preventDefault();
+            setShowQrFullscreen(false);
+          }
+        }}
         className="w-[95vw] max-w-4xl max-h-[90dvh] p-0 overflow-hidden flex flex-col rounded-2xl border-emerald-900/20"
       >
         {/* En-tête harmonisé (personnalisable depuis Paramètres > Carnet de Chasse) */}
@@ -633,46 +652,15 @@ export default function PermitQuitusModal({
         </div>
       </DialogContent>
 
-      {/* Mode Grand Écran QR Code uniquement pour scan rapide par téléphone */}
-      <Dialog open={showQrFullscreen} onOpenChange={setShowQrFullscreen}>
-        <DialogContent
-          hideClose
-          className="w-fit max-w-[calc(100vw-1.5rem)] max-h-[92dvh] p-5 sm:p-6 bg-white rounded-3xl border shadow-2xl flex flex-col items-center gap-4"
-        >
-          <DialogTitle className="flex items-center gap-2 text-sm sm:text-base font-bold text-slate-900">
-            <QrCode className="h-5 w-5 text-emerald-700 shrink-0" />
-            <span>QR Code du Permis</span>
-          </DialogTitle>
-          {qrCodeUrl && (
-            <div className="p-4 bg-white rounded-2xl border-2 border-slate-200 shadow-inner">
-              <img
-                src={qrCodeUrl}
-                alt={`QR Code ${permit?.permitNumber || ""}`}
-                className="w-64 h-64 sm:w-80 sm:h-80 object-contain"
-                style={{ imageRendering: "pixelated" }}
-              />
-            </div>
-          )}
-          <div className="text-center space-y-0.5">
-            <p className="text-sm sm:text-base font-bold font-mono text-slate-900">
-              {permit?.permitNumber}
-            </p>
-            {hunterInfo && (
-              <p className="text-xs sm:text-sm font-medium text-slate-600">
-                {hunterInfo.firstName} {hunterInfo.lastName}
-              </p>
-            )}
-          </div>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => setShowQrFullscreen(false)}
-            className="w-full rounded-xl h-10 font-semibold whitespace-nowrap"
-          >
-            Fermer
-          </Button>
-        </DialogContent>
-      </Dialog>
+      {/* Mode Grand Écran QR Code style Wave */}
+      <PermitQrFullscreenModal
+        open={showQrFullscreen}
+        onClose={() => setShowQrFullscreen(false)}
+        qrCodeUrl={qrCodeUrl}
+        permitNumber={permit?.permitNumber}
+        permitType={permitTypeDisplay}
+        hunterName={hunterInfo ? `${hunterInfo.firstName || ""} ${hunterInfo.lastName || ""}`.trim() : null}
+      />
     </Dialog>
   );
 }

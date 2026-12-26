@@ -166,21 +166,35 @@ router.get('/me/active-guide', isAuthenticated, async (req: Request, res: Respon
     const hunterId = (user as any)?.hunterId || (user as any)?.hunter_id as number | undefined;
 
     if (!hunterId) {
-      return res.json({ hasActiveGuide: false });
+      return res.json({ hasActiveGuide: false, pendingDeclarationsCount: 0 });
     }
 
-    const associations = await db.execute(sql`
-      SELECT gha.id
-      FROM guide_hunter_associations gha
-      WHERE gha.hunter_id = ${hunterId} AND gha.is_active = TRUE
-      LIMIT 1
-    ` as any) as any[];
+    const [associations, pendingCountRows] = await Promise.all([
+      db.execute(sql`
+        SELECT gha.id
+        FROM guide_hunter_associations gha
+        WHERE gha.hunter_id = ${hunterId} AND gha.is_active = TRUE
+        LIMIT 1
+      ` as any) as Promise<any[]>,
+      db.execute(sql`
+        SELECT COUNT(*)::int AS cnt
+        FROM declaration_especes
+        WHERE hunter_id = ${hunterId}
+          AND guide_id IS NOT NULL
+          AND (status IS NULL OR status = 'pending')
+      ` as any) as Promise<any[]>,
+    ]);
+
+    const pendingRow = Array.isArray(pendingCountRows)
+      ? pendingCountRows[0]
+      : (pendingCountRows as any)?.rows?.[0];
+    const pendingDeclarationsCount = Math.max(0, Number(pendingRow?.cnt ?? 0));
 
     if (associations && associations.length > 0) {
-      return res.json({ hasActiveGuide: true });
+      return res.json({ hasActiveGuide: true, pendingDeclarationsCount });
     }
 
-    return res.json({ hasActiveGuide: false });
+    return res.json({ hasActiveGuide: false, pendingDeclarationsCount });
   } catch (error) {
     console.error('Erreur lors de la vérification du guide actif:', error);
     return res.status(500).json({ message: 'Erreur serveur' });

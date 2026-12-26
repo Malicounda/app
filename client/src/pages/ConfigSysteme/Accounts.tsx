@@ -270,6 +270,94 @@ export default function Accounts() {
     },
   });
 
+  // --- Validation modulaire des déclarations de guides ---
+  const [autoDelayHoursInput, setAutoDelayHoursInput] = useState<string>("24");
+  const { data: guideValidationData, isLoading: isLoadingGuideValidation } = useQuery<{
+    autoApproveImmediate: boolean;
+    autoApproveDelayHours: number;
+  }>({
+    queryKey: ["/api/settings/guide-declaration-validation"],
+    queryFn: async () => {
+      try {
+        const res = await apiRequest<{
+          autoApproveImmediate?: boolean;
+          autoApproveDelayHours?: number;
+        }>({
+          url: "/api/settings/guide-declaration-validation",
+          method: "GET",
+          silent: true,
+        });
+        const hours = Math.round(Number(res?.autoApproveDelayHours ?? 24));
+        return {
+          autoApproveImmediate: Boolean(res?.autoApproveImmediate),
+          autoApproveDelayHours: Number.isFinite(hours) && hours >= 1 && hours <= 168 ? hours : 24,
+        };
+      } catch {
+        return { autoApproveImmediate: false, autoApproveDelayHours: 24 };
+      }
+    },
+    refetchOnWindowFocus: false,
+  });
+
+  useEffect(() => {
+    if (guideValidationData?.autoApproveDelayHours) {
+      setAutoDelayHoursInput(String(guideValidationData.autoApproveDelayHours));
+    }
+  }, [guideValidationData?.autoApproveDelayHours]);
+
+  const updateGuideValidationMutation = useMutation({
+    mutationFn: async (payload: { autoApproveImmediate: boolean; autoApproveDelayHours: number }) =>
+      apiRequest<{ autoApproveImmediate: boolean; autoApproveDelayHours: number }>({
+        url: "/api/settings/guide-declaration-validation",
+        method: "POST",
+        data: payload,
+      }),
+    onSuccess: (res) => {
+      const saved = {
+        autoApproveImmediate: Boolean(res?.autoApproveImmediate),
+        autoApproveDelayHours: Math.max(1, Math.min(168, Math.round(Number(res?.autoApproveDelayHours ?? 24)))),
+      };
+      setAutoDelayHoursInput(String(saved.autoApproveDelayHours));
+      queryClient.setQueryData(["/api/settings/guide-declaration-validation"], saved);
+      toast({
+        title: "Option de validation mise à jour",
+        description: saved.autoApproveImmediate
+          ? "Les déclarations des guides sont désormais validées immédiatement."
+          : `Validation manuelle active avec validation automatique après ${saved.autoApproveDelayHours}h.`,
+      });
+    },
+    onError: (err: any) => {
+      setAutoDelayHoursInput(String(guideValidationData?.autoApproveDelayHours ?? 24));
+      toast({
+        variant: "destructive",
+        title: "Erreur",
+        description: err?.response?.data?.message || err?.message || "Impossible de mettre à jour cette option.",
+      });
+    },
+  });
+
+  const commitAutoDelayHours = () => {
+    const currentHours = guideValidationData?.autoApproveDelayHours ?? 24;
+    const parsed = Math.round(Number(autoDelayHoursInput));
+    if (!Number.isFinite(parsed) || parsed < 1 || parsed > 168) {
+      setAutoDelayHoursInput(String(currentHours));
+      toast({
+        variant: "destructive",
+        title: "Valeur invalide",
+        description: "Le délai automatique doit être compris entre 1 et 168 heures.",
+      });
+      return;
+    }
+    if (parsed !== currentHours) {
+      updateGuideValidationMutation.mutate({
+        autoApproveImmediate: Boolean(guideValidationData?.autoApproveImmediate),
+        autoApproveDelayHours: parsed,
+      });
+    } else {
+      setAutoDelayHoursInput(String(parsed));
+    }
+  };
+
   // --- Feature flag: override national pour agents ---
   const { data: nationalOverrideData, isLoading: isLoadingOverride } = useQuery<{ enabled: boolean}>({
     queryKey: ["/api/settings/national-override"],
@@ -1728,6 +1816,74 @@ export default function Accounts() {
                         className="data-[state=checked]:bg-emerald-600"
                       />
                     </div>
+                  </div>
+
+                  {/* Validation automatique des déclarations des guides */}
+                  <div className="p-4 space-y-3 bg-white">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="space-y-0.5 min-w-0">
+                        <Label htmlFor="guide-decl-auto-immediate-toggle" className="text-sm font-semibold text-slate-900 cursor-pointer block">
+                          Validation directe des déclarations
+                        </Label>
+                        <p className="text-xs text-slate-500 leading-snug">
+                          {guideValidationData?.autoApproveImmediate
+                            ? "Les déclarations soumises par un guide sont ajoutées immédiatement au carnet."
+                            : "Le chasseur valide ou rejette avant l'expiration du délai automatique."}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Badge variant="secondary" className="text-[11px] font-medium px-2 py-0.5 whitespace-nowrap">
+                          {guideValidationData?.autoApproveImmediate ? "Activé" : "Désactivé"}
+                        </Badge>
+                        <Switch
+                          id="guide-decl-auto-immediate-toggle"
+                          checked={Boolean(guideValidationData?.autoApproveImmediate)}
+                          disabled={isLoadingGuideValidation || updateGuideValidationMutation.isPending}
+                          onCheckedChange={(checked: boolean) =>
+                            updateGuideValidationMutation.mutate({
+                              autoApproveImmediate: checked,
+                              autoApproveDelayHours: guideValidationData?.autoApproveDelayHours ?? 24,
+                            })
+                          }
+                          className="data-[state=checked]:bg-emerald-600"
+                        />
+                      </div>
+                    </div>
+
+                    {!guideValidationData?.autoApproveImmediate && (
+                      <div className="flex items-center justify-between gap-3 pt-2.5 border-t border-slate-100">
+                        <div className="space-y-0.5 min-w-0">
+                          <Label htmlFor="guide-decl-auto-delay-hours" className="text-xs font-semibold text-slate-800 block">
+                            Délai de validation automatique
+                          </Label>
+                          <p className="text-[11px] text-slate-500 leading-snug">
+                            Approbation automatique si le chasseur ne répond pas.
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 border border-slate-200 rounded-lg bg-slate-50/70 px-2.5 py-1 shrink-0">
+                          <Input
+                            id="guide-decl-auto-delay-hours"
+                            type="number"
+                            min={1}
+                            max={168}
+                            step={1}
+                            value={autoDelayHoursInput}
+                            disabled={updateGuideValidationMutation.isPending}
+                            onChange={(e) => setAutoDelayHoursInput(e.target.value)}
+                            onBlur={commitAutoDelayHours}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter") e.currentTarget.blur();
+                            }}
+                            className="w-12 h-7 p-0 border-0 bg-transparent text-center text-sm font-semibold shadow-none focus-visible:ring-0"
+                          />
+                          {updateGuideValidationMutation.isPending ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-700 shrink-0" />
+                          ) : (
+                            <span className="text-xs text-slate-500 whitespace-nowrap">h (1 à 168)</span>
+                          )}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </CardContent>
               </Card>

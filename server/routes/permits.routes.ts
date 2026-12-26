@@ -11,8 +11,157 @@ import { parsePaginationParams, setPaginationHeaders } from '../lib/pagination.j
 import { isAdmin, isAuthenticated } from './middlewares/auth.middleware.js';
 import { checkDomain } from './middlewares/domain.middleware.js';
 
+import crypto from 'crypto';
+import { getRedisClient } from '../lib/redisClient.js';
+import { checkDistributedRateLimit } from '../lib/redisClient.js';
+
 const router = Router();
+
+const PDF_TICKET_TTL_SECONDS = 120;
+const PDF_TICKET_MAX_BYTES = 2 * 1024 * 1024; // 2 Mo max
+const PDF_TICKET_REDIS_PREFIX = 'scodi:permit-pdf-ticket:';
+const localPdfTicketStore = new Map<string, { filename: string; dataBase64: string; expiresAt: number }>();
+
+function pruneExpiredLocalPdfTickets(): void {
+  const now = Date.now();
+  for (const [k, v] of localPdfTicketStore.entries()) {
+    if (v.expiresAt <= now) localPdfTicketStore.delete(k);
+  }
+}
+
+// Route publique par jeton opaque 192 bits à courte durée (120s) pour téléchargement natif APK / navigateur externe
+router.get('/download-ticket/:token', async (req, res) => {
+  try {
+    const token = String(req.params.token || '').trim();
+    if (!/^[A-Za-z0-9_-]{32,64}$/.test(token)) {
+      return res.status(400).json({ message: 'Jeton de téléchargement invalide.' });
+    }
+
+    const ip = String(req.ip || req.socket?.remoteAddress || 'unknown');
+    const rl = await checkDistributedRateLimit(`permit-pdf-dl:${ip}`, 30, 60_000);
+    if (!rl.allowed) {
+      return res.status(429).json({ message: 'Trop de requêtes de téléchargement.' });
+    }
+
+    let entry: { filename: string; dataBase64: string } | null = null;
+    const redis = getRedisClient();
+    if (redis && typeof redis.get === 'function') {
+      try {
+        const raw = await redis.get(`${PDF_TICKET_REDIS_PREFIX}${token}`);
+        if (raw && typeof raw === 'string') {
+          entry = JSON.parse(raw);
+        }
+      } catch {
+        // Repli mémoire locale
+      }
+    }
+    if (!entry) {
+      pruneExpiredLocalPdfTickets();
+      const mem = localPdfTicketStore.get(token);
+      if (mem && mem.expiresAt > Date.now()) {
+        entry = { filename: mem.filename, dataBase64: mem.dataBase64 };
+      }
+    }
+
+    if (!entry || !entry.dataBase64) {
+      return res.status(404).send('Ce lien de téléchargement a expiré. Veuillez relancer le téléchargement.');
+    }
+
+    const pdfBuffer = Buffer.from(entry.dataBase64, 'base64');
+    if (pdfBuffer.length < 5 || pdfBuffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
+      return res.status(400).send('Fichier PDF invalide.');
+    }
+
+    const safeFilename = String(entry.filename || 'permis.pdf')
+      .replace(/[^a-zA-Z0-9._-]+/g, '_')
+      .slice(0, 100);
+    const finalName = safeFilename.toLowerCase().endsWith('.pdf') ? safeFilename : `${safeFilename}.pdf`;
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${finalName}"`);
+    res.setHeader('Content-Length', String(pdfBuffer.length));
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    return res.status(200).send(pdfBuffer);
+  } catch (err) {
+    console.error('[GET /api/permits/download-ticket] Erreur:', err);
+    return res.status(500).send('Erreur lors du téléchargement du PDF.');
+  }
+});
+
 router.use(isAuthenticated, checkDomain('CHASSE'));
+
+const pdfTicketSchema = z.object({
+  filename: z.string().trim().min(1).max(120),
+  pdfBase64: z.string().min(16).max(Math.ceil((PDF_TICKET_MAX_BYTES * 4) / 3) + 64),
+});
+
+// Crée un jeton temporaire (120s) pour ouvrir le PDF dans le gestionnaire de téléchargement natif Android/iOS
+router.post('/pdf-ticket', async (req, res) => {
+  try {
+    const parsed = pdfTicketSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ message: 'Payload PDF invalide.' });
+    }
+
+    const userId = Number((req as any).user?.id || 0);
+    const rl = await checkDistributedRateLimit(`permit-pdf-create:${userId || req.ip}`, 20, 60_000);
+    if (!rl.allowed) {
+      return res.status(429).json({ message: 'Trop de générations de PDF. Réessayez dans un instant.' });
+    }
+
+    const rawBase64 = parsed.data.pdfBase64.replace(/^data:application\/pdf;base64,/, '').trim();
+    const pdfBuffer = Buffer.from(rawBase64, 'base64');
+    if (pdfBuffer.length < 5 || pdfBuffer.length > PDF_TICKET_MAX_BYTES) {
+      return res.status(400).json({ message: 'Taille de fichier PDF non autorisée.' });
+    }
+    if (pdfBuffer.subarray(0, 5).toString('ascii') !== '%PDF-') {
+      return res.status(400).json({ message: 'Le contenu fourni n’est pas un PDF valide.' });
+    }
+
+    const safeFilename = parsed.data.filename
+      .replace(/[^a-zA-Z0-9._-]+/g, '_')
+      .slice(0, 100);
+    const finalFilename = safeFilename.toLowerCase().endsWith('.pdf') ? safeFilename : `${safeFilename}.pdf`;
+    const token = crypto.randomBytes(24).toString('base64url');
+    const serialized = JSON.stringify({
+      filename: finalFilename,
+      dataBase64: pdfBuffer.toString('base64'),
+    });
+
+    const redis = getRedisClient();
+    let storedInRedis = false;
+    if (redis && typeof redis.set === 'function') {
+      try {
+        await redis.set(`${PDF_TICKET_REDIS_PREFIX}${token}`, serialized, 'EX', PDF_TICKET_TTL_SECONDS);
+        storedInRedis = true;
+      } catch {
+        storedInRedis = false;
+      }
+    }
+    if (!storedInRedis) {
+      pruneExpiredLocalPdfTickets();
+      if (localPdfTicketStore.size >= 100) {
+        const oldestKey = localPdfTicketStore.keys().next().value;
+        if (oldestKey) localPdfTicketStore.delete(oldestKey);
+      }
+      localPdfTicketStore.set(token, {
+        filename: finalFilename,
+        dataBase64: pdfBuffer.toString('base64'),
+        expiresAt: Date.now() + PDF_TICKET_TTL_SECONDS * 1000,
+      });
+    }
+
+    return res.json({
+      ticketUrl: `/api/permits/download-ticket/${token}`,
+      filename: finalFilename,
+      expiresInSeconds: PDF_TICKET_TTL_SECONDS,
+    });
+  } catch (err) {
+    console.error('[POST /api/permits/pdf-ticket] Erreur:', err);
+    return res.status(500).json({ message: 'Impossible de préparer le téléchargement PDF.' });
+  }
+});
 
 // --- Helpers: calcul automatique de validité ---
 type Campaign = {
