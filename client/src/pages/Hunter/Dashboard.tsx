@@ -2049,21 +2049,6 @@ export default function HunterDashboard() {
         </Dialog>
       )}
 
-      {/* FAB Button - Affiché uniquement sur l'accueil pour ne jamais masquer les permis, taxes ou documents */}
-      {activeTab === 'home' && (
-        <motion.button 
-          transition={{ type: 'spring', stiffness: 300, damping: 20 }}
-          className="fixed right-4 w-12 h-12 sm:w-14 sm:h-14 rounded-full shadow-lg flex items-center justify-center text-white active:scale-95 transition-colors z-[80] bg-green-600 shadow-green-600/30"
-          style={{ bottom: 'calc(4.75rem + env(safe-area-inset-bottom, 0px))' }}
-          onClick={() => {
-            setLocation('/hunting-reports?new=true');
-          }}
-          aria-label="Nouvelle déclaration"
-        >
-          <Plus className="w-6 h-6" strokeWidth={2.5} />
-        </motion.button>
-      )}
-
       {/* Mode Grand Écran QR Code uniquement pour scan rapide par téléphone */}
       <Dialog open={showQrFullscreen} onOpenChange={setShowQrFullscreen}>
         <DialogContent

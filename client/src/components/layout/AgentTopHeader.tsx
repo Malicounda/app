@@ -237,9 +237,35 @@ export default function AgentTopHeader() {
         className="bg-gradient-to-br from-green-800 to-emerald-900 px-5 pb-1 md:pb-4 text-white"
         style={{ paddingTop: headerPaddingTop }}
       >
-        {/* Ligne du haut : avatar + nom + (desktop: onglets inline) */}
+        {/* Ligne du haut : avatar + nom (cliquable vers le profil pour Chasseur / Guide) + (desktop: onglets inline) */}
         <div className="flex items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+          <div
+            className={`flex items-center gap-3 min-w-0 ${
+              (user?.role === 'hunter' || user?.role === 'hunting-guide') && location !== '/profile'
+                ? 'cursor-pointer active:opacity-85 transition-opacity'
+                : ''
+            }`}
+            role={(user?.role === 'hunter' || user?.role === 'hunting-guide') && location !== '/profile' ? 'button' : undefined}
+            tabIndex={(user?.role === 'hunter' || user?.role === 'hunting-guide') && location !== '/profile' ? 0 : undefined}
+            aria-label={(user?.role === 'hunter' || user?.role === 'hunting-guide') && location !== '/profile' ? 'Ouvrir mon profil' : undefined}
+            onClick={() => {
+              if (user?.role === 'hunting-guide' && location !== '/profile') {
+                setLocation('/profile');
+              } else if (user?.role === 'hunter' && isProfileComplete && location !== '/profile') {
+                setLocation('/profile');
+              }
+            }}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' && e.key !== ' ') return;
+              if (user?.role === 'hunting-guide' && location !== '/profile') {
+                e.preventDefault();
+                setLocation('/profile');
+              } else if (user?.role === 'hunter' && isProfileComplete && location !== '/profile') {
+                e.preventDefault();
+                setLocation('/profile');
+              }
+            }}
+          >
             {/* Avatar style contact téléphone avec photo de profil si disponible */}
             <div className="w-12 h-12 rounded-full bg-white/25 backdrop-blur flex items-center justify-center shrink-0 border-2 border-white/40 overflow-hidden">
               {avatarUrl && !avatarError ? (

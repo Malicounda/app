@@ -605,19 +605,6 @@ export default function GuideDashboard() {
       </CitesMobileScrollArea>
       )}
 
-      {/* FAB Button itself */}
-      {activeTab === 'home' && (
-        <motion.button 
-          transition={{ type: 'spring', stiffness: 300, damping: 20 }}
-          className="fixed right-4 w-12 h-12 sm:w-14 sm:h-14 rounded-full shadow-lg flex items-center justify-center text-white active:scale-95 transition-colors z-[80] bg-green-600 shadow-green-600/30"
-          style={{ bottom: 'calc(4.75rem + env(safe-area-inset-bottom, 0px))' }}
-          onClick={() => setLocation('/hunting-reports?new=true')}
-          aria-label="Actions rapides"
-        >
-          <Plus className="w-6 h-6" strokeWidth={2.5} />
-        </motion.button>
-      )}
-
       {/* Dialog Quitus harmonisé (identique au compte Chasseur) */}
       <PermitQuitusModal
         open={openPermit}

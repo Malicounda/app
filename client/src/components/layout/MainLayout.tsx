@@ -13,7 +13,7 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { MdDescription, MdGroup, MdNotificationImportant, MdReceipt, MdMessage } from 'react-icons/md';
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
-import { Bell, MessageSquare, Map, User, LogOut, Home, CreditCard, FolderOpen, Users, ClipboardList, FilePlus2 } from "lucide-react";
+import { Bell, MessageSquare, Map, User, LogOut, Home, CreditCard, FolderOpen, Users, ClipboardList, FilePlus2, Plus, FileCheck2 } from "lucide-react";
 import Header from "./Header";
 import Sidebar from "./Sidebar";
 import AmodiataireNavBar from "./AmodiataireNavBar";
@@ -615,50 +615,57 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
             paddingRight: 'env(safe-area-inset-right, 0px)',
           }}
         >
-          <div className="w-full max-w-xl h-16 flex items-center justify-around">
+          <div className="w-full max-w-xl h-16 grid grid-cols-5 items-center px-1">
           {user?.role === 'hunter' ? (
             <>
-              {/* Chasseur: Accueil | Alertes | Messagerie | Profil */}
+              {/* Chasseur: Accueil | Permis | + (Déclarer) | Messagerie | Alertes (style natif e-CITES sans Profil) */}
               {(() => {
                 const homeActive =
                   location === '/hunter' ||
-                  location.startsWith('/hunter/') ||
+                  location === '/hunter/home' ||
+                  location === '/hunter/documents' ||
                   location === '/hunting-reports' ||
                   location === '/hunting-activities';
                 return (
                   <button
                     type="button"
                     onClick={() => setLocation('/hunter')}
-                    className="flex flex-col items-center justify-center gap-0.5 w-full h-full active:scale-95 transition-all"
+                    className="flex flex-col items-center justify-center gap-0.5 min-w-0 h-full active:scale-95 transition-all"
                   >
-                    <span className={`px-3 py-1 rounded-full transition-colors ${homeActive ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                    <span className={`px-2.5 py-1 rounded-full transition-colors ${homeActive ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
                       <Home className="w-5 h-5" />
                     </span>
-                    <span className={`text-[10px] whitespace-nowrap ${homeActive ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Accueil</span>
+                    <span className={`text-[10px] leading-none whitespace-nowrap ${homeActive ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Accueil</span>
                   </button>
                 );
               })()}
               <button
                 type="button"
-                onClick={() => setLocation('/alerts')}
-                className="flex flex-col items-center justify-center gap-0.5 w-full h-full active:scale-95 transition-all"
+                onClick={() => setLocation('/hunter/permits')}
+                className="flex flex-col items-center justify-center gap-0.5 min-w-0 h-full active:scale-95 transition-all"
               >
-                <span className={`relative px-3 py-1 rounded-full transition-colors ${location === '/alerts' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
-                  <Bell className="w-5 h-5" />
-                  {unread > 0 && (
-                    <span className="absolute -top-0.5 right-0.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
-                      {unread > 99 ? '99+' : unread}
-                    </span>
-                  )}
+                <span className={`px-2.5 py-1 rounded-full transition-colors ${location === '/hunter/permits' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                  <FileCheck2 className="w-5 h-5" />
                 </span>
-                <span className={`text-[10px] whitespace-nowrap ${location === '/alerts' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Alertes</span>
+                <span className={`text-[10px] leading-none whitespace-nowrap ${location === '/hunter/permits' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Permis</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLocation('/hunting-reports?new=true')}
+                className="flex flex-col items-center justify-center min-w-0 h-full"
+                aria-label="Nouvelle déclaration de prélèvement"
+              >
+                <span className="-mt-5 w-12 h-12 rounded-2xl ring-4 ring-white bg-gradient-to-br from-[#0b5d3f] to-emerald-900 text-white shadow-[0_6px_16px_rgba(11,93,63,0.38)] flex items-center justify-center active:scale-95 transition-transform">
+                  <Plus className="w-6 h-6" strokeWidth={2.5} />
+                </span>
+                <span className="text-[10px] font-semibold mt-0.5 leading-none text-[#0b5d3f] whitespace-nowrap">Déclarer</span>
               </button>
               <button
                 type="button"
                 onClick={() => setLocation('/sms')}
-                className="flex flex-col items-center justify-center gap-0.5 w-full h-full active:scale-95 transition-all"
+                className="flex flex-col items-center justify-center gap-0.5 min-w-0 h-full active:scale-95 transition-all"
               >
-                <span className={`relative px-3 py-1 rounded-full transition-colors ${location === '/sms' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                <span className={`relative px-2.5 py-1 rounded-full transition-colors ${location === '/sms' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
                   <MessageSquare className="w-5 h-5" />
                   {unreadMsg > 0 && (
                     <span className="absolute -top-0.5 right-0.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
@@ -666,28 +673,32 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                     </span>
                   )}
                 </span>
-                <span className={`text-[10px] whitespace-nowrap ${location === '/sms' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Messagerie</span>
+                <span className={`text-[10px] leading-none whitespace-nowrap ${location === '/sms' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Messages</span>
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  if (isProfileComplete) setLocation('/profile');
-                }}
-                className={`flex flex-col items-center justify-center gap-0.5 w-full h-full transition-all ${!isProfileComplete ? 'opacity-45 cursor-not-allowed' : 'active:scale-95'}`}
+                onClick={() => setLocation('/alerts')}
+                className="flex flex-col items-center justify-center gap-0.5 min-w-0 h-full active:scale-95 transition-all"
               >
-                <span className={`px-3 py-1 rounded-full transition-colors ${isProfileComplete && location === '/profile' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
-                  <User className="w-5 h-5" />
+                <span className={`relative px-2.5 py-1 rounded-full transition-colors ${location === '/alerts' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                  <Bell className="w-5 h-5" />
+                  {unread > 0 && (
+                    <span className="absolute -top-0.5 right-0.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
+                      {unread > 99 ? '99+' : unread}
+                    </span>
+                  )}
                 </span>
-                <span className={`text-[10px] whitespace-nowrap ${isProfileComplete && location === '/profile' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Profil</span>
+                <span className={`text-[10px] leading-none whitespace-nowrap ${location === '/alerts' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Alertes</span>
               </button>
             </>
           ) : (
             <>
-              {/* Guide: Accueil | Messagerie | Alertes | Profil */}
+              {/* Guide: Accueil | Chasseurs | + (Déclarer) | Messagerie | Alertes (style natif e-CITES sans Profil) */}
               {(() => {
                 const homeActive =
                   location === '/guide' ||
-                  location.startsWith('/guide/') ||
+                  location === '/guide/home' ||
+                  location === '/guide/declarations' ||
                   location.startsWith('/guides/') ||
                   location === '/hunting-reports' ||
                   location === '/hunting-activities';
@@ -695,21 +706,42 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                   <button
                     type="button"
                     onClick={() => setLocation('/guide')}
-                    className="flex flex-col items-center justify-center gap-0.5 w-full h-full active:scale-95 transition-all"
+                    className="flex flex-col items-center justify-center gap-0.5 min-w-0 h-full active:scale-95 transition-all"
                   >
-                    <span className={`px-3 py-1 rounded-full transition-colors ${homeActive ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                    <span className={`px-2.5 py-1 rounded-full transition-colors ${homeActive ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
                       <Home className="w-5 h-5" />
                     </span>
-                    <span className={`text-[10px] whitespace-nowrap ${homeActive ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Accueil</span>
+                    <span className={`text-[10px] leading-none whitespace-nowrap ${homeActive ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Accueil</span>
                   </button>
                 );
               })()}
               <button
                 type="button"
-                onClick={() => setLocation('/sms')}
-                className="flex flex-col items-center justify-center gap-0.5 w-full h-full active:scale-95 transition-all"
+                onClick={() => setLocation('/guide/hunters')}
+                className="flex flex-col items-center justify-center gap-0.5 min-w-0 h-full active:scale-95 transition-all"
               >
-                <span className={`relative px-3 py-1 rounded-full transition-colors ${location === '/sms' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                <span className={`px-2.5 py-1 rounded-full transition-colors ${location === '/guide/hunters' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                  <Users className="w-5 h-5" />
+                </span>
+                <span className={`text-[10px] leading-none whitespace-nowrap ${location === '/guide/hunters' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Chasseurs</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLocation('/hunting-reports?new=true')}
+                className="flex flex-col items-center justify-center min-w-0 h-full"
+                aria-label="Nouvelle déclaration de prélèvement"
+              >
+                <span className="-mt-5 w-12 h-12 rounded-2xl ring-4 ring-white bg-gradient-to-br from-[#0b5d3f] to-emerald-900 text-white shadow-[0_6px_16px_rgba(11,93,63,0.38)] flex items-center justify-center active:scale-95 transition-transform">
+                  <Plus className="w-6 h-6" strokeWidth={2.5} />
+                </span>
+                <span className="text-[10px] font-semibold mt-0.5 leading-none text-[#0b5d3f] whitespace-nowrap">Déclarer</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setLocation('/sms')}
+                className="flex flex-col items-center justify-center gap-0.5 min-w-0 h-full active:scale-95 transition-all"
+              >
+                <span className={`relative px-2.5 py-1 rounded-full transition-colors ${location === '/sms' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
                   <MessageSquare className="w-5 h-5" />
                   {unreadMsg > 0 && (
                     <span className="absolute -top-0.5 right-0.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
@@ -717,14 +749,14 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                     </span>
                   )}
                 </span>
-                <span className={`text-[10px] whitespace-nowrap ${location === '/sms' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Messagerie</span>
+                <span className={`text-[10px] leading-none whitespace-nowrap ${location === '/sms' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Messages</span>
               </button>
               <button
                 type="button"
                 onClick={() => setLocation('/alerts')}
-                className="flex flex-col items-center justify-center gap-0.5 w-full h-full active:scale-95 transition-all"
+                className="flex flex-col items-center justify-center gap-0.5 min-w-0 h-full active:scale-95 transition-all"
               >
-                <span className={`relative px-3 py-1 rounded-full transition-colors ${location === '/alerts' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                <span className={`relative px-2.5 py-1 rounded-full transition-colors ${location === '/alerts' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
                   <Bell className="w-5 h-5" />
                   {unread > 0 && (
                     <span className="absolute -top-0.5 right-0.5 bg-red-600 text-white text-[9px] font-bold rounded-full min-w-[16px] h-4 px-1 flex items-center justify-center shadow-sm">
@@ -732,17 +764,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                     </span>
                   )}
                 </span>
-                <span className={`text-[10px] whitespace-nowrap ${location === '/alerts' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Alertes</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setLocation('/profile')}
-                className="flex flex-col items-center justify-center gap-0.5 w-full h-full active:scale-95 transition-all"
-              >
-                <span className={`px-3 py-1 rounded-full transition-colors ${location === '/profile' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
-                  <User className="w-5 h-5" />
-                </span>
-                <span className={`text-[10px] whitespace-nowrap ${location === '/profile' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Profil</span>
+                <span className={`text-[10px] leading-none whitespace-nowrap ${location === '/alerts' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Alertes</span>
               </button>
             </>
           )}

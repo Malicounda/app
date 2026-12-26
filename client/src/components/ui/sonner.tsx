@@ -1,3 +1,4 @@
+import { isCapacitorNative } from "@/utils/environment";
 import { useTheme } from "next-themes";
 import { Toaster as Sonner } from "sonner";
 
@@ -5,6 +6,11 @@ type ToasterProps = React.ComponentProps<typeof Sonner>;
 
 const Toaster = ({ ...props }: ToasterProps) => {
   const { theme = "system" } = useTheme();
+
+  // Aucun message toast affiché sur les applications mobiles APK (Chasse, Alerte, e-CITES)
+  if (isCapacitorNative()) {
+    return null;
+  }
 
   return (
     <Sonner
