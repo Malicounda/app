@@ -1704,7 +1704,25 @@ async function parseDwgBufferSmart(
   }
   if (converted.dxfText) {
     const col = parseDxfText(converted.dxfText);
-    return splitCadCollectionByCalque(col, baseName, 'DWG', layerPrefix);
+    if (col.features.length > 0) {
+      return splitCadCollectionByCalque(col, baseName, 'DWG', layerPrefix);
+    }
+    // Repli GDAL uniquement si le DXF contient des entités complexes non prises en charge par parseDxfText
+    if (converted.dxfBuffer) {
+      try {
+        const gdalLayers = await convertVectorWithGdal({
+          files: [{ relativePath: 'converted.dxf', buffer: converted.dxfBuffer }],
+          entryRelativePath: 'converted.dxf',
+          defaultLayerName: baseName,
+          assumeNoNativeCrs: true,
+        });
+        if (gdalLayers.length > 0) {
+          return gdalLayersToCandidates(gdalLayers, 'DWG', baseName, layerPrefix);
+        }
+      } catch {
+        // Aucun calque exploitable
+      }
+    }
   }
   return [];
 }

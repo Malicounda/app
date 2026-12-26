@@ -142,17 +142,16 @@ async function getTableColumns(tableName: string): Promise<Set<string>> {
 }
 
 function buildNormalizedGeomExpr(geomExpr: string): string {
-  // Gère proprement 3D->2D, SRID=4326, SRID=32628 et SRID=0 (WGS84 ou UTM28N détecté par XMax > 180)
-  return `ST_MakeValid(
-    ST_Force2D(
+  // Gère proprement 3D->2D, SRID=4326, SRID=32628 et SRID=0 (évite ST_MakeValid coûteux si la géométrie est déjà valide)
+  const reprojected = `ST_Force2D(
       CASE
         WHEN ST_SRID(${geomExpr}) = 4326 THEN ${geomExpr}
         WHEN ST_SRID(${geomExpr}) = 32628 THEN ST_Transform(${geomExpr}, 4326)
         WHEN ST_XMax(${geomExpr}) > 180 THEN ST_Transform(ST_SetSRID(${geomExpr}, 32628), 4326)
         ELSE ST_SetSRID(${geomExpr}, 4326)
       END
-    )
-  )`;
+    )`;
+  return `CASE WHEN ST_IsValid(${reprojected}) THEN ${reprojected} ELSE ST_MakeValid(${reprojected}) END`;
 }
 
 function buildAreaHaExpr(alias: string): string {
@@ -591,36 +590,84 @@ async function enrichPreviewWithPostGIS(layers: ParsedSigLayer[]) {
   >();
 
   try {
-    // Limiter l'enrichissement PostGIS aux géométries raisonnables (jusqu'à 2500 entités) pour rester instantané
+    // Filtrer d'abord en JS si toutes les entités sont hors emprise Sénégal (coordonnées locales CAD 0,0,0 -> 0 requête spatiale!)
+    const isCoordInSenegalZone = (lon: number, lat: number) =>
+      Number.isFinite(lon) && Number.isFinite(lat) && lon >= -18.5 && lon <= -10.5 && lat >= 11.5 && lat <= 17.5;
+    let hasAnyInSenegal = false;
+    let minLon = Infinity;
+    let maxLon = -Infinity;
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    const scanCoords = (c: any) => {
+      if (!Array.isArray(c)) return;
+      if (typeof c[0] === 'number' && typeof c[1] === 'number') {
+        const lon = c[0];
+        const lat = c[1];
+        if (isCoordInSenegalZone(lon, lat)) {
+          hasAnyInSenegal = true;
+          if (lon < minLon) minLon = lon;
+          if (lon > maxLon) maxLon = lon;
+          if (lat < minLat) minLat = lat;
+          if (lat > maxLat) maxLat = lat;
+        }
+        return;
+      }
+      for (const child of c) scanCoords(child);
+    };
+    for (const it of flatItems.slice(0, 2500)) {
+      const g: any = it.feature.geometry;
+      if (g?.coordinates) scanCoords(g.coordinates);
+    }
+
+    // Limiter l'enrichissement PostGIS aux géométries raisonnables (jusqu'à 2500 entités)
     const limitedFeatures = flatItems.slice(0, 2500).map((it) => ({
       idx: it.idx,
       geometry: it.feature.geometry,
     }));
     const payloadStr = JSON.stringify(limitedFeatures);
 
-    const [regCols, depCols] = await Promise.all([getTableColumns('regions'), getTableColumns('departements')]);
-    const regGeomCol = ['geom', 'geometry'].find((c) => regCols.has(c)) || null;
-    const depGeomCol = ['geom', 'geometry'].find((c) => depCols.has(c)) || null;
+    // Pré-filtrer régions/départements par l'emprise globale des entités dans le Sénégal
+    // pour ne JAMAIS charger/transformer les 3,8 Mo de polygones admin hors zone (ou en coordonnées locales CAD)
+    const envSql =
+      hasAnyInSenegal && Number.isFinite(minLon) && Number.isFinite(maxLon) && Number.isFinite(minLat) && Number.isFinite(maxLat)
+        ? `ST_MakeEnvelope(${minLon - 0.02}, ${minLat - 0.02}, ${maxLon + 0.02}, ${maxLat + 0.02}, 4326)`
+        : null;
 
-    const regNormCte = regGeomCol
-      ? `reg_norm AS MATERIALIZED (
-           SELECT r.nom, ${buildNormalizedGeomExpr(`r.${regGeomCol}`)} AS g
-           FROM regions r
-           WHERE r.${regGeomCol} IS NOT NULL
-         )`
-      : `reg_norm AS MATERIALIZED (
-           SELECT NULL::text AS nom, NULL::geometry AS g WHERE false
-         )`;
+    const [regCols, depCols] = envSql
+      ? await Promise.all([getTableColumns('regions'), getTableColumns('departements')])
+      : [new Set<string>(), new Set<string>()];
+    const regGeomCol = envSql ? ['geom', 'geometry'].find((c) => regCols.has(c)) || null : null;
+    const depGeomCol = envSql ? ['geom', 'geometry'].find((c) => depCols.has(c)) || null : null;
 
-    const depNormCte = depGeomCol
-      ? `dep_norm AS MATERIALIZED (
-           SELECT d.nom, ${buildNormalizedGeomExpr(`d.${depGeomCol}`)} AS g
-           FROM departements d
-           WHERE d.${depGeomCol} IS NOT NULL
-         )`
-      : `dep_norm AS MATERIALIZED (
-           SELECT NULL::text AS nom, NULL::geometry AS g WHERE false
-         )`;
+    const regNormCte =
+      regGeomCol && envSql
+        ? `reg_norm AS MATERIALIZED (
+             SELECT r.nom, ST_SimplifyPreserveTopology(r.ng, 0.0005) AS g
+             FROM (
+               SELECT nom, ${buildNormalizedGeomExpr(regGeomCol)} AS ng
+               FROM regions
+               WHERE ${regGeomCol} IS NOT NULL
+             ) r
+             WHERE r.ng && ${envSql}
+           )`
+        : `reg_norm AS MATERIALIZED (
+             SELECT NULL::text AS nom, NULL::geometry AS g WHERE false
+           )`;
+
+    const depNormCte =
+      depGeomCol && envSql
+        ? `dep_norm AS MATERIALIZED (
+             SELECT d.nom, ST_SimplifyPreserveTopology(d.ng, 0.0005) AS g
+             FROM (
+               SELECT nom, ${buildNormalizedGeomExpr(depGeomCol)} AS ng
+               FROM departements
+               WHERE ${depGeomCol} IS NOT NULL
+             ) d
+             WHERE d.ng && ${envSql}
+           )`
+        : `dep_norm AS MATERIALIZED (
+             SELECT NULL::text AS nom, NULL::geometry AS g WHERE false
+           )`;
 
     const res = await db.execute(sql`
       WITH ${sql.raw(regNormCte)},
@@ -636,7 +683,8 @@ async function enrichPreviewWithPostGIS(layers: ParsedSigLayer[]) {
         SELECT
           idx,
           CASE
-            WHEN GeometryType(raw_g) IN ('POINT', 'MULTIPOINT') THEN raw_g
+            WHEN GeometryType(raw_g) IN ('POINT', 'MULTIPOINT', 'LINESTRING', 'MULTILINESTRING') THEN raw_g
+            WHEN ST_IsValid(raw_g) THEN raw_g
             ELSE ST_MakeValid(raw_g)
           END AS g
         FROM raw_feats
@@ -673,12 +721,12 @@ async function enrichPreviewWithPostGIS(layers: ParsedSigLayer[]) {
       LEFT JOIN LATERAL (
         SELECT ARRAY_AGG(DISTINCT r.nom ORDER BY r.nom) AS reg_names
         FROM reg_norm r
-        WHERE fg.g && r.g AND ST_Intersects(fg.g, r.g)
+        WHERE fg.c && r.g AND ST_Intersects(fg.c, r.g)
       ) reg ON true
       LEFT JOIN LATERAL (
         SELECT ARRAY_AGG(DISTINCT d.nom ORDER BY d.nom) AS dep_names
         FROM dep_norm d
-        WHERE fg.g && d.g AND ST_Intersects(fg.g, d.g)
+        WHERE fg.c && d.g AND ST_Intersects(fg.c, d.g)
       ) dep ON true
       ORDER BY fg.idx ASC
     `);

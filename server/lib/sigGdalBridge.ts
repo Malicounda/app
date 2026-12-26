@@ -10,7 +10,7 @@ const execFileAsync = promisify(execFile);
 const GDAL_TIMEOUT_MS = 25_000;
 const GDAL_MAX_BUFFER = 25 * 1024 * 1024;
 const MAX_CONTAINER_LAYERS = 30;
-const CACHE_TTL_MS = 5 * 60 * 1000;
+const CACHE_TTL_MS = 30 * 60 * 1000;
 
 export interface SigExternalToolsInfo {
   ogr2ogr: string | null;
@@ -178,29 +178,23 @@ export async function resolveSigExternalTools(): Promise<SigExternalToolsInfo> {
   let odaConverter: string | null = null;
   let extraEnv: Record<string, string> = {};
 
-  // 1. Variables d'environnement explicites ou PATH système (Linux VPS /usr/bin/* ou Windows PATH)
+  // 1. Variables d'environnement explicites ou PATH système en parallèle (évite 3 spawns séquentiels)
   const envOgr2Ogr = process.env.OGR2OGR_PATH?.trim();
   const envOgrInfo = process.env.OGRINFO_PATH?.trim();
   const envDwg2Dxf = process.env.DWG2DXF_PATH?.trim();
   const envOda = process.env.ODA_CONVERTER_PATH?.trim();
 
-  if (envOgr2Ogr && (await canRunBinary(envOgr2Ogr, '--version'))) {
-    ogr2ogr = envOgr2Ogr;
-  } else if (await canRunBinary('ogr2ogr', '--version')) {
-    ogr2ogr = 'ogr2ogr';
-  }
+  const checkBin = async (envPath: string | undefined, fallbackCmd: string): Promise<string | null> => {
+    if (envPath && (await canRunBinary(envPath, '--version'))) return envPath;
+    if (await canRunBinary(fallbackCmd, '--version')) return fallbackCmd;
+    return null;
+  };
 
-  if (envOgrInfo && (await canRunBinary(envOgrInfo, '--version'))) {
-    ogrinfo = envOgrInfo;
-  } else if (await canRunBinary('ogrinfo', '--version')) {
-    ogrinfo = 'ogrinfo';
-  }
-
-  if (envDwg2Dxf && (await canRunBinary(envDwg2Dxf, '--version'))) {
-    dwg2dxf = envDwg2Dxf;
-  } else if (await canRunBinary('dwg2dxf', '--version')) {
-    dwg2dxf = 'dwg2dxf';
-  }
+  [ogr2ogr, ogrinfo, dwg2dxf] = await Promise.all([
+    checkBin(envOgr2Ogr, 'ogr2ogr'),
+    checkBin(envOgrInfo, 'ogrinfo'),
+    checkBin(envDwg2Dxf, 'dwg2dxf'),
+  ]);
 
   if (envOda && fs.existsSync(envOda)) {
     odaConverter = envOda;
@@ -597,7 +591,7 @@ export async function convertVectorWithGdal(options: {
 export async function convertDwgWithServerTools(
   dwgBuffer: Buffer,
   defaultLayerName: string
-): Promise<{ layers?: GdalExtractedLayer[]; dxfText?: string }> {
+): Promise<{ layers?: GdalExtractedLayer[]; dxfText?: string; dxfBuffer?: Buffer }> {
   const tools = await resolveSigExternalTools();
   if (!tools.dwg2dxf && !tools.odaConverter && !tools.ogr2ogr) {
     throw new Error(
@@ -612,21 +606,10 @@ export async function convertDwgWithServerTools(
     const dxfPath = path.join(tmpDir, 'converted.dxf');
     await fsp.writeFile(dwgPath, dwgBuffer);
 
-    const handleDxfBuffer = async (dxfBuf: Buffer): Promise<{ layers?: GdalExtractedLayer[]; dxfText?: string }> => {
-      if (tools.ogr2ogr) {
-        try {
-          const layers = await convertVectorWithGdal({
-            files: [{ relativePath: 'converted.dxf', buffer: dxfBuf }],
-            entryRelativePath: 'converted.dxf',
-            defaultLayerName,
-            assumeNoNativeCrs: true,
-          });
-          if (layers.length > 0) return { layers };
-        } catch {
-          // Fallback sur le parseur DXF natif ci-dessous
-        }
-      }
-      return { dxfText: dxfBuf.toString('utf8') };
+    const handleDxfBuffer = async (dxfBuf: Buffer): Promise<{ layers?: GdalExtractedLayer[]; dxfText?: string; dxfBuffer?: Buffer }> => {
+      // Retourner d'abord le texte DXF en mémoire : parseDxfText côté Node est ~20x plus rapide que
+      // de relancer ogrinfo + ogr2ogr sur disque. sigFileParser bascule sur GDAL uniquement si 0 entité.
+      return { dxfText: dxfBuf.toString('utf8'), dxfBuffer: dxfBuf };
     };
 
     // Voie 1 : LibreDWG (dwg2dxf) -> DXF (compatible toutes versions 0.10+)
