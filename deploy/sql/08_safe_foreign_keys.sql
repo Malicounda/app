@@ -20,6 +20,8 @@ CREATE OR REPLACE FUNCTION pg_temp.add_safe_fk(
   p_conname TEXT,
   p_on_delete TEXT
 ) RETURNS VOID AS $$
+DECLARE
+  v_orphan_count BIGINT;
 BEGIN
   IF EXISTS (
     SELECT 1 FROM information_schema.columns
@@ -27,17 +29,34 @@ BEGIN
   ) AND EXISTS (
     SELECT 1 FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = p_ref_table AND column_name = p_ref_col
-  ) AND NOT EXISTS (
-    SELECT 1 FROM pg_constraint WHERE conname = p_conname
   ) THEN
-    EXECUTE format(
-      'ALTER TABLE public.%I ADD CONSTRAINT %I FOREIGN KEY (%I) REFERENCES public.%I(%I) ON DELETE %s NOT VALID',
-      p_table, p_conname, p_col, p_ref_table, p_ref_col, p_on_delete
-    );
-    EXECUTE format(
-      'ALTER TABLE public.%I VALIDATE CONSTRAINT %I',
-      p_table, p_conname
-    );
+    IF NOT EXISTS (
+      SELECT 1 FROM pg_constraint WHERE conname = p_conname
+    ) THEN
+      EXECUTE format(
+        'ALTER TABLE public.%I ADD CONSTRAINT %I FOREIGN KEY (%I) REFERENCES public.%I(%I) ON DELETE %s NOT VALID',
+        p_table, p_conname, p_col, p_ref_table, p_ref_col, p_on_delete
+      );
+    END IF;
+
+    IF EXISTS (
+      SELECT 1 FROM pg_constraint WHERE conname = p_conname AND NOT convalidated
+    ) THEN
+      EXECUTE format(
+        'SELECT COUNT(*) FROM public.%I t WHERE t.%I IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.%I r WHERE r.%I = t.%I)',
+        p_table, p_col, p_ref_table, p_ref_col, p_col
+      ) INTO v_orphan_count;
+
+      IF v_orphan_count = 0 THEN
+        EXECUTE format(
+          'ALTER TABLE public.%I VALIDATE CONSTRAINT %I',
+          p_table, p_conname
+        );
+        RAISE NOTICE 'FK % validee (0 orphelin).', p_conname;
+      ELSE
+        RAISE NOTICE 'FK % conservee NOT VALID (% orphelin(s) historique(s), nouvelles ecritures protegees).', p_conname, v_orphan_count;
+      END IF;
+    END IF;
   END IF;
 END;
 $$ LANGUAGE plpgsql;
