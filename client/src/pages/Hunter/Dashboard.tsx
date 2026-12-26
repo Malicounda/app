@@ -1164,11 +1164,11 @@ export default function HunterDashboard() {
                         </div>
                       </motion.button>
 
-                      {/* Nouveau prélèvement */}
+                      {/* Prélèvement -> liste Mes Activités */}
                       <motion.button
                         whileTap={canAccessReports ? { scale: 0.95 } : {}}
                         onClick={() => {
-                          if (canAccessReports) setLocation('/hunting-reports');
+                          if (canAccessReports) setLocation('/hunting-activities');
                         }}
                         className={`group relative flex flex-col items-center justify-center gap-2 rounded-2xl bg-transparent p-2 text-center transition-transform duration-200 ${
                           canAccessReports

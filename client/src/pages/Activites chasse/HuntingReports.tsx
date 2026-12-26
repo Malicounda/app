@@ -1319,7 +1319,9 @@ export default function HuntingReports() {
                 style={{ color: carnetDesign.titleColor }}
               >
                 <FileText className="h-4 w-4" />
-                Mes Activités
+                <span>
+                  Mes Activités{carnetOffline.pendingCount > 0 ? ` (${carnetOffline.pendingCount})` : ''}
+                </span>
               </TabsTrigger>
             </TabsList>
           </Tabs>
@@ -1505,20 +1507,9 @@ export default function HuntingReports() {
           </div>
         ) : (
           <div className="bg-emerald-50/70 rounded-lg shadow-xl p-3 sm:p-4 md:p-8 relative flex-1 flex flex-col min-h-0">
-            <div className="flex flex-wrap items-center justify-between mb-4 sm:mb-5 gap-2 shrink-0">
+            <div className="flex flex-wrap items-center justify-start mb-4 sm:mb-5 gap-2 shrink-0">
               <Button variant="ghost" onClick={() => setShowForm(false)} className="bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs sm:text-sm rounded-xl whitespace-nowrap shrink-0">
                 <ArrowLeft className="mr-1.5 h-3.5 w-3.5 sm:h-4 sm:w-4" />Retour au carnet
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setLocation('/hunting-activities')}
-                className="bg-white border-amber-300 text-amber-900 hover:bg-amber-100 text-xs whitespace-nowrap shrink-0"
-              >
-                <FileText className="mr-1.5 h-3.5 w-3.5" />
-                Mes Prélèvements
-                {carnetOffline.pendingCount > 0 ? ` (${carnetOffline.pendingCount})` : ''}
               </Button>
             </div>
             <CitesMobileScrollArea

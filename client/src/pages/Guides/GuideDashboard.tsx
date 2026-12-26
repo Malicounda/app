@@ -304,7 +304,7 @@ export default function GuideDashboard() {
                 {/* Prélèvement */}
                 <motion.button
                   whileTap={{ scale: 0.95 }}
-                  onClick={() => setLocation('/hunting-reports')}
+                  onClick={() => setLocation('/hunting-activities')}
                   className="group relative flex flex-col items-center justify-center gap-1.5 sm:gap-2 rounded-2xl bg-transparent p-1.5 sm:p-2 text-center transition-transform hover:scale-[1.03] active:scale-95"
                 >
                   <div className="h-[72px] w-[72px] sm:h-24 sm:w-24 flex items-center justify-center shrink-0">

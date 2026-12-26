@@ -594,7 +594,9 @@ export default function HuntingActivities() {
                   }}
                 >
                   <FileText className="h-4 w-4" />
-                  Mes Activités
+                  <span>
+                    Mes Activités{carnetOffline.pendingCount > 0 ? ` (${carnetOffline.pendingCount})` : ''}
+                  </span>
                 </TabsTrigger>
               </TabsList>
             </Tabs>
