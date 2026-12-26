@@ -49,6 +49,8 @@ server {
     add_header X-Content-Type-Options "nosniff" always;
     add_header X-Frame-Options "SAMEORIGIN" always;
     add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    # CSP progressive en mode Report-Only (observation sans blocage des tuiles SIG, Web, Desktop et APK Capacitor)
+    add_header Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://fonts.googleapis.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https: http:; connect-src 'self' https: wss: ws: capacitor: scodi:; worker-src 'self' blob:; media-src 'self' data: blob: https:; frame-src 'self' blob: https:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self'" always;
 
     # Taille max des requêtes (uploads/chunks/shapefiles)
     client_max_body_size 50M;

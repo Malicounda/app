@@ -9,10 +9,10 @@ import { ensureCitesTables } from '../lib/citesBootstrap.js';
 
 let visibilityColumnPromise: Promise<void> | null = null;
 let exportRulesTablePromise: Promise<void> | null = null;
-const visibleActiveDomainesCache = new TtlCache<number>(30_000, 4);
+const visibleActiveDomainesCache = new TtlCache<number>(30_000, 4, 'visible_active_domaines');
 const domainChannelPolicyCache = new TtlCache<
   { allowed: boolean; reason?: 'DOMAIN_INACTIVE' | 'CHANNEL_DISABLED'; domaineName?: string }
->(15_000, 64);
+>(15_000, 64, 'domain_channel_policy');
 
 function clearDomainesPolicyCaches(): void {
   visibleActiveDomainesCache.clear();

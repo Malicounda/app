@@ -17,8 +17,8 @@ type GeomSourceMeta = {
   geomSourceType: string | null;
 };
 
-const protectedZonesGeoJsonCache = new TtlCache<{ type: 'FeatureCollection'; features: any[] }>(2 * 60 * 1000, 64);
-const protectedZonesCountsCache = new TtlCache<Record<string, number>>(2 * 60 * 1000, 8);
+const protectedZonesGeoJsonCache = new TtlCache<{ type: 'FeatureCollection'; features: any[] }>(2 * 60 * 1000, 64, 'protected_zones_geojson');
+const protectedZonesCountsCache = new TtlCache<Record<string, number>>(2 * 60 * 1000, 8, 'protected_zones_counts');
 const protectedZonesSchemaMetaCache = new TtlCache<GeomSourceMeta>(10 * 60 * 1000, 4);
 
 export function invalidateProtectedZonesCache(): void {

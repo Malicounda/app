@@ -5,7 +5,7 @@ import { TtlCache } from '../lib/ttlCache.js';
 
 // Cache GeoJSON pré-sérialisé (Buffer UTF-8, TTL 2 min, borné à 64 entrées) :
 // évite de relancer ST_AsGeoJSON + JSON.parse/stringify (~1 Mo) sur chaque chargement carte.
-const geoLayersCache = new TtlCache<Buffer>(2 * 60_000, 64);
+const geoLayersCache = new TtlCache<Buffer>(2 * 60_000, 64, 'geo_layers');
 
 export function invalidateGeoLayersCache(): void {
   geoLayersCache.clear();

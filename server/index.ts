@@ -47,6 +47,7 @@ import {
   createSessionStore,
   pingRedis,
 } from './lib/redisClient.js';
+import { closeTtlCachePubSub, initTtlCachePubSub } from './lib/ttlCache.js';
 import { isObjectStorageConfigured } from './lib/objectStorage.js';
 import { closeBackgroundQueues } from './lib/jobQueue.js';
 import { handleMetricsRequest, metricsMiddleware } from './lib/metrics.js';
@@ -106,6 +107,28 @@ app.use(
     referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
   })
 );
+
+// CSP progressive en mode Report-Only (observation sans blocage des tuiles SIG, Web, Desktop et APK Capacitor)
+const SCODI_CSP_REPORT_ONLY = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://fonts.googleapis.com",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' data: https://fonts.gstatic.com",
+  "img-src 'self' data: blob: https: http:",
+  "connect-src 'self' https: wss: ws: capacitor: scodi:",
+  "worker-src 'self' blob:",
+  "media-src 'self' data: blob: https:",
+  "frame-src 'self' blob: https:",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "frame-ancestors 'self'",
+  "form-action 'self'",
+].join('; ');
+
+app.use((_req, res, next) => {
+  res.setHeader('Content-Security-Policy-Report-Only', SCODI_CSP_REPORT_ONLY);
+  next();
+});
 
 // Appliquer le correctif global d'encodage (fichiers Multer et headers de téléchargement)
 app.use(globalEncodingFixer);
@@ -826,6 +849,7 @@ const startServer = async (): Promise<HttpServer> => {
       log(`🌍 Environnement: ${process.env.NODE_ENV || 'development'}`, 'server');
       startSecurityMonitorTimers();
       startVpsSnapshotScheduler();
+      initTtlCachePubSub();
 
       // Démarrer le cron job pour l'auto-validation des déclarations (verrou distribué Redis anti-doublon)
       // Exécuter toutes les 30 minutes (désactivable sur instances secondaires via ENABLE_CRON=false)
@@ -927,9 +951,10 @@ const startServer = async (): Promise<HttpServer> => {
       server.close(async () => {
         log('✅ Serveur arrêté', 'server');
 
-        // Fermer proprement les files BullMQ, Redis et la base de données
+        // Fermer proprement les files BullMQ, Pub/Sub cache, Redis et la base de données
         try {
           await closeBackgroundQueues();
+          await closeTtlCachePubSub();
           await closeRedisConnections();
           if (typeof (storage as any).shutdown === 'function') {
             await (storage as any).shutdown();
