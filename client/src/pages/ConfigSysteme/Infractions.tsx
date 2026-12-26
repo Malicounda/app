@@ -42,7 +42,7 @@ import {
   ZoomOut
 } from 'lucide-react';
 import proj4 from 'proj4';
-import { useCallback, useEffect, useId, useMemo, useState, type KeyboardEvent } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Cell, Pie, PieChart, Label as PieLabel, ResponsiveContainer, Sector, Tooltip } from 'recharts';
 import { useLocation } from 'wouter';
 import { compressImageFileToWebp, isImageUploadFile } from '@/lib/imageCompression';
@@ -239,6 +239,7 @@ export default function Infractions() {
   const [selectedCodeDocUrl, setSelectedCodeDocUrl] = useState<string>('');
   const [loadingCodeDoc, setLoadingCodeDoc] = useState(false);
   const [codeDocLoadError, setCodeDocLoadError] = useState<string | null>(null);
+  const codeDocBlobCacheRef = useRef<Map<number, string>>(new Map());
   const [uploadingCodeDoc, setUploadingCodeDoc] = useState(false);
   const [codeDocZoom, setCodeDocZoom] = useState(100);
   const [showCodeDocList, setShowCodeDocList] = useState(true);
@@ -412,15 +413,23 @@ export default function Infractions() {
 
   const filteredCodeDocuments = useMemo(() => codeDocuments, [codeDocuments]);
 
-  // Charger le document sélectionné en Blob authentifié (fiable Web, Desktop & Mobile pour PDF/images)
+  // Charger le document sélectionné en Blob authentifié (avec cache mémoire de session pour ouverture instantanée)
   useEffect(() => {
     let cancelled = false;
-    let revoked: string | null = null;
     const load = async () => {
       try {
         setCodeDocZoom(100);
-        if (!selectedCodeDocument?.id) {
+        const docId = Number(selectedCodeDocument?.id);
+        if (!docId || !Number.isFinite(docId)) {
           setSelectedCodeDocUrl('');
+          setCodeDocLoadError(null);
+          setLoadingCodeDoc(false);
+          return;
+        }
+
+        const cachedUrl = codeDocBlobCacheRef.current.get(docId);
+        if (cachedUrl) {
+          setSelectedCodeDocUrl(cachedUrl);
           setCodeDocLoadError(null);
           setLoadingCodeDoc(false);
           return;
@@ -430,14 +439,7 @@ export default function Infractions() {
         setCodeDocLoadError(null);
 
         const resp = await authenticatedFetch(
-          `/api/infractions/codes/documents/${selectedCodeDocument.id}/file`,
-          {
-            cache: 'no-store',
-            headers: {
-              'Cache-Control': 'no-cache',
-              Pragma: 'no-cache',
-            },
-          }
+          `/api/infractions/codes/documents/${docId}/file`
         );
         if (cancelled) return;
         if (!resp.ok) {
@@ -464,13 +466,27 @@ export default function Infractions() {
             ? new Blob([rawBlob], { type: expectedMime })
             : rawBlob;
         const obj = URL.createObjectURL(typedBlob);
-        revoked = obj;
+        if (codeDocBlobCacheRef.current.size >= 15) {
+          const oldestId = codeDocBlobCacheRef.current.keys().next().value;
+          if (oldestId !== undefined) {
+            const oldUrl = codeDocBlobCacheRef.current.get(oldestId);
+            codeDocBlobCacheRef.current.delete(oldestId);
+            if (oldUrl) {
+              try { URL.revokeObjectURL(oldUrl); } catch {}
+            }
+          }
+        }
+        codeDocBlobCacheRef.current.set(docId, obj);
         setSelectedCodeDocUrl(obj);
         setCodeDocLoadError(null);
-      } catch {
+      } catch (err: any) {
         if (cancelled) return;
         setSelectedCodeDocUrl('');
-        setCodeDocLoadError("Erreur réseau lors du chargement du document.");
+        setCodeDocLoadError(
+          err?.name === 'AbortError'
+            ? "Le chargement du document a dépassé le délai imparti. Réessayez ou téléchargez le fichier."
+            : "Erreur réseau lors du chargement du document."
+        );
       } finally {
         if (!cancelled) setLoadingCodeDoc(false);
       }
@@ -478,11 +494,18 @@ export default function Infractions() {
     load();
     return () => {
       cancelled = true;
-      if (revoked) {
-        try { URL.revokeObjectURL(revoked); } catch {}
-      }
     };
   }, [selectedCodeDocument]);
+
+  useEffect(() => {
+    const cacheMap = codeDocBlobCacheRef.current;
+    return () => {
+      cacheMap.forEach((url) => {
+        try { URL.revokeObjectURL(url); } catch {}
+      });
+      cacheMap.clear();
+    };
+  }, []);
 
   const handleUploadDocumentsForCode = async (codeId: number, filesList: FileList | null) => {
     if (!filesList || filesList.length === 0 || uploadingCodeDoc) return;
@@ -522,6 +545,11 @@ export default function Infractions() {
       if (!resp.ok) {
         toast({ title: 'Erreur', description: resp.error || 'Suppression impossible.', variant: 'destructive' });
         return;
+      }
+      const deletedCachedUrl = codeDocBlobCacheRef.current.get(docId);
+      if (deletedCachedUrl) {
+        codeDocBlobCacheRef.current.delete(docId);
+        try { URL.revokeObjectURL(deletedCachedUrl); } catch {}
       }
       const reload = await apiRequest<any>('GET', `/api/infractions/codes/${codeId}/documents`);
       const docs = Array.isArray(reload?.data) ? reload.data : [];

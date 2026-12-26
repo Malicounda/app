@@ -1869,7 +1869,8 @@ export function createOfflineFetch() {
     const method = (init?.method || 'GET').toUpperCase();
     const isApiRequest = url.includes('/api/');
     const isAuthRequest = /\/api(?:\/v1)?\/auth\//.test(url);
-    const isSigWorkbenchRequest = url.includes('/api/sig-workbench/');
+    const isSigWorkbenchRequest = /\/api(?:\/v1)?\/sig-workbench\//.test(url);
+    const isCodeDocumentRequest = /\/api(?:\/v1)?\/infractions\/codes\/documents\/[^/]+\/file/.test(url);
     const isSuperadminRequest = /\/api(?:\/v1)?\/superadmin\//.test(url);
     const isSuperadminDbRequest = /\/api(?:\/v1)?\/superadmin\/database\//.test(url);
 
@@ -1890,7 +1891,7 @@ export function createOfflineFetch() {
         const controller = new AbortController();
         const timeoutMs =
           method === 'GET'
-            ? (isSuperadminDbRequest ? 25_000 : API_GET_TIMEOUT_MS)
+            ? (isCodeDocumentRequest ? 60_000 : isSuperadminDbRequest ? 25_000 : API_GET_TIMEOUT_MS)
             : isSigWorkbenchRequest
               ? 90_000
               : API_TIMEOUT_MS;

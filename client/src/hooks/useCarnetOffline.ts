@@ -269,8 +269,12 @@ export function useCarnetOffline() {
     };
     const onSocketCarnetUpdated = (event: Event) => {
       const detail = (event as CustomEvent)?.detail;
-      // Sur suppression, forcer un bootstrap léger complet pour purger le snapshot IndexedDB
-      const forceFull = detail?.action === 'deleted';
+      // Sur suppression, modification ou validation (ex: photo changée), forcer un bootstrap complet
+      // car le delta ?since= se base sur created_at qui reste inchangé lors d'une mise à jour.
+      const forceFull =
+        detail?.action === 'deleted' ||
+        detail?.action === 'updated' ||
+        detail?.action === 'approved';
       void refreshCarnet(forceFull);
     };
     const onManualRefresh = () => {

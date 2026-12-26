@@ -23,6 +23,13 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -36,6 +43,7 @@ import { compressImageFileToWebp } from "@/lib/imageCompression";
 import { apiRequest } from "@/lib/queryClient";
 import { resolveApiUrl } from "@/utils/environment";
 import { exportArrayToCsv } from "@/utils/export";
+import { getMessagingDomaineIdForHook } from "@/utils/messagingDomain";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -52,6 +60,7 @@ import {
   MessageCircle,
   MessageSquare,
   Minimize2,
+  MoreVertical,
   Search,
   Send,
   Table2,
@@ -65,6 +74,8 @@ export interface PrelevementRecord {
   id: number;
   recordSource: "activity" | "declaration";
   activityNumber?: string | null;
+  hunterSequenceNumber?: number | null;
+  guideSequenceNumber?: number | null;
   hunterId?: number | null;
   hunterUserId?: number | null;
   hunterName: string;
@@ -175,6 +186,7 @@ export default function HuntersPrelevementsModal({
   const [messageTarget, setMessageTarget] = useState<"hunter" | "guide" | "both">("hunter");
   const [messageSubject, setMessageSubject] = useState("");
   const [messageBody, setMessageBody] = useState("");
+  const [messageManuallyEdited, setMessageManuallyEdited] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(true);
   const [viewingMotifItem, setViewingMotifItem] = useState<PrelevementRecord | null>(null);
   const [workspaceBounds, setWorkspaceBounds] = useState<{
@@ -432,19 +444,60 @@ export default function HuntersPrelevementsModal({
     });
   };
 
+  const buildPrelevementMessageDraft = (
+    item: PrelevementRecord,
+    target: "hunter" | "guide" | "both"
+  ): { subject: string; body: string } => {
+    const prefix = item.status === "rejected" ? "[Rejet prélèvement]" : "[Prélèvement]";
+    const hunterNum = item.hunterSequenceNumber;
+    const guideNum = item.guideSequenceNumber;
+    const numLabelForTarget =
+      target === "guide"
+        ? guideNum != null
+          ? `N° ${guideNum}`
+          : hunterNum != null
+          ? `N° ${hunterNum}`
+          : ""
+        : target === "both"
+        ? hunterNum != null && guideNum != null && hunterNum !== guideNum
+          ? `N° ${hunterNum} (liste chasseur) / N° ${guideNum} (liste guide)`
+          : hunterNum != null
+          ? `N° ${hunterNum}`
+          : guideNum != null
+          ? `N° ${guideNum}`
+          : ""
+        : hunterNum != null
+        ? `N° ${hunterNum}`
+        : guideNum != null
+        ? `N° ${guideNum}`
+        : "";
+    const numSuffix = numLabelForTarget ? ` ${numLabelForTarget} -` : "";
+    const greeting =
+      target === "guide"
+        ? `Bonjour ${item.declaredByName},`
+        : target === "both"
+        ? `Bonjour ${item.hunterName} et ${item.declaredByName},`
+        : `Bonjour ${item.hunterName},`;
+    const listHint = numLabelForTarget ? `${numLabelForTarget} dans votre liste des prélèvements, ` : "";
+    const motifLine = item.reviewNotes ? `\nMotif indiqué : "${item.reviewNotes}".` : "";
+    const subject = `${prefix}${numSuffix} ${item.speciesName} - Permis ${item.permitNumber}`;
+    const body =
+      item.status === "rejected"
+        ? `${greeting}\nSuite au rejet de la déclaration (${listHint}${item.quantity} × ${item.speciesName}, permis ${item.permitNumber}), merci de nous préciser la situation et de nous transmettre si nécessaire la photo ou les informations exactes afin de régulariser le carnet.${motifLine}`
+        : `${greeting}\nConcernant le prélèvement déclaré (${listHint}${item.quantity} × ${item.speciesName}, permis ${item.permitNumber}), merci de nous confirmer les informations correspondantes.`;
+    return { subject, body };
+  };
+
   const openMessageDialog = (item: PrelevementRecord) => {
     setMessagingItem(item);
     const hasHunter = Boolean(item.hunterUserId);
     const hasGuide = Boolean(item.guideUserId);
-    setMessageTarget(hasHunter ? "hunter" : hasGuide ? "guide" : "hunter");
-    const prefix = item.status === "rejected" ? "[Rejet prélèvement]" : "[Prélèvement]";
-    setMessageSubject(`${prefix} ${item.speciesName} - Permis ${item.permitNumber}`);
-    const motifLine = item.reviewNotes ? `\nMotif indiqué : "${item.reviewNotes}".` : "";
-    setMessageBody(
-      item.status === "rejected"
-        ? `Bonjour ${item.hunterName},\nSuite au rejet de la déclaration (${item.quantity} × ${item.speciesName}, permis ${item.permitNumber}), merci de nous préciser la situation et de nous transmettre si nécessaire la photo ou les informations exactes afin de régulariser votre carnet.${motifLine}`
-        : `Bonjour ${item.hunterName},\nConcernant le prélèvement déclaré (${item.quantity} × ${item.speciesName}, permis ${item.permitNumber}), merci de nous confirmer les informations correspondantes.`
-    );
+    const initialTarget: "hunter" | "guide" | "both" = hasHunter ? "hunter" : hasGuide ? "guide" : "hunter";
+    setMessageTarget(initialTarget);
+    setMessageManuallyEdited(false);
+    const draft = buildPrelevementMessageDraft(item, initialTarget);
+    setMessageSubject(draft.subject);
+    setMessageBody(draft.body);
   };
 
   const handleEditPhotoSelect = async (file?: File | null) => {
@@ -515,6 +568,7 @@ export default function HuntersPrelevementsModal({
       setEditingItem(null);
       setFailedThumbKeys({});
       queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
       if (hId) {
         queryClient.invalidateQueries({ queryKey: [`/api/hunting-activities/hunter/${hId}`] });
@@ -573,6 +627,8 @@ export default function HuntersPrelevementsModal({
       if (uniqueIds.length === 0) {
         throw new Error("Aucun compte utilisateur trouvé pour ce destinataire.");
       }
+      const rawDomaineId = getMessagingDomaineIdForHook();
+      const resolvedDomaineId = rawDomaineId === "null" ? 1 : rawDomaineId;
       return apiRequest({
         url: "/api/messages",
         method: "POST",
@@ -580,6 +636,7 @@ export default function HuntersPrelevementsModal({
           recipientIds: uniqueIds,
           subject: messageSubject.trim() || `Prélèvement ${messagingItem.speciesName}`,
           content: messageBody.trim(),
+          domaineId: resolvedDomaineId,
           domaine: "CHASSE",
         },
       });
@@ -592,6 +649,8 @@ export default function HuntersPrelevementsModal({
       setMessagingItem(null);
       setMessageSubject("");
       setMessageBody("");
+      setMessageManuallyEdited(false);
+      queryClient.invalidateQueries({ queryKey: ["messages-unread-count"] });
     },
     onError: (err: any) => {
       toast({
@@ -632,6 +691,8 @@ export default function HuntersPrelevementsModal({
   const handleExportExcel = () => {
     const header = [
       "N° Permis",
+      "N° Chasseur",
+      "N° Guide",
       "Chasseur",
       "Déclaré par",
       "Espèce",
@@ -650,6 +711,8 @@ export default function HuntersPrelevementsModal({
     ];
     const rows = filteredItems.map((r) => [
       r.permitNumber,
+      r.hunterSequenceNumber != null ? String(r.hunterSequenceNumber) : "",
+      r.guideSequenceNumber != null ? String(r.guideSequenceNumber) : "",
       r.hunterName,
       `${r.declaredByRole === "guide" ? "Guide" : "Chasseur"} (${r.declaredByName})`,
       r.speciesName,
@@ -920,6 +983,7 @@ export default function HuntersPrelevementsModal({
                               <th className="py-2 px-2 text-left border-r border-slate-200/80">Lieu et Zone</th>
                               <th className="py-2 px-2 text-left border-r border-slate-200/80">GPS</th>
                               <th className="py-2 px-2 text-left border-r border-slate-200/80 whitespace-nowrap">Statut</th>
+                              <th className="py-2 px-2 text-center border-r border-slate-200/80 whitespace-nowrap">N°</th>
                               <th className="py-2 px-2 text-right whitespace-nowrap">Actions</th>
                             </tr>
                           </thead>
@@ -1056,6 +1120,47 @@ export default function HuntersPrelevementsModal({
                                       )}
                                     </div>
                                   </td>
+                                  <td className="py-2 px-2 border-r border-slate-100 text-center align-middle whitespace-nowrap">
+                                    {(() => {
+                                      const primaryNum =
+                                        row.declaredByRole === "guide"
+                                          ? row.guideSequenceNumber ?? row.hunterSequenceNumber ?? null
+                                          : row.hunterSequenceNumber ?? row.guideSequenceNumber ?? null;
+                                      const hasDistinctNums =
+                                        row.declaredByRole === "guide" &&
+                                        row.hunterSequenceNumber != null &&
+                                        row.guideSequenceNumber != null &&
+                                        row.hunterSequenceNumber !== row.guideSequenceNumber;
+                                      if (primaryNum == null) {
+                                        return <span className="text-slate-400">-</span>;
+                                      }
+                                      const titleText =
+                                        row.declaredByRole === "guide"
+                                          ? hasDistinctNums
+                                            ? `N° ${row.guideSequenceNumber} chez le guide / N° ${row.hunterSequenceNumber} chez le chasseur`
+                                            : `N° ${primaryNum} dans la liste du déclarant (guide et chasseur)`
+                                          : `N° ${primaryNum} dans la liste des prélèvements du chasseur`;
+                                      return (
+                                        <div className="inline-flex flex-col items-center leading-tight" title={titleText}>
+                                          <Badge
+                                            variant="outline"
+                                            className={`text-[11px] font-bold tabular-nums px-1.5 py-0 ${
+                                              row.declaredByRole === "guide"
+                                                ? "bg-blue-50 text-blue-800 border-blue-200"
+                                                : "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                            }`}
+                                          >
+                                            {primaryNum}
+                                          </Badge>
+                                          {hasDistinctNums && (
+                                            <span className="text-[9px] text-slate-500 tabular-nums mt-0.5">
+                                              C:{row.hunterSequenceNumber}
+                                            </span>
+                                          )}
+                                        </div>
+                                      );
+                                    })()}
+                                  </td>
                                   <td className="py-2 px-2 align-middle">
                                     <div className="flex items-center justify-end gap-1 flex-nowrap">
                                       {canAgentValidate && (
@@ -1078,34 +1183,44 @@ export default function HuntersPrelevementsModal({
                                           type="button"
                                           variant="outline"
                                           size="sm"
-                                          className="h-7 px-2 text-xs border-blue-200 text-blue-700 hover:bg-blue-50 hover:text-blue-800 whitespace-nowrap shrink-0"
+                                          className="h-7 w-7 p-0 text-xs border-blue-200 text-blue-700 hover:bg-blue-50 hover:text-blue-800 shrink-0"
                                           title="Envoyer un message au chasseur / guide"
                                           onClick={() => openMessageDialog(row)}
                                         >
                                           <MessageSquare className="h-3.5 w-3.5" />
                                         </Button>
                                       )}
-                                      <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="sm"
-                                        className="h-7 px-2 text-xs gap-1 whitespace-nowrap shrink-0"
-                                        title="Corriger ce prélèvement"
-                                        onClick={() => openEditDialog(row)}
-                                      >
-                                        <Edit className="h-3.5 w-3.5" />
-                                        <span>Modifier</span>
-                                      </Button>
-                                      <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="sm"
-                                        className="h-7 px-2 text-xs border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 whitespace-nowrap shrink-0"
-                                        title="Supprimer définitivement ce prélèvement"
-                                        onClick={() => setDeletingItem(row)}
-                                      >
-                                        <Trash2 className="h-3.5 w-3.5" />
-                                      </Button>
+                                      <DropdownMenu>
+                                        <DropdownMenuTrigger asChild>
+                                          <Button
+                                            type="button"
+                                            variant="outline"
+                                            size="sm"
+                                            className="h-7 w-7 p-0 border-slate-200 text-slate-700 hover:bg-slate-100 shrink-0"
+                                            title="Plus d'actions"
+                                            aria-label="Plus d'actions"
+                                          >
+                                            <MoreVertical className="h-3.5 w-3.5" />
+                                          </Button>
+                                        </DropdownMenuTrigger>
+                                        <DropdownMenuContent align="end" className="z-[10050] min-w-[148px]">
+                                          <DropdownMenuItem
+                                            onClick={() => openEditDialog(row)}
+                                            className="gap-2 text-xs cursor-pointer"
+                                          >
+                                            <Edit className="h-3.5 w-3.5 text-slate-600" />
+                                            <span>Modifier</span>
+                                          </DropdownMenuItem>
+                                          <DropdownMenuSeparator />
+                                          <DropdownMenuItem
+                                            onClick={() => setDeletingItem(row)}
+                                            className="gap-2 text-xs text-red-600 focus:text-red-700 focus:bg-red-50 cursor-pointer"
+                                          >
+                                            <Trash2 className="h-3.5 w-3.5" />
+                                            <span>Supprimer</span>
+                                          </DropdownMenuItem>
+                                        </DropdownMenuContent>
+                                      </DropdownMenu>
                                     </div>
                                   </td>
                                 </tr>
@@ -1438,17 +1553,31 @@ export default function HuntersPrelevementsModal({
               <Label className="text-xs">Destinataire</Label>
               <Select
                 value={messageTarget}
-                onValueChange={(v) => setMessageTarget(v as "hunter" | "guide" | "both")}
+                onValueChange={(v) => {
+                  const next = v as "hunter" | "guide" | "both";
+                  setMessageTarget(next);
+                  if (messagingItem && !messageManuallyEdited) {
+                    const draft = buildPrelevementMessageDraft(messagingItem, next);
+                    setMessageSubject(draft.subject);
+                    setMessageBody(draft.body);
+                  }
+                }}
               >
                 <SelectTrigger className="h-9 text-xs bg-white">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent className="z-[10050]">
                   {messagingItem?.hunterUserId && (
-                    <SelectItem value="hunter">Chasseur ({messagingItem.hunterName})</SelectItem>
+                    <SelectItem value="hunter">
+                      Chasseur ({messagingItem.hunterName}
+                      {messagingItem.hunterSequenceNumber != null ? ` - N° ${messagingItem.hunterSequenceNumber}` : ""})
+                    </SelectItem>
                   )}
                   {messagingItem?.guideUserId && (
-                    <SelectItem value="guide">Guide ({messagingItem.declaredByName})</SelectItem>
+                    <SelectItem value="guide">
+                      Guide ({messagingItem.declaredByName}
+                      {messagingItem.guideSequenceNumber != null ? ` - N° ${messagingItem.guideSequenceNumber}` : ""})
+                    </SelectItem>
                   )}
                   {messagingItem?.hunterUserId && messagingItem?.guideUserId && (
                     <SelectItem value="both">Chasseur et Guide</SelectItem>
@@ -1461,7 +1590,10 @@ export default function HuntersPrelevementsModal({
               <Label className="text-xs">Objet</Label>
               <Input
                 value={messageSubject}
-                onChange={(e) => setMessageSubject(e.target.value)}
+                onChange={(e) => {
+                  setMessageSubject(e.target.value);
+                  setMessageManuallyEdited(true);
+                }}
                 className="h-9 text-xs"
                 placeholder="Objet du message"
               />
@@ -1471,7 +1603,10 @@ export default function HuntersPrelevementsModal({
               <Label className="text-xs">Message *</Label>
               <Textarea
                 value={messageBody}
-                onChange={(e) => setMessageBody(e.target.value)}
+                onChange={(e) => {
+                  setMessageBody(e.target.value);
+                  setMessageManuallyEdited(true);
+                }}
                 rows={4}
                 className="text-xs resize-none"
                 placeholder="Demandez une précision, une photo ou une confirmation..."

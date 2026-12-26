@@ -665,7 +665,7 @@ export const serveCodeDocument = async (req: Request, res: Response) => {
     const effectiveMime =
       doc.mime || (/\.pdf$/i.test(safeFilename) ? 'application/pdf' : null);
 
-    const applyHeaders = () => {
+    const applyHeaders = (etag?: string) => {
       if (effectiveMime) {
         res.type(effectiveMime);
       }
@@ -678,21 +678,57 @@ export const serveCodeDocument = async (req: Request, res: Response) => {
         `${disposition}; filename="${asciiFilename}"; filename*=UTF-8''${encodeURIComponent(safeFilename)}`
       );
       res.setHeader('X-Frame-Options', 'SAMEORIGIN');
-      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Cache-Control', 'private, max-age=3600');
+      if (etag) {
+        res.setHeader('ETag', etag);
+      }
+    };
+
+    const sendBufferWithRange = (buffer: Buffer, etag: string) => {
+      applyHeaders(etag);
+      const ifNoneMatch = req.headers['if-none-match'];
+      if (ifNoneMatch && String(ifNoneMatch).trim() === etag) {
+        return res.status(304).end();
+      }
+      const totalLength = buffer.length;
+      const rangeHeader = req.headers.range;
+      if (typeof rangeHeader === 'string' && /^bytes=/i.test(rangeHeader)) {
+        const match = rangeHeader.match(/^bytes=(\d*)-(\d*)$/i);
+        if (match) {
+          const start = match[1] ? Number(match[1]) : 0;
+          const end = match[2] ? Math.min(Number(match[2]), totalLength - 1) : totalLength - 1;
+          if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && start <= end && start < totalLength) {
+            const chunk = buffer.subarray(start, end + 1);
+            res.status(206);
+            res.setHeader('Content-Range', `bytes ${start}-${end}/${totalLength}`);
+            res.setHeader('Content-Length', String(chunk.length));
+            return res.send(chunk);
+          }
+        }
+      }
+      res.setHeader('Content-Length', String(totalLength));
+      return res.send(buffer);
     };
 
     if (doc.file_data) {
       const buffer = await resolveStoredBinary(doc.file_data);
       if (buffer && buffer.length > 0) {
-        applyHeaders();
-        return res.send(buffer);
+        const etag = `"code-doc-${docId}-${buffer.length}"`;
+        return sendBufferWithRange(buffer, etag);
       }
     }
 
     if (doc.storage_path && !String(doc.storage_path).startsWith('s3://') && !String(doc.storage_path).startsWith('pg-inline/')) {
       const fullPath = resolveStoredPath(doc.storage_path);
       if (fs.existsSync(fullPath)) {
-        applyHeaders();
+        const stat = fs.statSync(fullPath);
+        const etag = `"code-doc-file-${docId}-${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+        applyHeaders(etag);
+        const ifNoneMatch = req.headers['if-none-match'];
+        if (ifNoneMatch && String(ifNoneMatch).trim() === etag) {
+          return res.status(304).end();
+        }
         return res.sendFile(fullPath);
       }
     }

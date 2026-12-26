@@ -182,14 +182,55 @@ async function computeMetricsFromGeoJson(geojsonStr: string): Promise<{
   perimeterKm: number;
   featureCount: number;
 }> {
+  let hasAnyInSenegal = false;
+  let fallbackCount = 0;
+  try {
+    const parsed = JSON.parse(geojsonStr);
+    const feats = Array.isArray(parsed?.features) ? parsed.features : [];
+    fallbackCount = feats.length;
+    const scanCoords = (c: any): void => {
+      if (hasAnyInSenegal || !Array.isArray(c)) return;
+      if (typeof c[0] === 'number' && typeof c[1] === 'number') {
+        if (c[0] >= -18.5 && c[0] <= -10.5 && c[1] >= 11.5 && c[1] <= 17.5) {
+          hasAnyInSenegal = true;
+        }
+        return;
+      }
+      for (const child of c) scanCoords(child);
+    };
+    for (const f of feats) {
+      if (f?.geometry?.coordinates) scanCoords(f.geometry.coordinates);
+      if (hasAnyInSenegal) break;
+    }
+  } catch {
+    return { featureCount: 0, surfaceHa: 0, perimeterKm: 0 };
+  }
+
+  // Hors emprise Sénégal (ex. plan CAD local) : éviter ST_Area(::geography) / ST_MakeValid lents ou invalides
+  if (!hasAnyInSenegal) {
+    return {
+      featureCount: fallbackCount,
+      surfaceHa: 0,
+      perimeterKm: 0,
+    };
+  }
+
   const res = await db.execute(sql`
     WITH feats AS (
       SELECT jsonb_array_elements((${geojsonStr}::jsonb)->'features') AS f
     ),
     geoms AS (
-      SELECT ST_MakeValid(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326))) AS g
-      FROM feats
-      WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+      SELECT
+        CASE
+          WHEN GeometryType(raw_g) IN ('POINT', 'MULTIPOINT', 'LINESTRING', 'MULTILINESTRING') THEN raw_g
+          WHEN ST_IsValid(raw_g) THEN raw_g
+          ELSE ST_MakeValid(raw_g)
+        END AS g
+      FROM (
+        SELECT ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)) AS raw_g
+        FROM feats
+        WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
+      ) s
     )
     SELECT
       COUNT(*)::int AS cnt,
@@ -1212,7 +1253,7 @@ router.post('/import', sigUploadFields, async (req: Request, res: Response) => {
           ${metrics.featureCount},
           ${geojsonStr}::jsonb,
           (
-            SELECT ST_MakeValid(ST_UnaryUnion(ST_Collect(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))))
+            SELECT ST_Collect(ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON((f->'geometry')::text), 4326)))
             FROM jsonb_array_elements((${geojsonStr}::jsonb)->'features') AS f
             WHERE f->'geometry' IS NOT NULL AND (f->'geometry')::text <> 'null'
           )

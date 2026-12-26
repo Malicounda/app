@@ -805,7 +805,21 @@ router.post('/', isAuthenticated, handleAttachmentUpload, async (req: Request, r
     // Autoriser tout utilisateur authentifié à écrire ou répondre à l'Équipe Support (SuperAdmin)
     // afin que les chasseurs, guides, agents et admins puissent poser leurs questions et recevoir une réponse.
 
-    const domaineId = await MessagingService.getAuthorizedContext(senderId, req.body.domaineId, res);
+    let requestedDomaineId = req.body.domaineId;
+    if ((requestedDomaineId === undefined || requestedDomaineId === null || requestedDomaineId === '' || requestedDomaineId === 'undefined') && typeof req.body.domaine === 'string' && req.body.domaine.trim()) {
+      const code = req.body.domaine.trim().toUpperCase();
+      try {
+        const dRes: any = await db.execute(
+          sql`SELECT id FROM domaines WHERE UPPER(code) = ${code} OR UPPER(nom) = ${code} LIMIT 1` as any
+        );
+        const dRows = Array.isArray(dRes) ? dRes : dRes?.rows || [];
+        if (dRows[0]?.id) {
+          requestedDomaineId = Number(dRows[0].id);
+        }
+      } catch {}
+    }
+
+    const domaineId = await MessagingService.getAuthorizedContext(senderId, requestedDomaineId, res);
     if (domaineId === false) return;
 
     let savedAttachment = await resolveUploadedAttachment(req);
@@ -897,7 +911,21 @@ router.post('/group', isAuthenticated, handleAttachmentUpload, async (req, res) 
       return res.status(400).json({ message: 'Le rôle cible (targetRole) est requis pour un message de groupe.' });
     }
 
-    const domaineId = await MessagingService.getAuthorizedContext(senderId, req.body.domaineId, res);
+    let requestedDomaineId = req.body.domaineId;
+    if ((requestedDomaineId === undefined || requestedDomaineId === null || requestedDomaineId === '' || requestedDomaineId === 'undefined') && typeof req.body.domaine === 'string' && req.body.domaine.trim()) {
+      const code = req.body.domaine.trim().toUpperCase();
+      try {
+        const dRes: any = await db.execute(
+          sql`SELECT id FROM domaines WHERE UPPER(code) = ${code} OR UPPER(nom) = ${code} LIMIT 1` as any
+        );
+        const dRows = Array.isArray(dRes) ? dRes : dRes?.rows || [];
+        if (dRows[0]?.id) {
+          requestedDomaineId = Number(dRows[0].id);
+        }
+      } catch {}
+    }
+
+    const domaineId = await MessagingService.getAuthorizedContext(senderId, requestedDomaineId, res);
     if (domaineId === false) return;
 
     let savedAttachment = await resolveUploadedAttachment(req);

@@ -1357,8 +1357,13 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
           description: `${checkedMetrics.count} entité(s) ajoutée(s) à votre espace de travail SIG.`,
         });
       }
-    } catch {
-      toast({ title: 'Erreur réseau', description: "Impossible d'importer ce fichier.", variant: 'destructive' });
+    } catch (err: any) {
+      const msg =
+        err?.name === 'AbortError'
+          ? "Délai dépassé lors de l'importation SIG. Réessayez avec moins de couches simultanées."
+          : err?.message || "Connexion interrompue lors de l'importation SIG. Réessayez.";
+      setPreviewError(msg);
+      toast({ title: 'Import SIG interrompu', description: msg, variant: 'destructive' });
     } finally {
       setUploading(false);
     }

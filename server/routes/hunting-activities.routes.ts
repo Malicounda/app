@@ -516,6 +516,7 @@ router.get('/admin/prelevements', async (req, res) => {
           reviewedAt: row.reviewed_at || null,
           declaredByRole: isGuide ? 'guide' : 'hunter',
           declaredByName: isGuide ? (guideName || 'Guide de chasse') : hunterName,
+          createdAt: row.created_at || row.hunting_date || null,
           hasPhoto,
           hasCustomPhoto,
           photoUrl: hasPhoto
@@ -530,8 +531,61 @@ router.get('/admin/prelevements', async (req, res) => {
       })
       .sort((a, b) => new Date(b.huntingDate || 0).getTime() - new Date(a.huntingDate || 0).getTime());
 
+    // Calcul des numéros chronologiques exacts (1 = plus ancien prélèvement),
+    // alignés sur applyCursorPagination (created_at DESC, id DESC) côté mobile Chasseur et Guide
+    const getSortTs = (item: any) => {
+      const ms = new Date(item.createdAt || item.huntingDate || 0).getTime();
+      return Number.isFinite(ms) ? ms : 0;
+    };
+    const sortDesc = (a: any, b: any) => {
+      const diffTs = getSortTs(b) - getSortTs(a);
+      if (diffTs !== 0) return diffTs;
+      return Number(b.id || 0) - Number(a.id || 0);
+    };
+
+    const hunterSeqMap = new Map<string, number>();
+    const itemsByHunter = new Map<number, typeof merged>();
+    for (const item of merged) {
+      if (item.hunterId == null || String(item.status || '').toLowerCase() === 'rejected') continue;
+      const list = itemsByHunter.get(item.hunterId) || [];
+      list.push(item);
+      itemsByHunter.set(item.hunterId, list);
+    }
+    itemsByHunter.forEach((list) => {
+      const sorted = [...list].sort(sortDesc);
+      const total = sorted.length;
+      sorted.forEach((item, idx) => {
+        hunterSeqMap.set(`${item.recordSource}-${item.id}`, total - idx);
+      });
+    });
+
+    const guideSeqMap = new Map<string, number>();
+    const itemsByGuide = new Map<number, typeof merged>();
+    for (const item of merged) {
+      if (item.guideId == null) continue;
+      const list = itemsByGuide.get(item.guideId) || [];
+      list.push(item);
+      itemsByGuide.set(item.guideId, list);
+    }
+    itemsByGuide.forEach((list) => {
+      const sorted = [...list].sort(sortDesc);
+      const total = sorted.length;
+      sorted.forEach((item, idx) => {
+        guideSeqMap.set(`${item.recordSource}-${item.id}`, total - idx);
+      });
+    });
+
+    const enrichedItems = merged.map((item) => {
+      const key = `${item.recordSource}-${item.id}`;
+      return {
+        ...item,
+        hunterSequenceNumber: hunterSeqMap.get(key) ?? null,
+        guideSequenceNumber: guideSeqMap.get(key) ?? null,
+      };
+    });
+
     return res.json({
-      items: merged,
+      items: enrichedItems,
       speciesOptions: toArr(speciesRaw),
     });
   } catch (error: any) {
@@ -790,6 +844,28 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
       if (updatedDeclRows[0]?.version !== undefined) {
         res.setHeader('ETag', `"${updatedDeclRows[0].version}"`);
       }
+
+      // Synchroniser immédiatement l'éventuelle entrée hunting_activities déjà liée (photo et champs)
+      await db.execute(sql`
+        UPDATE hunting_activities
+        SET
+          species_id = ${nextSpeciesId},
+          species_name = ${nextSpeciesName},
+          scientific_name = ${nextScientific},
+          sex = ${nextSex},
+          quantity = ${nextQty},
+          lat = ${nextLat},
+          lon = ${nextLon},
+          location = ${nextLocation},
+          region = ${nextRegion},
+          departement = ${nextDept},
+          commune = ${nextCommune},
+          arrondissement = ${nextArr},
+          photo_data = COALESCE(${uploadedStoredPhotoData ?? null}, photo_data),
+          photo_mime = COALESCE(${uploadedPhotoMime ?? null}, photo_mime),
+          photo_name = COALESCE(${uploadedPhotoName ?? null}, photo_name)
+        WHERE source_type = 'guide_declaration' AND source_id = ${recordId}
+      `).catch(() => {});
 
       // Option : valider officiellement la déclaration (rejetée ou en attente) directement après correction
       if (Boolean(req.body?.validateAfterSave)) {
@@ -1146,6 +1222,7 @@ router.get('/hunter/:hunterId', async (req, res) => {
         CASE WHEN ha.photo_data IS NOT NULL THEN true ELSE false END as has_photo,
         ha.photo_mime,
         ha.photo_name,
+        LEFT(md5(COALESCE(ha.photo_name, '') || '|' || COALESCE(octet_length(ha.photo_data)::text, '0') || '|' || COALESCE(ha.species_name, '') || '|' || COALESCE(ha.created_at::text, '')), 10) AS photo_version,
         ha.created_at,
         ha.activity_number,
         true as from_validated,
@@ -1182,6 +1259,7 @@ router.get('/hunter/:hunterId', async (req, res) => {
       photo_data: row.has_photo,
       photo_mime: row.photo_mime,
       photo_name: row.photo_name,
+      photo_version: row.photo_version || null,
       created_at: row.created_at,
       activity_number: row.activity_number,
       status: row.status,
@@ -1213,6 +1291,7 @@ router.get('/hunter/:hunterId', async (req, res) => {
         CASE WHEN de.photo_data IS NOT NULL THEN true ELSE false END as has_photo,
         de.photo_mime,
         de.photo_name,
+        LEFT(md5(COALESCE(de.photo_name, '') || '|' || COALESCE(octet_length(de.photo_data)::text, '0') || '|' || COALESCE(de.nom_espece, '') || '|' || COALESCE(de.created_at::text, '')), 10) AS photo_version,
         COALESCE(de.status, 'pending') AS status,
         de.review_notes,
         de.reviewed_at,
@@ -1280,6 +1359,7 @@ router.get('/hunter/:hunterId', async (req, res) => {
       photo_data: row.has_photo,
       photo_mime: row.photo_mime,
       photo_name: row.photo_name,
+      photo_version: row.photo_version || null,
       created_at: row.hunting_date,
       activity_number: null,
       status: row.status || 'pending',
@@ -1375,6 +1455,7 @@ router.get('/guide/:guideId', async (req, res) => {
         END as has_photo,
         COALESCE(de.photo_mime, ha.photo_mime) AS photo_mime,
         COALESCE(de.photo_name, ha.photo_name) AS photo_name,
+        LEFT(md5(COALESCE(de.photo_name, ha.photo_name, '') || '|' || COALESCE(octet_length(COALESCE(de.photo_data, ha.photo_data))::text, '0') || '|' || COALESCE(de.nom_espece, ha.species_name, '') || '|' || COALESCE(de.created_at::text, '')), 10) AS photo_version,
         ha.activity_number AS activity_number,
         COALESCE(
           NULLIF(NULLIF(NULLIF(TRIM(de.region), ''), 'Régions du Sénégal'), 'Regions du Senegal'),
@@ -1470,6 +1551,7 @@ router.get('/guide/:guideId', async (req, res) => {
         photo_data: row.has_photo,
         photo_mime: row.photo_mime,
         photo_name: row.photo_name,
+        photo_version: row.photo_version || null,
         created_at: row.hunting_date,
         activity_number: row.activity_number || null,
         status: statusNorm,

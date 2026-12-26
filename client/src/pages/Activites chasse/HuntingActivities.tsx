@@ -48,6 +48,7 @@ interface HuntingActivity {
   notes?: string;
   type?: string; // Pour différencier les déclarations d'abattage
   photoAvailable?: boolean;
+  photoVersion?: string | null;
   activityNumber?: string; // Numéro d'activité pour les déclarations validées
   sequenceNumber?: number | null; // Numéro chronologique réel (1 = premier abattage)
   reportId?: number; // Ajouté pour correspondre à l'usage
@@ -74,6 +75,7 @@ interface UnifiedActivity {
   photo_data?: string;
   photo_mime?: string;
   photo_name?: string;
+  photo_version?: string | null;
   created_at: string;
   activity_number?: string;
   status: string;
@@ -240,11 +242,12 @@ export default function HuntingActivities() {
   // Helper unifié d'URL photo (zéro JWT dans URL, partagé carte <-> modale + cache vignettes 50 Mo)
   const getActivityPhotoUrl = (activity: HuntingActivity) => {
     if (!activity.photoAvailable || !activity.reportId) return '';
+    const vParam = activity.photoVersion ? `&v=${encodeURIComponent(activity.photoVersion)}` : '';
     return `/api/hunting-activities/${activity.reportId}/photo?source_type=${encodeURIComponent(
       (activity as any).source_type || ''
     )}&status=${encodeURIComponent(activity.status || '')}&is_validated=${
       activity.type === 'validated' ? 'true' : 'false'
-    }`;
+    }${vParam}`;
   };
 
   // Index des photos catalogue d'espèces (secours hors-ligne/en-ligne si espèce listée déclarée sans photo caméra)
@@ -385,6 +388,7 @@ export default function HuntingActivities() {
       coordinates: activity.lat && activity.lon ? `${activity.lat}, ${activity.lon}` : undefined,
       type: calculatedType,
       photoAvailable: Boolean(activity.photo_data || activity.has_photo || activity.photoAvailable),
+      photoVersion: (activity as any).photo_version || null,
       reportId: activity.is_validated_activity
         ? ((activity as any).id ?? activity.source_id)
         : (activity.source_id ?? (activity as any).id),
