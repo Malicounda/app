@@ -57,7 +57,7 @@ export const users = pgTable("users", {
   passwordResetCount: integer("password_reset_count").notNull().default(0),
   passwordChangeCount: integer("password_change_count").notNull().default(0),
   welcomeEmailSentAt: timestamp("welcome_email_sent_at", { withTimezone: true }),
-  allowedDevices: jsonb("allowed_devices").notNull().default(sql`'["WEB_BROWSER","DESKTOP_APP"]'::jsonb`),
+  allowedDevices: jsonb("allowed_devices").notNull().default(sql`'["WEB_BROWSER", "PHONE", "TABLET"]'::jsonb`),
   allowScreenshots: boolean("allow_screenshots").notNull().default(false),
   strictDeviceBinding: boolean("strict_device_binding").notNull().default(false),
   boundDeviceUuid: varchar("bound_device_uuid"),
