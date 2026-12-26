@@ -84,10 +84,12 @@ export async function emitCarnetUpdated(
     if (params.guideId && Number.isFinite(Number(params.guideId))) {
       try {
         const gRows: any = await db.execute(
-          sql`SELECT user_id FROM hunting_guides WHERE id = ${Number(params.guideId)} LIMIT 1` as any
+          sql`SELECT user_id FROM hunting_guides WHERE id = ${Number(params.guideId)} OR user_id = ${Number(params.guideId)}` as any
         );
         const rows = Array.isArray(gRows) ? gRows : gRows?.rows || [];
-        if (rows[0]?.user_id) targetUserIds.add(Number(rows[0].user_id));
+        for (const r of rows) {
+          if (r?.user_id) targetUserIds.add(Number(r.user_id));
+        }
       } catch {}
     }
 

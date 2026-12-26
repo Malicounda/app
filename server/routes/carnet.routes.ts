@@ -580,7 +580,13 @@ router.get('/sync', async (req, res) => {
       targetHunterIds = [ctx.hunterId];
     }
 
-    const [deltaRaw, deltaTaxes, speciesMetaRows, permitMetaRows] = await Promise.all([
+    const rawKnownCount = req.query.knownCount;
+    const knownCount =
+      typeof rawKnownCount === 'string' && rawKnownCount.trim() !== '' && /^\d+$/.test(rawKnownCount.trim())
+        ? Number(rawKnownCount.trim())
+        : null;
+
+    const [deltaRaw, deltaTaxes, speciesMetaRows, permitMetaRows, liveCountRows] = await Promise.all([
       ctx.role === 'hunting-guide' && ctx.guideId
         ? loadGuideActivitiesRaw(ctx.guideId, ctx.userId, sinceDate)
         : ctx.hunterId
@@ -594,7 +600,43 @@ router.get('/sync', async (req, res) => {
             FROM permits WHERE hunter_id IN (${sql.join(targetHunterIds.map((id) => sql`${id}`), sql`, `)})
           `)
         : Promise.resolve([]),
+      ctx.role === 'hunting-guide' && ctx.guideId
+        ? db.execute(sql`
+            SELECT COUNT(*)::int AS cnt
+            FROM declaration_especes de
+            WHERE de.guide_id = ${ctx.guideId}
+               OR (de.guide_id IS NOT NULL AND de.user_id = ${ctx.userId})
+          `)
+        : ctx.hunterId
+        ? db.execute(sql`
+            SELECT (
+              (SELECT COUNT(*)::int FROM hunting_activities WHERE hunter_id = ${ctx.hunterId}) +
+              (SELECT COUNT(*)::int FROM declaration_especes WHERE hunter_id = ${ctx.hunterId} AND (status IS NULL OR status = 'pending'))
+            ) AS cnt
+          `)
+        : Promise.resolve([{ cnt: 0 }]),
     ]);
+
+    const liveActivitiesCount = Number(extractRows(liveCountRows)[0]?.cnt ?? 0);
+    if (knownCount !== null && liveActivitiesCount !== knownCount) {
+      return sendCachedJson(
+        req,
+        res,
+        {
+          changed: true,
+          mode: 'bootstrap_required',
+          serverTime: new Date().toISOString(),
+          activitiesCount: liveActivitiesCount,
+          deltaActivities: [],
+          hasMore: false,
+          nextCursor: null,
+        },
+        {
+          etagPrefix: `carnet-sync-${ctx.userId}`,
+          seed: `bootstrap_required:${liveActivitiesCount}:${knownCount}`,
+        }
+      );
+    }
 
     const speciesMeta = extractRows(speciesMetaRows)[0] || {};
     const permitMeta = extractRows(permitMetaRows)[0] || {};
@@ -608,6 +650,7 @@ router.get('/sync', async (req, res) => {
 
     const seed = JSON.stringify({
       since: sinceDate ? sinceDate.toISOString() : null,
+      cnt: liveActivitiesCount,
       actIds: deltaRaw.map((a) => `${a.source_type}-${a.id}:${a.status}:${a.activity_number || ''}`),
       taxIds: deltaTaxes.map((t) => t.id),
       sp: `${speciesMeta.max_ts || ''}:${speciesMeta.cnt || 0}`,
@@ -621,6 +664,7 @@ router.get('/sync', async (req, res) => {
         {
           changed: false,
           serverTime: new Date().toISOString(),
+          activitiesCount: liveActivitiesCount,
           deltaActivities: [],
           hasMore: false,
           nextCursor: null,
@@ -641,6 +685,7 @@ router.get('/sync', async (req, res) => {
       {
         changed: true,
         serverTime: new Date().toISOString(),
+        activitiesCount: liveActivitiesCount,
         deltaActivities: page.items,
         nextCursor: page.nextCursor,
         hasMore: page.hasMore,

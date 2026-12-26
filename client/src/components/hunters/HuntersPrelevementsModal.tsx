@@ -615,6 +615,9 @@ export default function HuntersPrelevementsModal({
       });
       setDeletingItem(null);
       queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/taxes"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/taxes/by-permit"] });
     },
     onError: (err: any) => {
       toast({

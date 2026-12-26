@@ -984,6 +984,7 @@ router.delete('/admin/prelevements/:recordSource/:id', async (req, res) => {
 
     let affectedHunterId: number | null = null;
     let affectedGuideId: number | null = null;
+    let affectedGuideUserId: number | null = null;
 
     if (recordSource === 'activity') {
       const existingRows: any[] = (await db.execute(sql`
@@ -999,17 +1000,23 @@ router.delete('/admin/prelevements/:recordSource/:id', async (req, res) => {
       affectedHunterId = existing.hunter_id != null ? Number(existing.hunter_id) : null;
 
       await db.execute(sql`DELETE FROM hunting_activities WHERE id = ${recordId}`);
-      if (existing.source_type === 'guide_declaration' && existing.source_id) {
+      if (
+        (existing.source_type === 'guide_declaration' || existing.source_type === 'direct_declaration') &&
+        existing.source_id
+      ) {
         const deletedDecl: any[] = (await db.execute(sql`
-          DELETE FROM declaration_especes WHERE id = ${existing.source_id} RETURNING guide_id
+          DELETE FROM declaration_especes WHERE id = ${existing.source_id} RETURNING guide_id, user_id
         `)) as any[];
         if (deletedDecl?.[0]?.guide_id != null) {
           affectedGuideId = Number(deletedDecl[0].guide_id);
+          if (deletedDecl[0]?.user_id != null) {
+            affectedGuideUserId = Number(deletedDecl[0].user_id);
+          }
         }
       }
     } else {
       const existingRows: any[] = (await db.execute(sql`
-        SELECT id, hunter_id, guide_id
+        SELECT id, hunter_id, guide_id, user_id
         FROM declaration_especes
         WHERE id = ${recordId}
         LIMIT 1
@@ -1020,15 +1027,18 @@ router.delete('/admin/prelevements/:recordSource/:id', async (req, res) => {
       }
       affectedHunterId = existing.hunter_id != null ? Number(existing.hunter_id) : null;
       affectedGuideId = existing.guide_id != null ? Number(existing.guide_id) : null;
+      affectedGuideUserId =
+        existing.guide_id != null && existing.user_id != null ? Number(existing.user_id) : null;
 
       await db.execute(sql`DELETE FROM declaration_especes WHERE id = ${recordId}`);
       await db.execute(sql`
         DELETE FROM hunting_activities
-        WHERE source_type = 'guide_declaration' AND source_id = ${recordId}
+        WHERE source_type IN ('guide_declaration', 'direct_declaration') AND source_id = ${recordId}
       `);
     }
 
     void emitCarnetUpdated((req as any).app, {
+      userId: affectedGuideUserId,
       hunterId: affectedHunterId,
       guideId: affectedGuideId,
       action: 'deleted',
@@ -1674,13 +1684,33 @@ router.delete('/:id', async (req, res) => {
       WHERE id = ${activityId}
     `);
 
-    // Si l'activité provenait d'une déclaration de guide, on supprime aussi la déclaration d'espèce correspondante
-    if (existingActivity.source_type === 'guide_declaration' && existingActivity.source_id) {
-      await db.execute(sql`
+    // Si l'activité provenait d'une déclaration liée, on supprime aussi la déclaration d'espèce correspondante
+    let affectedGuideId: number | null = null;
+    let affectedGuideUserId: number | null = null;
+    if (
+      (existingActivity.source_type === 'guide_declaration' || existingActivity.source_type === 'direct_declaration') &&
+      existingActivity.source_id
+    ) {
+      const deletedDecl: any[] = (await db.execute(sql`
         DELETE FROM declaration_especes
         WHERE id = ${existingActivity.source_id}
-      `);
+        RETURNING guide_id, user_id
+      `)) as any[];
+      if (deletedDecl?.[0]?.guide_id != null) {
+        affectedGuideId = Number(deletedDecl[0].guide_id);
+        if (deletedDecl[0]?.user_id != null) {
+          affectedGuideUserId = Number(deletedDecl[0].user_id);
+        }
+      }
     }
+
+    void emitCarnetUpdated((req as any).app, {
+      userId: affectedGuideUserId,
+      hunterId: existingActivity.hunter_id != null ? Number(existingActivity.hunter_id) : null,
+      guideId: affectedGuideId,
+      action: 'deleted',
+      activityId,
+    });
 
     console.log(`✅ Activité de chasse #${activityId} supprimée avec succès`);
 

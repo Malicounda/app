@@ -11,9 +11,9 @@ import { getHomePage, isSectorSubRole } from "@/utils/navigation";
 import { getLoginRoute } from "@/utils/getLoginRoute";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { MdDescription, MdGroup, MdNotificationImportant, MdReceipt, MdMessage } from 'react-icons/md';
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
-import { Bell, MessageSquare, Map, User, LogOut, Home, CreditCard, FolderOpen, Users, ClipboardList, FilePlus2, Plus, FileCheck2 } from "lucide-react";
+import { Bell, MessageSquare, Map, User, LogOut, Home, CreditCard, FolderOpen, Users, ClipboardList, FilePlus2, Plus, FileCheck2, RefreshCw } from "lucide-react";
 import Header from "./Header";
 import Sidebar from "./Sidebar";
 import AmodiataireNavBar from "./AmodiataireNavBar";
@@ -30,6 +30,18 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
   const { stats } = useStats();
   const [location, setLocation] = useLocation();
   const { user, isAuthenticated, logout, authInitialized, serverUnavailable } = useAuth();
+  const queryClient = useQueryClient();
+  const [isManualRefreshing, setIsManualRefreshing] = useState(false);
+  const handleChasseManualRefresh = async () => {
+    if (isManualRefreshing) return;
+    setIsManualRefreshing(true);
+    try {
+      window.dispatchEvent(new CustomEvent('scodi:manual-refresh'));
+      await queryClient.invalidateQueries();
+    } finally {
+      window.setTimeout(() => setIsManualRefreshing(false), 650);
+    }
+  };
   const socketConnected = useSocketConnected();
   const { data: unreadData } = useUnreadNotificationsCount();
   const unread = unreadData?.count ?? 0;
@@ -341,15 +353,31 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
             </div>
           </div>
 
-          {/* Droite : Bouton Déconnexion (Permuté) */}
+          {/* Droite : Actualiser (Chasseur et Guide) ou Déconnexion (Alerte) */}
           <div className="flex items-center ml-auto pl-4 shrink-0">
-            <button
-              onClick={() => logout()}
-              className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/90 hover:bg-red-600 active:scale-95 transition-all text-white shadow-sm"
-            >
-              <LogOut className="h-4 w-4" />
-              <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wide">Déconnexion</span>
-            </button>
+            {isHunterOrGuide ? (
+              <button
+                type="button"
+                onClick={() => {
+                  void handleChasseManualRefresh();
+                }}
+                disabled={isManualRefreshing}
+                aria-label="Actualiser les données"
+                className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 backdrop-blur-sm active:scale-95 transition-all text-white shadow-sm whitespace-nowrap shrink-0 disabled:opacity-80"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${isManualRefreshing ? 'animate-spin' : ''}`} />
+                <span className="text-[10px] sm:text-xs font-semibold tracking-wide">Actualiser</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => logout()}
+                className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/90 hover:bg-red-600 active:scale-95 transition-all text-white shadow-sm whitespace-nowrap shrink-0"
+              >
+                <LogOut className="h-4 w-4" />
+                <span className="text-[10px] sm:text-xs font-bold uppercase tracking-wide">Déconnexion</span>
+              </button>
+            )}
           </div>
         </nav>
       )}

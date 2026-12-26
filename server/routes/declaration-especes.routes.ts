@@ -299,11 +299,26 @@ router.delete('/:id', async (req, res) => {
       return res.status(403).json({ message: 'Non autorisé à supprimer cette déclaration' });
     }
 
-    // Supprimer la déclaration
+    // Supprimer la déclaration et toute activité validée liée
     await db.execute(sql`
       DELETE FROM declaration_especes
       WHERE id = ${declarationId}
     `);
+    await db.execute(sql`
+      DELETE FROM hunting_activities
+      WHERE source_type IN ('guide_declaration', 'direct_declaration') AND source_id = ${declarationId}
+    `);
+
+    void emitCarnetUpdated((req as any).app, {
+      userId:
+        existingDeclaration.guide_id != null && existingDeclaration.user_id != null
+          ? Number(existingDeclaration.user_id)
+          : null,
+      hunterId: existingDeclaration.hunter_id != null ? Number(existingDeclaration.hunter_id) : null,
+      guideId: existingDeclaration.guide_id != null ? Number(existingDeclaration.guide_id) : null,
+      action: 'deleted',
+      activityId: declarationId,
+    });
 
     console.log(`✅ Déclaration #${declarationId} supprimée avec succès`);
 

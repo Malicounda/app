@@ -191,10 +191,12 @@ export default function HuntingReports() {
     window.addEventListener('carnet-synced-item', onSynced);
     window.addEventListener('carnet-socket-updated', onSynced);
     window.addEventListener('online', onSynced);
+    window.addEventListener('scodi:manual-refresh', onSynced);
     return () => {
       window.removeEventListener('carnet-synced-item', onSynced);
       window.removeEventListener('carnet-socket-updated', onSynced);
       window.removeEventListener('online', onSynced);
+      window.removeEventListener('scodi:manual-refresh', onSynced);
     };
   }, [queryClient, carnetOffline.refreshCarnet]);
 

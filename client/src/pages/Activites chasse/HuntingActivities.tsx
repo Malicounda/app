@@ -112,15 +112,18 @@ export default function HuntingActivities() {
     if (typeof window === 'undefined') return;
     const onCarnetRefresh = () => {
       void queryClient.invalidateQueries({ queryKey: ['/api/hunting-activities'] });
+      void queryClient.invalidateQueries({ queryKey: ['/api/taxes'] });
       void queryClient.invalidateQueries({ queryKey: ['/api/taxes/by-permit'] });
     };
     window.addEventListener('carnet-synced-item', onCarnetRefresh);
     window.addEventListener('carnet-socket-updated', onCarnetRefresh);
     window.addEventListener('online', onCarnetRefresh);
+    window.addEventListener('scodi:manual-refresh', onCarnetRefresh);
     return () => {
       window.removeEventListener('carnet-synced-item', onCarnetRefresh);
       window.removeEventListener('carnet-socket-updated', onCarnetRefresh);
       window.removeEventListener('online', onCarnetRefresh);
+      window.removeEventListener('scodi:manual-refresh', onCarnetRefresh);
     };
   }, [queryClient]);
 

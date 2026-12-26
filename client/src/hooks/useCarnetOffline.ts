@@ -111,12 +111,18 @@ export function useCarnetOffline() {
           Boolean(currentSnap.lastSyncAt);
 
         if (canDeltaSync && currentSnap?.lastSyncAt) {
+          const knownCountParam =
+            typeof currentSnap.totalActivitiesCount === 'number'
+              ? `&knownCount=${encodeURIComponent(String(currentSnap.totalActivitiesCount))}`
+              : '';
           const res = await fetchJsonWithEtag(
-            `/api/carnet/sync?since=${encodeURIComponent(currentSnap.lastSyncAt)}&limit=20`,
+            `/api/carnet/sync?since=${encodeURIComponent(currentSnap.lastSyncAt)}&limit=20${knownCountParam}`,
             currentSnap.syncEtag
           );
 
-          if (res.status === 304 || (res.data && res.data.changed === false)) {
+          if (res.data?.mode === 'bootstrap_required') {
+            // Des suppressions dures ont été détectées côté serveur : recharger le snapshot complet léger
+          } else if (res.status === 304 || (res.data && res.data.changed === false)) {
             const refreshed = await saveCarnetSnapshot({
               ...currentSnap,
               lastSyncAt: res.data?.serverTime || new Date().toISOString(),
@@ -124,9 +130,7 @@ export function useCarnetOffline() {
             });
             setSnapshot(refreshed);
             return;
-          }
-
-          if (res.data && res.data.changed) {
+          } else if (res.data && res.data.changed) {
             const mergedActivities = mergeDeltaActivityLists(
               currentSnap.activities || [],
               Array.isArray(res.data.deltaActivities) ? res.data.deltaActivities : []
@@ -134,6 +138,10 @@ export function useCarnetOffline() {
             const updatedSnap = await saveCarnetSnapshot({
               ...currentSnap,
               activities: mergedActivities,
+              totalActivitiesCount:
+                typeof res.data.activitiesCount === 'number'
+                  ? res.data.activitiesCount
+                  : currentSnap.totalActivitiesCount,
               permits: Array.isArray(res.data.permits) ? res.data.permits : currentSnap.permits,
               species: Array.isArray(res.data.species) ? res.data.species : currentSnap.species,
               speciesVersion: res.data.speciesVersion || currentSnap.speciesVersion,
@@ -259,18 +267,26 @@ export function useCarnetOffline() {
     const onOnline = () => {
       void refreshCarnet(false);
     };
-    const onSocketCarnetUpdated = () => {
-      void refreshCarnet(false);
+    const onSocketCarnetUpdated = (event: Event) => {
+      const detail = (event as CustomEvent)?.detail;
+      // Sur suppression, forcer un bootstrap léger complet pour purger le snapshot IndexedDB
+      const forceFull = detail?.action === 'deleted';
+      void refreshCarnet(forceFull);
+    };
+    const onManualRefresh = () => {
+      void refreshCarnet(true);
     };
     window.addEventListener(CARNET_OFFLINE_EVENT, onOfflineEvent);
     window.addEventListener('online', onOnline);
     window.addEventListener('carnet-socket-updated', onSocketCarnetUpdated);
     window.addEventListener('carnet-synced-item', onSocketCarnetUpdated);
+    window.addEventListener('scodi:manual-refresh', onManualRefresh);
     return () => {
       window.removeEventListener(CARNET_OFFLINE_EVENT, onOfflineEvent);
       window.removeEventListener('online', onOnline);
       window.removeEventListener('carnet-socket-updated', onSocketCarnetUpdated);
       window.removeEventListener('carnet-synced-item', onSocketCarnetUpdated);
+      window.removeEventListener('scodi:manual-refresh', onManualRefresh);
     };
   }, [userId, isCarnetRole, reloadLocalState, refreshCarnet]);
 

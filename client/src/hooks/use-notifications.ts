@@ -386,6 +386,8 @@ export function useNotifications(enabled = true, userId?: number | null) {
 
       socket.on('carnet:updated', (payload?: any) => {
         queryClient.invalidateQueries({ queryKey: ['/api/hunting-activities'] });
+        queryClient.invalidateQueries({ queryKey: ['/api/hunting-activities/admin/prelevements'] });
+        queryClient.invalidateQueries({ queryKey: ['/api/taxes'] });
         queryClient.invalidateQueries({ queryKey: ['/api/taxes/by-permit'] });
         window.dispatchEvent(new CustomEvent('carnet-socket-updated', { detail: payload }));
       });

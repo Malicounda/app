@@ -177,6 +177,16 @@ export async function upsertNavMenuRule(req: Request, res: Response) {
     if (targetType === 'USER' && (!targetUserId || !Number.isInteger(targetUserId))) {
       return res.status(400).json({ message: "L'utilisateur cible est requis." });
     }
+    if (
+      targetType === 'ROLE' &&
+      (targetRole === 'hunter' || targetRole === 'hunting-guide') &&
+      pageKey === 'dashboard' &&
+      !isEnabled
+    ) {
+      return res.status(400).json({
+        message: "La page d'accueil ne peut pas être désactivée pour les chasseurs ou les guides de chasse.",
+      });
+    }
 
     const actorId = Number(((req.session as any)?.user || (req as any).user)?.id) || null;
 
