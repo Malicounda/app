@@ -25,7 +25,6 @@ import { HuntersIcon } from '@/components/icons/CustomIcons';
 import { mergeActivitiesWithOutbox, resolveHarvestQuantity, stripTokenQueryParam } from '../../../../shared/carnetOfflineHelpers';
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  ArrowLeft,
   Bird,
   Camera,
   Check,
@@ -1305,6 +1304,9 @@ export default function HuntingReports() {
             >
               <TabsTrigger
                 value="carnet"
+                onClick={() => {
+                  if (showForm) setShowForm(false);
+                }}
                 className="flex items-center justify-center gap-2 font-serif transition-all"
                 style={{
                   backgroundColor: carnetDesign.tabsActiveBg,
@@ -1507,11 +1509,6 @@ export default function HuntingReports() {
           </div>
         ) : (
           <div className="bg-emerald-50/70 rounded-lg shadow-xl p-3 sm:p-4 md:p-8 relative flex-1 flex flex-col min-h-0">
-            <div className="flex flex-wrap items-center justify-start mb-4 sm:mb-5 gap-2 shrink-0">
-              <Button variant="ghost" onClick={() => setShowForm(false)} className="bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs sm:text-sm rounded-xl whitespace-nowrap shrink-0">
-                <ArrowLeft className="mr-1.5 h-3.5 w-3.5 sm:h-4 sm:w-4" />Retour au carnet
-              </Button>
-            </div>
             <CitesMobileScrollArea
               itemCount={availableSpecies.length}
               endLabel="Fin de la liste des espèces"
