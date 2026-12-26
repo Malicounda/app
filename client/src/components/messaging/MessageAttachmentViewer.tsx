@@ -1,10 +1,19 @@
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
 import { guessAttachmentMime, isImageMime, repairAttachmentFileName } from '@/lib/attachmentMime';
-import { buildMessageAttachmentUrl } from '@/lib/messageAttachments';
-import { Download, FileText, X } from 'lucide-react';
+import { buildMessageAttachmentUrl, downloadMessageAttachment } from '@/lib/messageAttachments';
+import { ArrowLeft, Check, Download, FileText, Loader2, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { resolveApiUrl } from '@/utils/environment';
 
 export type AttachmentViewPayload = {
   messageId: number;
@@ -12,11 +21,13 @@ export type AttachmentViewPayload = {
   name?: string | null;
   mime?: string | null;
   size?: number | null;
+  rawMsgObj?: any;
 };
 
 type Props = {
   payload: AttachmentViewPayload | null;
   onClose: () => void;
+  onDelete?: (payload: AttachmentViewPayload) => Promise<void> | void;
 };
 
 function useAuthBlob(url: string, enabled: boolean) {
@@ -67,49 +78,6 @@ function useAuthBlob(url: string, enabled: boolean) {
   }, [url, enabled]);
 
   return { blobUrl, error, loading };
-}
-
-function downloadBlob(url: string, filename: string) {
-  const isCapacitor = typeof window !== 'undefined' && !!(window as any).Capacitor;
-  const isCustomApk = typeof navigator !== 'undefined' && 
-    (/AlerteAPK/i.test(navigator.userAgent) || /ChasseAPK/i.test(navigator.userAgent));
-  const isMobileNative = isCapacitor || isCustomApk;
-
-  if (isMobileNative) {
-    const token = localStorage.getItem('token');
-    const absoluteUrl = resolveApiUrl(url);
-    let finalUrl = absoluteUrl.includes('download=1') ? absoluteUrl : (absoluteUrl + (absoluteUrl.includes('?') ? '&download=1' : '?download=1'));
-    if (token) {
-      finalUrl += `&token=${encodeURIComponent(token)}`;
-    }
-    window.location.href = finalUrl;
-    return;
-  }
-
-  // Attempt authenticated blob download first (works in WebViews/Capacitor)
-  authenticatedFetch(url.includes('download=1') ? url : (url + (url.includes('?') ? '&download=1' : '?download=1')))
-    .then(async (res) => {
-      if (!res.ok) throw new Error("Téléchargement impossible.");
-      const blob = await res.blob();
-      const blobUrl = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = blobUrl;
-      a.download = filename || 'fichier';
-      a.style.display = 'none';
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(blobUrl); }, 200);
-    })
-    .catch(() => {
-      // Fallback: open via browser with token in URL
-      const token = localStorage.getItem('token');
-      const absoluteUrl = resolveApiUrl(url);
-      let finalUrl = absoluteUrl;
-      if (token) {
-        finalUrl += finalUrl.includes('?') ? `&token=${encodeURIComponent(token)}` : `?token=${encodeURIComponent(token)}`;
-      }
-      window.location.href = finalUrl;
-    });
 }
 
 function InteractiveImage({ src, alt }: { src: string; alt: string }) {
@@ -217,112 +185,223 @@ function InteractiveImage({ src, alt }: { src: string; alt: string }) {
   );
 }
 
-export default function MessageAttachmentViewer({ payload, onClose }: Props) {
-  if (!payload) return null;
+export default function MessageAttachmentViewer({ payload, onClose, onDelete }: Props) {
+  const [saving, setSaving] = useState(false);
+  const [saveFeedback, setSaveFeedback] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
-  const displayName = repairAttachmentFileName(payload.name);
-  const mime = guessAttachmentMime(displayName, payload.mime);
+  useEffect(() => {
+    setSaveFeedback(null);
+    setConfirmDeleteOpen(false);
+  }, [payload?.messageId]);
+
+  const displayName = repairAttachmentFileName(payload?.name);
+  const mime = guessAttachmentMime(displayName, payload?.mime);
   const isImage = isImageMime(mime);
   const isPdf = mime === 'application/pdf';
-  const url = buildMessageAttachmentUrl(payload.messageId, {
-    isGroup: payload.isGroup,
-  });
-  const downloadUrl = buildMessageAttachmentUrl(payload.messageId, {
-    isGroup: payload.isGroup,
-    download: true,
-  });
+  const url = payload
+    ? buildMessageAttachmentUrl(payload.messageId, {
+        isGroup: payload.isGroup,
+      })
+    : '';
 
-  const { blobUrl, error, loading } = useAuthBlob(url, true);
+  const { blobUrl, error, loading } = useAuthBlob(url, Boolean(payload));
 
-  const handleDownload = () => {
+  if (!payload) return null;
+
+  const handleDownload = async () => {
+    if (saving) return;
+    setSaving(true);
+    setSaveFeedback(null);
     try {
-      downloadBlob(downloadUrl, displayName || 'fichier');
-    } catch (e) {
-      console.error('[MessageAttachmentViewer] download', e);
+      const outcome = await downloadMessageAttachment({
+        messageId: payload.messageId,
+        isGroup: payload.isGroup,
+        filename: displayName || 'fichier',
+        mime,
+      });
+      setSaveFeedback({
+        kind: 'ok',
+        text: outcome === 'shared' ? 'Fichier partagé / enregistré' : 'Enregistrement lancé',
+      });
+      setTimeout(() => setSaveFeedback(null), 2600);
+    } catch (e: any) {
+      setSaveFeedback({
+        kind: 'err',
+        text: e?.message || 'Enregistrement impossible',
+      });
+      setTimeout(() => setSaveFeedback(null), 3200);
+    } finally {
+      setSaving(false);
     }
   };
 
+  const handleConfirmDelete = async () => {
+    if (!onDelete || deleting) return;
+    setDeleting(true);
+    try {
+      await onDelete(payload);
+      setConfirmDeleteOpen(false);
+      onClose();
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const canDelete = Boolean(onDelete && payload.rawMsgObj);
+
   const modalContent = (
-    <div
-      className="fixed inset-0 z-[9999] flex flex-col bg-black/95"
-      role="dialog"
-      aria-modal="true"
-    >
-      <div className="flex items-center justify-between gap-2 px-3 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] shrink-0 bg-black/80 border-b border-white/10">
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-medium text-white truncate">{displayName}</p>
-          {payload.size ? (
-            <p className="text-[10px] text-white/60">
-              {(payload.size / 1024).toFixed(1)} Ko
-              {!isImage && !isPdf ? ' · Document' : ''}
-            </p>
-          ) : null}
+    <>
+      <div
+        className="fixed inset-0 z-[10050] flex flex-col bg-black"
+        role="dialog"
+        aria-modal="true"
+      >
+        <div className="flex items-center justify-between gap-2 px-2.5 py-2.5 pt-[max(0.75rem,env(safe-area-inset-top))] shrink-0 bg-black/85 border-b border-white/10">
+          <button
+            type="button"
+            onClick={onClose}
+            className="shrink-0 h-10 w-10 rounded-full hover:bg-white/15 active:bg-white/25 flex items-center justify-center text-white transition-colors"
+            aria-label="Retour"
+          >
+            <ArrowLeft className="h-5 w-5" />
+          </button>
+
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-medium text-white truncate">{displayName}</p>
+            {payload.size ? (
+              <p className="text-[10px] text-white/60">
+                {(payload.size / 1024).toFixed(1)} Ko
+                {!isImage && !isPdf ? ' - Document' : ''}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => void handleDownload()}
+              disabled={saving}
+              className="h-10 w-10 rounded-full bg-white/10 hover:bg-white/20 active:bg-white/30 flex items-center justify-center text-white transition-colors disabled:opacity-60"
+              title="Enregistrer sur l'appareil"
+              aria-label="Enregistrer sur l'appareil"
+            >
+              {saving ? (
+                <Loader2 className="h-4.5 w-4.5 animate-spin" />
+              ) : saveFeedback?.kind === 'ok' ? (
+                <Check className="h-5 w-5 text-emerald-400" />
+              ) : (
+                <Download className="h-5 w-5" />
+              )}
+            </button>
+
+            {canDelete && (
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteOpen(true)}
+                className="h-10 w-10 rounded-full bg-white/10 hover:bg-red-600/80 active:bg-red-700 flex items-center justify-center text-white transition-colors"
+                title="Supprimer ce message"
+                aria-label="Supprimer ce message"
+              >
+                <Trash2 className="h-4.5 w-4.5" />
+              </button>
+            )}
+          </div>
         </div>
 
-        <button
-          type="button"
-          onClick={onClose}
-          className="shrink-0 h-10 w-10 rounded-full bg-white/10 flex items-center justify-center text-white hover:bg-white/20"
-          aria-label="Fermer"
-        >
-          <X className="h-5 w-5" />
-        </button>
-      </div>
-
-      <div
-        className="flex-1 min-h-0 flex items-center justify-center p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
-        onClick={onClose}
-      >
         <div
-          className="w-full h-full flex items-center justify-center"
-          onClick={(e) => e.stopPropagation()}
+          className="relative flex-1 min-h-0 flex items-center justify-center p-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+          onClick={onClose}
         >
-          {loading ? (
-            <p className="text-white/70 text-sm animate-pulse">Chargement…</p>
-          ) : error ? (
-            <div className="text-center px-6">
-              <p className="text-red-300 text-sm mb-4">{error}</p>
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-4 py-2 rounded-lg bg-gray-600 text-white text-sm font-medium"
-              >
-                Fermer
-              </button>
-            </div>
-          ) : isImage && blobUrl ? (
-            <InteractiveImage src={blobUrl} alt={displayName || 'image'} />
-          ) : isPdf && blobUrl ? (
-            <iframe
-              src={blobUrl}
-              title={displayName}
-              className="w-full h-full max-h-[85vh] rounded bg-white"
-            />
-          ) : (
-            <div className="text-center px-6 max-w-sm">
-              <FileText className="h-16 w-16 text-white/40 mx-auto mb-4" />
-              <p className="text-white text-sm font-medium mb-2">Document joint</p>
-              <p className="text-white/60 text-xs mb-6">
-                Aperçu disponible pour les images et PDF. Pour ce fichier, utilisez le
-                téléchargement.
-              </p>
-              <button
-                type="button"
-                onClick={onClose}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-gray-600 text-white text-sm font-medium mt-4"
-              >
-                Fermer
-              </button>
+          <div
+            className="w-full h-full flex items-center justify-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {loading ? (
+              <p className="text-white/70 text-sm animate-pulse">Chargement…</p>
+            ) : error ? (
+              <div className="text-center px-6">
+                <p className="text-red-300 text-sm mb-4">{error}</p>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="px-4 py-2 rounded-lg bg-gray-600 text-white text-sm font-medium"
+                >
+                  Fermer
+                </button>
+              </div>
+            ) : isImage && blobUrl ? (
+              <InteractiveImage src={blobUrl} alt={displayName || 'image'} />
+            ) : isPdf && blobUrl ? (
+              <iframe
+                src={blobUrl}
+                title={displayName}
+                className="w-full h-full max-h-[85vh] rounded bg-white"
+              />
+            ) : (
+              <div className="text-center px-6 max-w-sm">
+                <FileText className="h-16 w-16 text-white/40 mx-auto mb-4" />
+                <p className="text-white text-sm font-medium mb-2">Document joint</p>
+                <p className="text-white/60 text-xs mb-6">
+                  Aperçu disponible pour les images et PDF. Utilisez le bouton Enregistrer pour ouvrir ce fichier.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void handleDownload()}
+                  disabled={saving}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium"
+                >
+                  <Download className="h-4 w-4" />
+                  <span>Enregistrer</span>
+                </button>
+              </div>
+            )}
+          </div>
+
+          {saveFeedback && (
+            <div
+              className={`absolute bottom-[max(1.25rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 px-3.5 py-2 rounded-full text-xs font-semibold shadow-lg pointer-events-none ${
+                saveFeedback.kind === 'ok'
+                  ? 'bg-emerald-700 text-white'
+                  : 'bg-red-700 text-white'
+              }`}
+            >
+              {saveFeedback.text}
             </div>
           )}
         </div>
       </div>
-    </div>
+
+      <AlertDialog open={confirmDeleteOpen} onOpenChange={(o) => !deleting && setConfirmDeleteOpen(o)}>
+        <AlertDialogContent className="z-[10060] w-[calc(100%-2rem)] max-w-sm rounded-2xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Supprimer ce message ?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Ce message et sa pièce jointe seront retirés de votre conversation.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>Annuler</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deleting}
+              onClick={(e) => {
+                e.preventDefault();
+                void handleConfirmDelete();
+              }}
+              className="bg-red-600 hover:bg-red-700 text-white"
+            >
+              {deleting ? 'Suppression...' : 'Supprimer'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
   );
 
   if (typeof document !== 'undefined') {
     return createPortal(modalContent, document.body);
   }
-  
+
   return modalContent;
 }

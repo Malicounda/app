@@ -1,7 +1,9 @@
 // @ts-nocheck
 import { and, eq, inArray, or, sql, gt } from 'drizzle-orm';
 import { Request, Response, Router } from 'express';
+import crypto from 'crypto';
 import multer from 'multer';
+import { getRedisClient, checkDistributedRateLimit } from '../lib/redisClient.js';
 import { agents, rolesMetier, superAdmins, userDomains, users, messages } from '../../shared/schema.js';
 import { db } from '../db.js';
 import { normalizeOriginalFilename } from '../lib/filenameEncoding.js';
@@ -24,6 +26,179 @@ import { getUnreadAmodiataireGroupCount } from './amodiataire-chat.routes.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 
 const router = Router();
+
+const MSG_ATTACH_TICKET_PREFIX = 'scodi:msg-attach-ticket:';
+const MSG_ATTACH_TICKET_TTL_SECONDS = 120;
+const localMsgAttachTickets = new Map<string, { messageId: number; isGroup: boolean; expiresAt: number }>();
+
+function pruneLocalMsgAttachTickets(): void {
+  const now = Date.now();
+  for (const [k, v] of localMsgAttachTickets.entries()) {
+    if (v.expiresAt <= now) localMsgAttachTickets.delete(k);
+  }
+}
+
+async function canAccessIndividualMessage(userId: number, reqUser: any, message: any): Promise<boolean> {
+  const isSuper = reqUser?.isSuperAdmin === true || reqUser?.role === 'superadmin';
+  if (isSuper || Number(message.senderId) === Number(userId) || Number(message.recipientId) === Number(userId)) {
+    return true;
+  }
+  const [userRow] = await db
+    .select({ isSuperAdmin: users.isSuperAdmin, role: users.role })
+    .from(users)
+    .where(eq(users.id, userId))
+    .limit(1);
+  if (userRow?.isSuperAdmin === true || userRow?.role === 'superadmin' || userRow?.role === 'super_admin') {
+    return true;
+  }
+  const superAdminRow = await db
+    .select({ id: superAdmins.userId })
+    .from(superAdmins)
+    .where(eq(superAdmins.userId, userId))
+    .limit(1);
+  return Boolean(superAdminRow && superAdminRow.length > 0);
+}
+
+function canAccessGroupMessage(userId: number, reqUser: any, groupMessage: any): boolean {
+  const callerRole = String(reqUser?.role || '').toLowerCase();
+  const isPrivileged =
+    Boolean(reqUser?.isSuperAdmin) ||
+    callerRole === 'admin' ||
+    callerRole === 'superadmin' ||
+    callerRole === 'super_admin' ||
+    Number(groupMessage.senderId) === Number(userId);
+  if (isPrivileged) return true;
+  const targetRole = String(groupMessage.targetRole || '').trim().toLowerCase();
+  const targetRegion = String(groupMessage.targetRegion || '').trim().toLowerCase();
+  const userRegion = String(reqUser?.region || '').trim().toLowerCase();
+  const roleMatches = !targetRole || targetRole === 'all' || targetRole === callerRole;
+  const regionMatches = !targetRegion || targetRegion === userRegion;
+  return roleMatches && regionMatches;
+}
+
+// Crée un jeton temporaire opaque (120s) pour enregistrer une pièce jointe message sur APK (zéro JWT en URL)
+router.post('/attachment-ticket', isAuthenticated, async (req: Request, res: Response) => {
+  try {
+    const userId = Number((req as any)?.user?.id || 0);
+    if (!userId) return res.status(401).json({ message: 'Non authentifié' });
+
+    const messageId = Number(req.body?.messageId);
+    const isGroup = Boolean(req.body?.isGroup);
+    if (!Number.isInteger(messageId) || messageId <= 0 || messageId > 2147483647) {
+      return res.status(400).json({ message: 'Identifiant de message invalide.' });
+    }
+
+    const rl = await checkDistributedRateLimit(`msg-attach-ticket:${userId}`, 30, 60_000);
+    if (!rl.allowed) {
+      return res.status(429).json({ message: 'Trop de requêtes de téléchargement.' });
+    }
+
+    let filename = 'fichier';
+    if (isGroup) {
+      const groupMessage = await storage.getGroupMessage(messageId);
+      if (!groupMessage || !groupMessage.attachmentPath) {
+        return res.status(404).json({ message: 'Pièce jointe introuvable.' });
+      }
+      if (!canAccessGroupMessage(userId, (req as any).user, groupMessage)) {
+        return res.status(403).json({ message: 'Accès refusé à cette pièce jointe.' });
+      }
+      filename = normalizeOriginalFilename(groupMessage.attachmentName || 'fichier');
+    } else {
+      const message = await storage.getMessage(messageId);
+      if (!message || !message.attachmentPath) {
+        return res.status(404).json({ message: 'Pièce jointe introuvable.' });
+      }
+      if (!(await canAccessIndividualMessage(userId, (req as any).user, message))) {
+        return res.status(403).json({ message: 'Accès refusé.' });
+      }
+      filename = normalizeOriginalFilename(message.attachmentName || 'fichier');
+    }
+
+    const token = crypto.randomBytes(24).toString('base64url');
+    const payload = { messageId, isGroup };
+    const redis = getRedisClient();
+    let storedInRedis = false;
+    if (redis && typeof redis.set === 'function') {
+      try {
+        await redis.set(`${MSG_ATTACH_TICKET_PREFIX}${token}`, JSON.stringify(payload), 'EX', MSG_ATTACH_TICKET_TTL_SECONDS);
+        storedInRedis = true;
+      } catch {}
+    }
+    if (!storedInRedis) {
+      pruneLocalMsgAttachTickets();
+      localMsgAttachTickets.set(token, { ...payload, expiresAt: Date.now() + MSG_ATTACH_TICKET_TTL_SECONDS * 1000 });
+    }
+
+    return res.json({
+      ticketUrl: `/api/messages/download-ticket/${token}`,
+      filename,
+      expiresInSeconds: MSG_ATTACH_TICKET_TTL_SECONDS,
+    });
+  } catch (err) {
+    console.error('[POST /api/messages/attachment-ticket] Erreur:', err);
+    return res.status(500).json({ message: 'Impossible de préparer le téléchargement.' });
+  }
+});
+
+// Route publique par jeton opaque courte durée (120s) pour téléchargement natif Android/iOS
+router.get('/download-ticket/:token', async (req: Request, res: Response) => {
+  try {
+    const token = String(req.params.token || '').trim();
+    if (!/^[A-Za-z0-9_-]{32,64}$/.test(token)) {
+      return res.status(400).json({ message: 'Jeton de téléchargement invalide.' });
+    }
+    const ip = String(req.ip || req.socket?.remoteAddress || 'unknown');
+    const rl = await checkDistributedRateLimit(`msg-attach-dl:${ip}`, 40, 60_000);
+    if (!rl.allowed) {
+      return res.status(429).json({ message: 'Trop de requêtes de téléchargement.' });
+    }
+
+    let entry: { messageId: number; isGroup: boolean } | null = null;
+    const redis = getRedisClient();
+    if (redis && typeof redis.get === 'function') {
+      try {
+        const raw = await redis.get(`${MSG_ATTACH_TICKET_PREFIX}${token}`);
+        if (raw && typeof raw === 'string') {
+          entry = JSON.parse(raw);
+        }
+      } catch {}
+    }
+    if (!entry) {
+      pruneLocalMsgAttachTickets();
+      const local = localMsgAttachTickets.get(token);
+      if (local) entry = { messageId: local.messageId, isGroup: local.isGroup };
+    }
+    if (!entry || !entry.messageId) {
+      return res.status(404).send('Lien de téléchargement expiré ou introuvable.');
+    }
+
+    const record = entry.isGroup
+      ? await storage.getGroupMessage(entry.messageId)
+      : await storage.getMessage(entry.messageId);
+    if (!record || !record.attachmentPath) {
+      return res.status(404).send('Fichier introuvable.');
+    }
+    const fileData = await readMessageAttachment(record.attachmentPath);
+    if (!fileData) {
+      return res.status(404).send('Fichier introuvable.');
+    }
+
+    const mime = guessMimeFromFilename(
+      record.attachmentName || record.attachmentPath,
+      record.attachmentMime || undefined
+    );
+    const fileName = normalizeOriginalFilename(record.attachmentName || 'fichier');
+    res.setHeader('Content-Type', mime);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`);
+    res.setHeader('Content-Length', String(fileData.size));
+    return res.send(fileData.buffer);
+  } catch (err) {
+    console.error('[GET /api/messages/download-ticket] Erreur:', err);
+    return res.status(500).send('Erreur lors du téléchargement.');
+  }
+});
 
 // Mémoire → écriture explicite (disque + PostgreSQL) pour éviter toute perte au redéploiement
 const upload = multer({

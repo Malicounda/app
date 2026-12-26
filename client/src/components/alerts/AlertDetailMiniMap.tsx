@@ -1,18 +1,26 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { Compass, MapPinOff, Maximize2, Minus, Plus } from "lucide-react";
+import { Compass, Globe, Map as MapIcon, MapPinOff, Maximize2, Minus, Plus } from "lucide-react";
 
 interface AlertDetailMiniMapProps {
   latitude?: number | null;
   longitude?: number | null;
   title?: string;
   onExpand?: () => void;
+  className?: string;
 }
 
 const PLAN_TILE_URL = "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
-const SATELLITE_TILE_URL =
-  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+const SATELLITE_HYBRID_TILE_URL = "https://mt{s}.google.com/vt/lyrs=y&x={x}&y={y}&z={z}";
+
+function latLonToTileXY(lat: number, lon: number, zoom: number): { x: number; y: number } {
+  const n = Math.pow(2, zoom);
+  const x = Math.floor(((lon + 180) / 360) * n);
+  const latRad = (lat * Math.PI) / 180;
+  const y = Math.floor(((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n);
+  return { x, y };
+}
 
 function buildAlertPinHtml(): string {
   return `
@@ -32,18 +40,35 @@ export const AlertDetailMiniMap: React.FC<AlertDetailMiniMapProps> = ({
   longitude,
   title,
   onExpand,
+  className,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
-  const [basemap, setBasemap] = useState<"plan" | "satellite">("plan");
+  const [basemap, setBasemap] = useState<"plan" | "satellite">("satellite");
+  const [thumbError, setThumbError] = useState(false);
 
   const hasCoords =
     typeof latitude === "number" &&
     typeof longitude === "number" &&
     Number.isFinite(latitude) &&
     Number.isFinite(longitude);
+
+  const previewTileUrls = useMemo(() => {
+    const lat = hasCoords ? (latitude as number) : 14.79;
+    const lon = hasCoords ? (longitude as number) : -16.93;
+    const z = 11;
+    const { x, y } = latLonToTileXY(lat, lon, z);
+    return {
+      plan: `https://a.tile.openstreetmap.org/${z}/${x}/${y}.png`,
+      satellite: `https://mt1.google.com/vt/lyrs=y&x=${x}&y=${y}&z=${z}`,
+    };
+  }, [hasCoords, latitude, longitude]);
+
+  useEffect(() => {
+    setThumbError(false);
+  }, [basemap, previewTileUrls.plan, previewTileUrls.satellite]);
 
   useEffect(() => {
     if (!hasCoords || !containerRef.current) return;
@@ -57,8 +82,9 @@ export const AlertDetailMiniMap: React.FC<AlertDetailMiniMapProps> = ({
       scrollWheelZoom: false,
     });
 
-    const initialLayer = L.tileLayer(PLAN_TILE_URL, {
-      maxZoom: 19,
+    const initialLayer = L.tileLayer(SATELLITE_HYBRID_TILE_URL, {
+      maxZoom: 20,
+      subdomains: ["0", "1", "2", "3"],
       crossOrigin: true,
     }).addTo(map);
 
@@ -86,8 +112,21 @@ export const AlertDetailMiniMap: React.FC<AlertDetailMiniMapProps> = ({
       }
     }, 120);
 
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && containerRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        try {
+          map.invalidateSize({ animate: false });
+        } catch {
+          // ignore
+        }
+      });
+      resizeObserver.observe(containerRef.current);
+    }
+
     return () => {
       window.clearTimeout(timer);
+      resizeObserver?.disconnect();
       try {
         map.remove();
       } catch {
@@ -126,17 +165,23 @@ export const AlertDetailMiniMap: React.FC<AlertDetailMiniMapProps> = ({
     if (tileLayerRef.current) {
       map.removeLayer(tileLayerRef.current);
     }
-    const url = basemap === "satellite" ? SATELLITE_TILE_URL : PLAN_TILE_URL;
-    const nextLayer = L.tileLayer(url, {
-      maxZoom: 19,
-      crossOrigin: true,
-    }).addTo(map);
+    const nextLayer =
+      basemap === "satellite"
+        ? L.tileLayer(SATELLITE_HYBRID_TILE_URL, {
+            maxZoom: 20,
+            subdomains: ["0", "1", "2", "3"],
+            crossOrigin: true,
+          }).addTo(map)
+        : L.tileLayer(PLAN_TILE_URL, {
+            maxZoom: 19,
+            crossOrigin: true,
+          }).addTo(map);
     tileLayerRef.current = nextLayer;
   }, [basemap]);
 
   if (!hasCoords) {
     return (
-      <div className="h-56 w-full bg-slate-100/90 border-b border-slate-200/80 flex flex-col items-center justify-center gap-2 text-slate-500 px-4 text-center">
+      <div className={`${className || "h-56"} w-full bg-slate-100/90 border-b border-slate-200/80 flex flex-col items-center justify-center gap-2 text-slate-500 px-4 text-center`}>
         <MapPinOff className="h-7 w-7 text-slate-400" />
         <p className="text-sm font-medium text-slate-600">Coordonnées GPS non disponibles</p>
         <p className="text-xs text-slate-400">Aucune position géographique n&apos;est associée à ce signalement.</p>
@@ -145,7 +190,7 @@ export const AlertDetailMiniMap: React.FC<AlertDetailMiniMapProps> = ({
   }
 
   return (
-    <div className="relative h-60 xl:h-64 w-full bg-slate-100 border-b border-slate-200/80 overflow-hidden select-none">
+    <div className={`relative ${className || "h-60 xl:h-64"} w-full bg-slate-100 border-b border-slate-200/80 overflow-hidden select-none`}>
       <div
         ref={containerRef}
         className="h-full w-full z-0"
@@ -202,35 +247,30 @@ export const AlertDetailMiniMap: React.FC<AlertDetailMiniMapProps> = ({
         </button>
       )}
 
-      {/* Vignette bascule Plan / Satellite (bas gauche) */}
+      {/* Vignette bascule Plan / Satellite (bas gauche, aperçu réel lisible) */}
       <button
         type="button"
         onClick={() => setBasemap((prev) => (prev === "plan" ? "satellite" : "plan"))}
-        className="absolute bottom-3 left-3 z-[400] h-11 w-11 rounded-lg border-2 border-white shadow-md overflow-hidden group focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
+        className="absolute bottom-3 left-3 z-[400] h-14 w-14 rounded-xl border-2 border-white bg-slate-800 shadow-[0_3px_10px_rgba(0,0,0,0.35)] overflow-hidden group focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 transition-transform active:scale-95"
         title={basemap === "plan" ? "Passer en vue Satellite" : "Passer en vue Plan"}
         aria-label={basemap === "plan" ? "Passer en vue Satellite" : "Passer en vue Plan"}
       >
-        {basemap === "plan" ? (
-          <div
-            className="h-full w-full flex items-end justify-center pb-0.5 text-[9px] font-bold text-white tracking-tight"
-            style={{
-              background:
-                "radial-gradient(circle at 35% 35%, #5b6d49 0%, #3a4f34 45%, #1e2d24 100%)",
-            }}
-          >
-            Sat.
-          </div>
+        {!thumbError ? (
+          <img
+            src={basemap === "satellite" ? previewTileUrls.plan : previewTileUrls.satellite}
+            alt={basemap === "satellite" ? "Vue Plan" : "Vue Satellite"}
+            onError={() => setThumbError(true)}
+            className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-200"
+            draggable={false}
+          />
         ) : (
-          <div
-            className="h-full w-full flex items-end justify-center pb-0.5 text-[9px] font-bold text-slate-800 tracking-tight"
-            style={{
-              background:
-                "linear-gradient(135deg, #e2e8f0 0%, #f1f5f9 45%, #bbf7d0 75%, #bae6fd 100%)",
-            }}
-          >
-            Plan
+          <div className={`h-full w-full flex items-center justify-center pb-3 ${basemap === "satellite" ? "bg-slate-100 text-slate-700" : "bg-emerald-950 text-emerald-200"}`}>
+            {basemap === "satellite" ? <MapIcon className="h-5 w-5" /> : <Globe className="h-5 w-5" />}
           </div>
         )}
+        <span className="absolute inset-x-0 bottom-0 bg-slate-950/80 text-white text-[9.5px] font-semibold leading-tight py-0.5 text-center tracking-wide">
+          {basemap === "satellite" ? "Plan" : "Satellite"}
+        </span>
       </button>
     </div>
   );

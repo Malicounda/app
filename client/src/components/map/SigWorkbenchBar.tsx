@@ -31,6 +31,16 @@ import {
   Undo2,
   X,
 } from 'lucide-react';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -803,6 +813,9 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
   const patchSeqByLayerRef = useRef<Record<number, number>>({});
 
   const [composerOpen, setComposerOpen] = useState(false);
+  const [totalLayersCount, setTotalLayersCount] = useState<number>(0);
+  const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false);
+  const [clearingAll, setClearingAll] = useState(false);
 
   const workLayersRef = useRef<SigWorkLayer[]>(workLayers);
   workLayersRef.current = workLayers;
@@ -1225,6 +1238,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
           };
         });
         const orderedList = applySavedLayerOrder(list);
+        setTotalLayersCount(typeof json.totalCount === 'number' ? json.totalCount : orderedList.length);
         onWorkLayersChange(orderedList);
         if (orderedList.length > 0 && !selectedLayerId) {
           setSelectedLayerId(orderedList[0].id);
@@ -1443,6 +1457,7 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
     });
     const nextList = [...styledLayers, ...workLayersRef.current];
     workLayersRef.current = nextList;
+    setTotalLayersCount((prev) => prev + styledLayers.length);
     onWorkLayersChange(nextList);
     setSelectedLayerId(styledLayers[0].id);
     setDrawerOpen(true);
@@ -1630,17 +1645,62 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
         credentials: 'include',
       });
       if (!res.ok) {
-        toast({ title: 'Suppression impossible', variant: 'destructive' });
+        const errBody = await res.json().catch(() => null);
+        toast({
+          title: 'Suppression impossible',
+          description: errBody?.message || `Erreur serveur (${res.status}).`,
+          variant: 'destructive',
+        });
         return;
       }
+      setTotalLayersCount((prev) => Math.max(0, prev - 1));
     }
     const next = workLayersRef.current.filter((l) => l.id !== layer.id);
     workLayersRef.current = next;
+    saveLayerOrderLocal(next);
     onWorkLayersChange(next);
     if (selectedLayerId === layer.id) setSelectedLayerId(next[0]?.id ?? null);
     if (attrLayerId === layer.id) setAttrLayerId(null);
     if (sigHighlight?.layerId === layer.id) onHighlightChange?.(null);
     toast({ title: 'Couche retirée', description: layer.name });
+  };
+
+  const handleClearAllLayers = async () => {
+    if (clearingAll) return;
+    setClearingAll(true);
+    try {
+      const hasPersisted = workLayersRef.current.some((l) => !l.isTemporary) || totalLayersCount > 0;
+      if (hasPersisted) {
+        const res = await fetch(resolveApiUrl('/api/sig-workbench/layers/bulk-delete'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+          credentials: 'include',
+          body: JSON.stringify({ deleteAll: true }),
+        });
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => null);
+          toast({
+            title: 'Suppression impossible',
+            description: errBody?.message || `Erreur serveur (${res.status}).`,
+            variant: 'destructive',
+          });
+          return;
+        }
+      }
+      workLayersRef.current = [];
+      saveLayerOrderLocal([]);
+      setTotalLayersCount(0);
+      onWorkLayersChange([]);
+      setSelectedLayerId(null);
+      setAttrLayerId(null);
+      onHighlightChange?.(null);
+      setConfirmClearAllOpen(false);
+      toast({ title: 'Couches supprimées', description: 'Toutes les couches de travail ont été retirées définitivement.' });
+    } catch {
+      toast({ title: 'Erreur réseau', description: 'Impossible de supprimer les couches.', variant: 'destructive' });
+    } finally {
+      setClearingAll(false);
+    }
   };
 
   const openAttributeTable = (layer: SigWorkLayer) => {
@@ -2890,11 +2950,11 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
             <div className="flex-1 min-h-[120px] rounded-xl border border-slate-200 bg-white overflow-hidden flex flex-col">
               <div className="px-2.5 py-1.5 border-b border-slate-100 flex items-center justify-between gap-1.5 shrink-0">
                 <span className="font-bold text-slate-600 uppercase text-[10px] tracking-wide truncate">
-                  Couches de travail ({workLayers.length})
+                  Couches de travail ({totalLayersCount > workLayers.length ? `${workLayers.length}/${totalLayersCount}` : workLayers.length})
                 </span>
                 <div className="flex items-center gap-1.5 shrink-0">
                   {selectedLayer && (
-                    <span className="text-[10px] text-slate-500 tabular-nums truncate max-w-[125px]">
+                    <span className="text-[10px] text-slate-500 tabular-nums truncate max-w-[105px]">
                       {selectedLayer.featureCount} ent. - {selectedLayer.surfaceHa.toLocaleString('fr-FR')} ha
                     </span>
                   )}
@@ -2923,6 +2983,17 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
                       </div>
                     );
                   })()}
+                  {workLayers.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmClearAllOpen(true)}
+                      title="Supprimer toutes les couches de travail"
+                      aria-label="Supprimer toutes les couches de travail"
+                      className="h-6 w-6 rounded-md border border-red-200 bg-red-50/70 text-red-600 hover:bg-red-100 hover:text-red-700 flex items-center justify-center transition-colors shrink-0"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -4376,6 +4447,30 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
         activeBasemap={activeBasemap}
         getMapView={getMapView}
       />
+
+      <AlertDialog open={confirmClearAllOpen} onOpenChange={(o) => !clearingAll && setConfirmClearAllOpen(o)}>
+        <AlertDialogContent className="w-[calc(100%-2rem)] max-w-md rounded-2xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Supprimer toutes les couches ?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Cette action supprimera définitivement les {Math.max(totalLayersCount, workLayers.length)} couche(s) de travail enregistrée(s) dans votre atelier SIG. Elles ne réapparaîtront plus après actualisation.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={clearingAll}>Annuler</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={clearingAll}
+              onClick={(e) => {
+                e.preventDefault();
+                void handleClearAllLayers();
+              }}
+              className="bg-red-600 hover:bg-red-700 text-white"
+            >
+              {clearingAll ? 'Suppression...' : 'Supprimer tout'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
   );
 };

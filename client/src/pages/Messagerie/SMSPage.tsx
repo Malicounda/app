@@ -13,7 +13,7 @@ import { AgentNotFoundAvatar, ContactAvatar } from "@/components/messaging/Conta
 import MessageAttachmentViewer from "@/components/messaging/MessageAttachmentViewer";
 import CameraCaptureModal from "@/components/messaging/CameraCaptureModal";
 import { guessAttachmentMime, repairAttachmentFileName } from "@/lib/attachmentMime";
-import { buildMessageAttachmentUrl } from "@/lib/messageAttachments";
+import { buildMessageAttachmentUrl, downloadMessageAttachment } from "@/lib/messageAttachments";
 import {
   formatMessagingParticipantLabel,
   isExternalMessagingViewer,
@@ -23,7 +23,7 @@ import {
 import { useInternalMessaging } from "@/hooks/useInternalMessaging";
 import { compressImageFileToWebp, isImageUploadFile } from "@/lib/imageCompression";
 import { getMessagingDomaineIdForHook } from "@/utils/messagingDomain";
-import { ArrowLeft, MoreVertical, Plus, Search, Send, Trash2, User, Users, X, Paperclip, Check, CheckCheck, Clock, Camera, Image as ImageIcon, Loader2 } from "lucide-react";
+import { ArrowLeft, Download, Maximize2, MoreVertical, Pencil, Plus, Search, Send, Trash2, User, Users, X, Paperclip, Check, CheckCheck, Clock, Camera, Image as ImageIcon, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
 
@@ -33,6 +33,7 @@ interface AttachmentPreview {
   name?: string | null;
   mime?: string | null;
   size?: number | null;
+  rawMsgObj?: any;
 }
 
 const GLOBAL_TARGETS = [
@@ -1059,6 +1060,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                         name: attachmentName,
                         mime: attachmentMime,
                         size: m.rawMsgObj?.attachmentSize,
+                        rawMsgObj: m.rawMsgObj,
                       });
                     };
 
@@ -1534,7 +1536,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
         {/* Tiroir d'actions tactiles de type smartphone */}
         {activeActionMessage && (
           <div
-            className="fixed inset-0 bg-black/40 backdrop-blur-[2px] z-50 flex items-end justify-center p-4 pb-20"
+            className="fixed inset-0 bg-black/40 backdrop-blur-[2px] z-[10020] flex items-end justify-center p-4 pb-[max(5rem,env(safe-area-inset-bottom))]"
             onClick={() => setActiveActionMessage(null)}
           >
             <div
@@ -1567,7 +1569,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                       }}
                       className="w-full text-left px-5 py-4 text-sm font-semibold text-gray-700 hover:bg-gray-100 active:bg-gray-200 flex items-center gap-3 transition-colors"
                     >
-                      <span className="text-lg">✏️</span> Modifier le message
+                      <Pencil className="h-4 w-4 text-slate-600 shrink-0" /> Modifier le message
                     </button>
                   );
                 })()}
@@ -1576,38 +1578,50 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                   const mObj = activeActionMessage.rawMsgObj;
                   const hasAttachment = Boolean(mObj?.attachmentPath || mObj?.attachmentName);
                   if (!hasAttachment) return null;
-                  
+                  const isGrp = Boolean(mObj.isGroupMessage || mObj.isGroup);
+                  const attName = repairAttachmentFileName(mObj.attachmentName) || 'fichier';
+                  const attMime = guessAttachmentMime(attName, mObj.attachmentMime);
                   return (
-                    <button
-                      onClick={() => {
-                        const url = buildMessageAttachmentUrl(Number(mObj.id), {
-                          isGroup: mObj.isGroup,
-                          download: true
-                        });
-                        const isCapacitor = typeof window !== 'undefined' && !!(window as any).Capacitor;
-                        const isCustomApk = typeof navigator !== 'undefined' && (/AlerteAPK/i.test(navigator.userAgent) || /ChasseAPK/i.test(navigator.userAgent));
-                        
-                        if (isCapacitor || isCustomApk) {
-                          const token = localStorage.getItem('token');
-                          let finalUrl = url;
-                          if (token) finalUrl += `&token=${encodeURIComponent(token)}`;
-                          window.location.href = finalUrl;
-                        } else {
-                          const a = document.createElement('a');
-                          a.href = url;
-                          a.target = '_blank';
-                          a.download = mObj.attachmentName || 'fichier';
-                          a.style.display = 'none';
-                          document.body.appendChild(a);
-                          a.click();
-                          setTimeout(() => document.body.removeChild(a), 200);
-                        }
-                        setActiveActionMessage(null);
-                      }}
-                      className="w-full text-left px-5 py-4 text-sm font-semibold text-green-700 hover:bg-green-50 active:bg-green-100 flex items-center gap-3 transition-colors"
-                    >
-                      <span className="text-lg">📥</span> Télécharger la pièce jointe
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreview({
+                            messageId: Number(mObj.id),
+                            isGroup: isGrp,
+                            name: attName,
+                            mime: attMime,
+                            size: mObj.attachmentSize,
+                            rawMsgObj: mObj,
+                          });
+                          setActiveActionMessage(null);
+                        }}
+                        className="w-full text-left px-5 py-4 text-sm font-semibold text-slate-800 hover:bg-slate-100 active:bg-slate-200 flex items-center gap-3 transition-colors"
+                      >
+                        <Maximize2 className="h-4 w-4 text-slate-700 shrink-0" /> Voir en plein écran
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setActiveActionMessage(null);
+                          void downloadMessageAttachment({
+                            messageId: Number(mObj.id),
+                            isGroup: isGrp,
+                            filename: attName,
+                            mime: attMime,
+                          }).catch((err: any) => {
+                            toast({
+                              title: 'Enregistrement impossible',
+                              description: err?.message || 'Impossible de télécharger ce fichier.',
+                              variant: 'destructive',
+                            });
+                          });
+                        }}
+                        className="w-full text-left px-5 py-4 text-sm font-semibold text-green-700 hover:bg-green-50 active:bg-green-100 flex items-center gap-3 transition-colors"
+                      >
+                        <Download className="h-4 w-4 text-green-700 shrink-0" /> Enregistrer sur l'appareil
+                      </button>
+                    </>
                   );
                 })()}
 
@@ -1621,7 +1635,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                   }}
                   className="w-full text-left px-5 py-4 text-sm font-semibold text-red-600 hover:bg-red-50 active:bg-red-100 flex items-center gap-3 transition-colors"
                 >
-                  <span className="text-lg">🗑️</span> Supprimer pour moi
+                  <Trash2 className="h-4 w-4 text-red-600 shrink-0" /> Supprimer pour moi
                 </button>
               </div>
 
@@ -1742,7 +1756,13 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
             </div>
           </div>
         </div>
-        <MessageAttachmentViewer payload={preview} onClose={() => setPreview(null)} />
+        <MessageAttachmentViewer
+          payload={preview}
+          onClose={() => setPreview(null)}
+          onDelete={async (p) => {
+            if (p.rawMsgObj) await handleDelete(p.rawMsgObj);
+          }}
+        />
       </div>
     );
   }
@@ -1898,6 +1918,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                             name: attachmentName,
                             mime: attachmentMime,
                             size: m.rawMsgObj?.attachmentSize,
+                            rawMsgObj: m.rawMsgObj,
                           });
                         };
 
@@ -2112,7 +2133,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
       {/* Tiroir d'actions tactiles de type smartphone */}
       {activeActionMessage && (
         <div
-          className="fixed inset-0 bg-black/40 backdrop-blur-[2px] z-50 flex items-end justify-center p-4 pb-20"
+          className="fixed inset-0 bg-black/40 backdrop-blur-[2px] z-[10020] flex items-end justify-center p-4 pb-[max(5rem,env(safe-area-inset-bottom))]"
           onClick={() => setActiveActionMessage(null)}
         >
           <div
@@ -2128,38 +2149,50 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                 const mObj = activeActionMessage.rawMsgObj;
                 const hasAttachment = Boolean(mObj?.attachmentPath || mObj?.attachmentName);
                 if (!hasAttachment) return null;
-                
+                const isGrp = Boolean(mObj.isGroupMessage || mObj.isGroup);
+                const attName = repairAttachmentFileName(mObj.attachmentName) || 'fichier';
+                const attMime = guessAttachmentMime(attName, mObj.attachmentMime);
                 return (
-                  <button
-                    onClick={() => {
-                      const url = buildMessageAttachmentUrl(Number(mObj.id), {
-                        isGroup: mObj.isGroup,
-                        download: true
-                      });
-                      const isCapacitor = typeof window !== 'undefined' && !!(window as any).Capacitor;
-                      const isCustomApk = typeof navigator !== 'undefined' && (/AlerteAPK/i.test(navigator.userAgent) || /ChasseAPK/i.test(navigator.userAgent));
-                      
-                      if (isCapacitor || isCustomApk) {
-                        const token = localStorage.getItem('token');
-                        let finalUrl = url;
-                        if (token) finalUrl += `&token=${encodeURIComponent(token)}`;
-                        window.location.href = finalUrl;
-                      } else {
-                        const a = document.createElement('a');
-                        a.href = url;
-                        a.target = '_blank';
-                        a.download = mObj.attachmentName || 'fichier';
-                        a.style.display = 'none';
-                        document.body.appendChild(a);
-                        a.click();
-                        setTimeout(() => document.body.removeChild(a), 200);
-                      }
-                      setActiveActionMessage(null);
-                    }}
-                    className="w-full text-left px-5 py-4 text-sm font-semibold text-green-700 hover:bg-green-50 active:bg-green-100 flex items-center gap-3 transition-colors"
-                  >
-                    <span className="text-lg">📥</span> Télécharger la pièce jointe
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPreview({
+                          messageId: Number(mObj.id),
+                          isGroup: isGrp,
+                          name: attName,
+                          mime: attMime,
+                          size: mObj.attachmentSize,
+                          rawMsgObj: mObj,
+                        });
+                        setActiveActionMessage(null);
+                      }}
+                      className="w-full text-left px-5 py-4 text-sm font-semibold text-slate-800 hover:bg-slate-100 active:bg-slate-200 flex items-center gap-3 transition-colors"
+                    >
+                      <Maximize2 className="h-4 w-4 text-slate-700 shrink-0" /> Voir en plein écran
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveActionMessage(null);
+                        void downloadMessageAttachment({
+                          messageId: Number(mObj.id),
+                          isGroup: isGrp,
+                          filename: attName,
+                          mime: attMime,
+                        }).catch((err: any) => {
+                          toast({
+                            title: 'Enregistrement impossible',
+                            description: err?.message || 'Impossible de télécharger ce fichier.',
+                            variant: 'destructive',
+                          });
+                        });
+                      }}
+                      className="w-full text-left px-5 py-4 text-sm font-semibold text-green-700 hover:bg-green-50 active:bg-green-100 flex items-center gap-3 transition-colors"
+                    >
+                      <Download className="h-4 w-4 text-green-700 shrink-0" /> Enregistrer sur l'appareil
+                    </button>
+                  </>
                 );
               })()}
 
@@ -2173,7 +2206,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                 }}
                 className="w-full text-left px-5 py-4 text-sm font-semibold text-red-600 hover:bg-red-50 active:bg-red-100 flex items-center gap-3 transition-colors"
               >
-                <span className="text-lg">🗑️</span> Supprimer pour moi
+                <Trash2 className="h-4 w-4 text-red-600 shrink-0" /> Supprimer pour moi
               </button>
             </div>
 
@@ -2208,7 +2241,13 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
           </div>
         </div>
       )}
-      <MessageAttachmentViewer payload={preview} onClose={() => setPreview(null)} />
+      <MessageAttachmentViewer
+          payload={preview}
+          onClose={() => setPreview(null)}
+          onDelete={async (p) => {
+            if (p.rawMsgObj) await handleDelete(p.rawMsgObj);
+          }}
+        />
       <CameraCaptureModal
         open={showCameraModal}
         onClose={() => setShowCameraModal(false)}

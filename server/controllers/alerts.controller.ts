@@ -43,9 +43,13 @@ function normalizeTreatmentStatus(value: unknown): AlertTreatmentStatus {
   return 'nouvelle';
 }
 
-function formatTreatedByName(firstName?: string | null, lastName?: string | null): string | null {
-  const full = [firstName, lastName].filter((p) => typeof p === 'string' && p.trim().length > 0).join(' ').trim();
-  return full || null;
+function formatTreatedByName(
+  firstName?: string | null,
+  lastName?: string | null,
+  grade?: string | null
+): string | null {
+  const parts = [grade, firstName, lastName].filter((p) => typeof p === 'string' && p.trim().length > 0).map((p) => String(p).trim());
+  return parts.length > 0 ? parts.join(' ') : null;
 }
 
 // Enum pour les rôles utilisateur (équivalent Prisma)
@@ -381,11 +385,13 @@ export const getMapAlerts = async (req: Request, res: Response, next: NextFuncti
               a.resolution_note,
               tu.first_name AS treated_by_first_name,
               tu.last_name AS treated_by_last_name,
+              tag.grade AS treated_by_grade,
               u.username, u.first_name, u.last_name, u.phone, u.role, u.region AS user_region, u.departement AS user_departement,
               ag.grade, rm.label_fr AS role_metier_label
             FROM alerts a
             LEFT JOIN users u ON u.id = a.sender_id
             LEFT JOIN users tu ON tu.id = a.treated_by_user_id
+            LEFT JOIN agents tag ON tag.user_id = tu.id
             LEFT JOIN agents ag ON ag.user_id = u.id
             LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
             WHERE ${whereClause}
@@ -444,7 +450,7 @@ export const getMapAlerts = async (req: Request, res: Response, next: NextFuncti
                     imagePath: a.image_path ?? null,
                     treatmentStatus: normalizeTreatmentStatus(a.treatment_status),
                     treatedByUserId: a.treated_by_user_id ? Number(a.treated_by_user_id) : null,
-                    treatedByName: formatTreatedByName(a.treated_by_first_name, a.treated_by_last_name),
+                    treatedByName: formatTreatedByName(a.treated_by_first_name, a.treated_by_last_name, a.treated_by_grade),
                     treatedAt: a.treated_at ?? null,
                     resolutionNote: a.resolution_note ?? null,
                     sender: {
@@ -1591,12 +1597,13 @@ export const getReceivedAlerts = async (req: Request, res: Response, next: NextF
                     a.id as alert_id_full, a.title, a.message as alert_message, a.nature, a.region, a.zone,
                     a.lat, a.lon, a.departement, a.commune, a.arrondissement, a.localite, a.sender_id, a.created_at as alert_created_at, a.updated_at as alert_updated_at, a.audio_path, a.image_path,
                     a.treatment_status, a.treated_by_user_id, a.treated_at, a.resolution_note,
-                    tu.first_name as treated_by_first_name, tu.last_name as treated_by_last_name,
+                    tu.first_name as treated_by_first_name, tu.last_name as treated_by_last_name, tag.grade as treated_by_grade,
                     u.id as sender_id_full, u.username, u.first_name, u.last_name, u.phone as sender_phone, u.role, u.region as sender_region, u.departement as sender_departement,
                     ag.grade as sender_grade, rm.label_fr as sender_role_metier
                 FROM alerts a
                 LEFT JOIN users u ON a.sender_id = u.id
                 LEFT JOIN users tu ON tu.id = a.treated_by_user_id
+                LEFT JOIN agents tag ON tag.user_id = tu.id
                 LEFT JOIN notifications n ON n.alert_id = a.id AND n.user_id = ${authenticatedUser.id}
                 LEFT JOIN agents ag ON ag.user_id = u.id
                 LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
@@ -1617,13 +1624,14 @@ export const getReceivedAlerts = async (req: Request, res: Response, next: NextF
                     a.id as alert_id_full, a.title, a.message as alert_message, a.nature, a.region, a.zone,
                     a.lat, a.lon, a.departement, a.commune, a.arrondissement, a.localite, a.sender_id, a.created_at as alert_created_at, a.updated_at as alert_updated_at, a.audio_path, a.image_path,
                     a.treatment_status, a.treated_by_user_id, a.treated_at, a.resolution_note,
-                    tu.first_name as treated_by_first_name, tu.last_name as treated_by_last_name,
+                    tu.first_name as treated_by_first_name, tu.last_name as treated_by_last_name, tag.grade as treated_by_grade,
                     u.id as sender_id_full, u.username, u.first_name, u.last_name, u.phone as sender_phone, u.role, u.region as sender_region, u.departement as sender_departement,
                     ag.grade as sender_grade, rm.label_fr as sender_role_metier
                 FROM notifications n
                 LEFT JOIN alerts a ON n.alert_id = a.id
                 LEFT JOIN users u ON a.sender_id = u.id
                 LEFT JOIN users tu ON tu.id = a.treated_by_user_id
+                LEFT JOIN agents tag ON tag.user_id = tu.id
                 LEFT JOIN agents ag ON ag.user_id = u.id
                 LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
                 WHERE n.user_id = ${authenticatedUser.id}
@@ -1667,7 +1675,7 @@ export const getReceivedAlerts = async (req: Request, res: Response, next: NextF
                 imagePath: n.image_path ?? null,
                 treatmentStatus: normalizeTreatmentStatus(n.treatment_status),
                 treatedByUserId: n.treated_by_user_id ? Number(n.treated_by_user_id) : null,
-                treatedByName: formatTreatedByName(n.treated_by_first_name, n.treated_by_last_name),
+                treatedByName: formatTreatedByName(n.treated_by_first_name, n.treated_by_last_name, n.treated_by_grade),
                 treatedAt: n.treated_at ?? null,
                 resolutionNote: n.resolution_note ?? null,
                 sender_id: n.sender_id,
@@ -1840,13 +1848,14 @@ export const getSentAlerts = async (req: Request, res: Response, next: NextFunct
                        a.sender_id, a.is_read,
                        a.created_at, a.updated_at, a.audio_path, a.image_path,
                        a.treatment_status, a.treated_by_user_id, a.treated_at, a.resolution_note,
-                       tu.first_name as treated_by_first_name, tu.last_name as treated_by_last_name,
+                       tu.first_name as treated_by_first_name, tu.last_name as treated_by_last_name, tag.grade as treated_by_grade,
                        u.username, u.first_name, u.last_name, u.role,
                        u.region as user_region, u.departement as user_departement,
                        ag.grade, rm.label_fr as role_metier_label
                 FROM alerts a
                 LEFT JOIN users u ON a.sender_id = u.id
                 LEFT JOIN users tu ON tu.id = a.treated_by_user_id
+                LEFT JOIN agents tag ON tag.user_id = tu.id
                 LEFT JOIN agents ag ON ag.user_id = u.id
                 LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
                 WHERE u.role = 'agent'
@@ -1861,13 +1870,14 @@ export const getSentAlerts = async (req: Request, res: Response, next: NextFunct
                        a.sender_id, a.is_read,
                        a.created_at, a.updated_at, a.audio_path, a.image_path,
                        a.treatment_status, a.treated_by_user_id, a.treated_at, a.resolution_note,
-                       tu.first_name as treated_by_first_name, tu.last_name as treated_by_last_name,
+                       tu.first_name as treated_by_first_name, tu.last_name as treated_by_last_name, tag.grade as treated_by_grade,
                        u.username, u.first_name, u.last_name, u.role,
                        u.region as user_region, u.departement as user_departement,
                        ag.grade, rm.label_fr as role_metier_label
                 FROM alerts a
                 LEFT JOIN users u ON a.sender_id = u.id
                 LEFT JOIN users tu ON tu.id = a.treated_by_user_id
+                LEFT JOIN agents tag ON tag.user_id = tu.id
                 LEFT JOIN agents ag ON ag.user_id = u.id
                 LEFT JOIN roles_metier rm ON rm.id = ag.role_metier_id
                 WHERE a.sender_id = ${authenticatedUser.id}
@@ -1900,7 +1910,7 @@ export const getSentAlerts = async (req: Request, res: Response, next: NextFunct
             audioPath: a.audio_path,
             treatmentStatus: normalizeTreatmentStatus(a.treatment_status),
             treatedByUserId: a.treated_by_user_id ? Number(a.treated_by_user_id) : null,
-            treatedByName: formatTreatedByName(a.treated_by_first_name, a.treated_by_last_name),
+            treatedByName: formatTreatedByName(a.treated_by_first_name, a.treated_by_last_name, a.treated_by_grade),
             treatedAt: a.treated_at ?? null,
             resolutionNote: a.resolution_note ?? null,
             sender_id: a.sender_id,
@@ -2382,7 +2392,17 @@ export const updateAlertStatus = async (req: Request, res: Response, next: NextF
             details: `Statut alerte #${numericAlertId} -> ${statusLabelFr}${effectiveNote ? ` (${effectiveNote})` : ''}`,
         }).catch(() => {});
 
-        const treatedByName = formatTreatedByName(supervisorProfile?.firstName, supervisorProfile?.lastName);
+        let treatedByGrade: string | null = null;
+        try {
+            const agGradeRows: any = await db.execute(
+                sql`SELECT grade FROM agents WHERE user_id = ${authenticatedUser.id} LIMIT 1` as any
+            );
+            const agList = Array.isArray(agGradeRows) ? agGradeRows : agGradeRows?.rows || [];
+            if (typeof agList[0]?.grade === 'string' && agList[0].grade.trim()) {
+                treatedByGrade = agList[0].grade.trim();
+            }
+        } catch {}
+        const treatedByName = formatTreatedByName(supervisorProfile?.firstName, supervisorProfile?.lastName, treatedByGrade);
         const payload = {
             alertId: numericAlertId,
             treatmentStatus: nextStatus,

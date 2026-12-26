@@ -409,10 +409,17 @@ router.get('/layers', async (req: Request, res: Response) => {
   try {
     await ensureSigWorkLayersTable();
     const isAdminUser = ['admin', 'superadmin', 'super-admin'].includes(user.role);
-    const resRows = isAdminUser
-      ? await db.execute(sql`SELECT * FROM sig_work_layers ORDER BY created_at DESC LIMIT 60`)
-      : await db.execute(sql`SELECT * FROM sig_work_layers WHERE owner_user_id = ${user.id} ORDER BY created_at DESC LIMIT 60`);
-    return res.json({ layers: extractRows(resRows).map(formatWorkLayerRow) });
+    const [resRows, countRows] = await Promise.all([
+      isAdminUser
+        ? db.execute(sql`SELECT * FROM sig_work_layers ORDER BY created_at DESC, id DESC LIMIT 500`)
+        : db.execute(sql`SELECT * FROM sig_work_layers WHERE owner_user_id = ${user.id} ORDER BY created_at DESC, id DESC LIMIT 500`),
+      isAdminUser
+        ? db.execute(sql`SELECT COUNT(*)::int AS total FROM sig_work_layers`)
+        : db.execute(sql`SELECT COUNT(*)::int AS total FROM sig_work_layers WHERE owner_user_id = ${user.id}`),
+    ]);
+    const layers = extractRows(resRows).map(formatWorkLayerRow);
+    const totalCount = Number(extractRows(countRows)[0]?.total ?? layers.length);
+    return res.json({ layers, totalCount });
   } catch (err) {
     console.error('[SIG-WORKBENCH] list layers failed:', err);
     return res.status(500).json({ message: 'Erreur lors du chargement des couches de travail.' });
@@ -1391,7 +1398,47 @@ router.patch('/layers/:id', async (req: Request, res: Response) => {
   }
 });
 
-// 6. Supprimer une couche de travail
+// 6. Suppression groupée de couches de travail (ex: vider un import DWG multi-couches)
+router.post('/layers/bulk-delete', async (req: Request, res: Response) => {
+  const user = requireSigAccess(req, res);
+  if (!user) return;
+  try {
+    await ensureSigWorkLayersTable();
+    const isAdminUser = ['admin', 'superadmin', 'super-admin'].includes(user.role);
+    const deleteAll = req.body?.deleteAll === true;
+    if (deleteAll) {
+      const del = await db.execute(sql`
+        DELETE FROM sig_work_layers
+        WHERE (${isAdminUser} OR owner_user_id = ${user.id})
+        RETURNING id
+      `);
+      return res.json({ success: true, deletedCount: extractRows(del).length });
+    }
+    const rawIds = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    const ids = Array.from(
+      new Set(
+        rawIds
+          .map((v: any) => Number(v))
+          .filter((n: number) => Number.isInteger(n) && n > 0)
+      )
+    ) as number[];
+    if (ids.length === 0) {
+      return res.status(400).json({ message: 'Aucune couche valide sélectionnée.' });
+    }
+    const idListSql = sql.join(ids.map((id) => sql`${id}`), sql`, `);
+    const del = await db.execute(sql`
+      DELETE FROM sig_work_layers
+      WHERE id IN (${idListSql}) AND (${isAdminUser} OR owner_user_id = ${user.id})
+      RETURNING id
+    `);
+    return res.json({ success: true, deletedCount: extractRows(del).length });
+  } catch (err) {
+    console.error('[SIG-WORKBENCH] bulk delete layers failed:', err);
+    return res.status(500).json({ message: 'Impossible de supprimer ces couches.' });
+  }
+});
+
+// 6b. Supprimer une couche de travail
 router.delete('/layers/:id', async (req: Request, res: Response) => {
   const user = requireSigAccess(req, res);
   if (!user) return;
@@ -1400,11 +1447,15 @@ router.delete('/layers/:id', async (req: Request, res: Response) => {
     const id = Number(req.params.id);
     if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ message: 'Identifiant invalide.' });
     const isAdminUser = ['admin', 'superadmin', 'super-admin'].includes(user.role);
-    await db.execute(sql`
+    const del = await db.execute(sql`
       DELETE FROM sig_work_layers
       WHERE id = ${id} AND (${isAdminUser} OR owner_user_id = ${user.id})
+      RETURNING id
     `);
-    return res.json({ success: true });
+    if (extractRows(del).length === 0) {
+      return res.status(404).json({ message: 'Couche introuvable ou suppression non autorisée.' });
+    }
+    return res.json({ success: true, deletedId: id });
   } catch (err) {
     console.error('[SIG-WORKBENCH] delete layer failed:', err);
     return res.status(500).json({ message: 'Impossible de supprimer cette couche.' });

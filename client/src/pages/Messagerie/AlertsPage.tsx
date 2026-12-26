@@ -2296,7 +2296,7 @@ function AlertsPage() {
     !isAgentSummaryHome;
 
   return (
-    <div className={isChromelessChasseAlerts || isAlertMobileChromeless ? "fixed inset-0 flex flex-col overflow-hidden bg-slate-50" : isAmodiataire ? "w-full h-full flex-1 min-h-0 flex flex-col overflow-hidden bg-transparent" : `flex flex-col bg-transparent min-h-0`}>
+    <div className={isChromelessChasseAlerts || isAlertMobileChromeless ? "fixed inset-0 flex flex-col overflow-hidden bg-slate-50" : isAmodiataire ? "w-full h-full flex-1 min-h-0 flex flex-col overflow-hidden bg-transparent" : isFlatDesktopAlerts ? "flex flex-col bg-transparent min-h-0 lg:h-[calc(100dvh-4.5rem)] lg:overflow-hidden" : `flex flex-col bg-transparent min-h-0`}>
       {(isChromelessChasseAlerts || isAlertMobileChromeless) && <AgentTopHeader />}
       <div className={
         isChromelessChasseAlerts
@@ -2313,7 +2313,7 @@ function AlertsPage() {
       }>
         <div className={isFieldChasseReporter && !isAmodiataire ? `w-full max-w-3xl flex flex-col flex-1 min-h-0 mx-auto px-2 sm:px-4 ${showHunterSentAlerts ? 'py-2 sm:py-3' : 'py-4'}` : `w-full flex flex-col flex-1 min-h-0 mx-auto`}>
           {/* Bouton Retour + Actions - Barre supérieure */}
-          <div className={isFlatDesktopAlerts ? "shrink-0 pb-3 flex flex-wrap items-center gap-2 justify-between" : "shrink-0 bg-white rounded-t-lg shadow-sm border border-b-0 border-gray-200 px-3 py-2 flex flex-wrap items-center gap-2 justify-between"}>
+          <div className={isFlatDesktopAlerts ? "shrink-0 pb-2.5 flex flex-wrap items-center gap-2 justify-end" : "shrink-0 bg-white rounded-t-lg shadow-sm border border-b-0 border-gray-200 px-3 py-2 flex flex-wrap items-center gap-2 justify-between"}>
             {/* Fil d'Ariane lorsque Chasseur/Guide/Amodiataire ou Agent consulte les alertes envoyées, sinon Bouton Retour */}
             {isFieldChasseReporter && showHunterSentAlerts ? (
               <div className="flex items-center gap-1.5 text-sm min-w-0">
@@ -2359,15 +2359,11 @@ function AlertsPage() {
                   </div>
                 </div>
               </div>
-            ) : (
+            ) : isFlatDesktopAlerts ? null : (
                 <Button
-                variant={isFlatDesktopAlerts ? "outline" : "ghost"}
+                variant="ghost"
                 size="sm"
-                className={
-                  isFlatDesktopAlerts
-                    ? "bg-white border-slate-200/90 text-slate-700 hover:text-slate-900 hover:bg-slate-50 shadow-2xs rounded-lg h-8 px-3 flex items-center gap-1.5 whitespace-nowrap shrink-0"
-                    : "text-gray-600 hover:text-gray-900 flex items-center gap-2 transition-all hover:bg-gray-100"
-                }
+                className="text-gray-600 hover:text-gray-900 flex items-center gap-2 transition-all hover:bg-gray-100"
                 onClick={() => {
                   const _alertDomain = (typeof window !== 'undefined' ? localStorage.getItem('domain') || '' : '').toUpperCase();
                   if (_alertDomain === 'ALERTE') {
@@ -3188,7 +3184,7 @@ function AlertsPage() {
                   </div>
                 )}
 
-                <div className={`flex-1 min-h-0 overflow-y-auto no-scrollbar ${listScrollPadding}`}>
+                <div className={`flex-1 min-h-0 ${isFlatDesktopAlerts && activeTab === 'inbox' ? 'overflow-y-auto lg:overflow-hidden' : 'overflow-y-auto'} no-scrollbar ${listScrollPadding}`}>
                   {activeTab === "inbox" ? (
                     (isLoadingAlerts && alerts.length === 0) ? (
                       <div className="flex justify-center items-center py-8">
@@ -3210,9 +3206,9 @@ function AlertsPage() {
                           </Card>
                         )
                     ) : isFlatDesktopAlerts ? (
-                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-                        {/* Colonne gauche : Liste des alertes */}
-                        <div className="lg:col-span-5 flex flex-col gap-2.5 min-w-0">
+                      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch lg:h-full lg:min-h-0">
+                        {/* Colonne gauche : Liste des alertes (défilement indépendant avec barre plate) */}
+                        <div className="lg:col-span-5 flex flex-col gap-2.5 min-w-0 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-1.5 pb-2 [scrollbar-width:thin] [scrollbar-color:rgba(148,163,184,0.85)_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-slate-300 [&::-webkit-scrollbar-thumb]:rounded-full hover:[&::-webkit-scrollbar-thumb]:bg-slate-400">
                           {filteredInbox.map((alert: Alert) => {
                             const isSelected = selectedDesktopAlert && String(selectedDesktopAlert.id) === String(alert.id);
                             const createdAtDate = alert.createdAt ? new Date(alert.createdAt) : null;
@@ -3328,8 +3324,8 @@ function AlertsPage() {
                           </div>
                         </div>
 
-                        {/* Colonne droite : Panneau Détails du Signalement */}
-                        <div className="lg:col-span-7 hidden lg:block sticky top-1 min-w-0">
+                        {/* Colonne droite : Panneau Détails du Signalement (fixe, sans scroll) */}
+                        <div className="lg:col-span-7 hidden lg:block min-w-0 lg:h-full lg:min-h-0 lg:overflow-hidden">
                           {selectedDesktopAlert && (() => {
                             const activeAlert = selectedDesktopAlert;
                             const st = normalizeAlertTreatmentStatus(activeAlert.treatmentStatus);
@@ -3358,8 +3354,9 @@ function AlertsPage() {
                             const canDeleteThis = user?.role === "admin" || Boolean((user as any)?.isSuperAdmin);
 
                             return (
-                              <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+                              <div className="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden lg:h-full lg:flex lg:flex-col">
                                 <AlertDetailMiniMap
+                                  className="flex-1 min-h-[140px] max-h-[280px]"
                                   latitude={activeAlert.location?.latitude}
                                   longitude={activeAlert.location?.longitude}
                                   title={formatAlertDisplayTitle(activeAlert)}
@@ -3375,7 +3372,7 @@ function AlertsPage() {
                                   }
                                 />
 
-                                <div className="p-5 space-y-4">
+                                <div className="p-4 space-y-2.5 shrink-0">
                                   <div className="flex items-start justify-between gap-3">
                                     <div className="min-w-0">
                                       <h3 className="text-base font-bold text-slate-900">
@@ -3444,7 +3441,7 @@ function AlertsPage() {
                                       </div>
                                     </div>
 
-                                    <div className="flex items-start gap-2.5 min-w-0 sm:col-span-2">
+                                    <div className={`flex items-start gap-2.5 min-w-0 ${st === "resolue" && (activeAlert.treatedByName || activeAlert.resolutionNote) ? "" : "sm:col-span-2"}`}>
                                       <Folder className="h-4 w-4 text-slate-400 mt-0.5 shrink-0" />
                                       <div className="min-w-0 flex-1">
                                         <p className="text-xs font-semibold text-slate-900">Type</p>
@@ -3453,6 +3450,23 @@ function AlertsPage() {
                                         </p>
                                       </div>
                                     </div>
+
+                                    {st === "resolue" && (activeAlert.treatedByName || activeAlert.resolutionNote) && (
+                                      <div className="flex items-start gap-2.5 min-w-0">
+                                        <CheckCircle2 className="h-4 w-4 text-[#0b5d3f] mt-0.5 shrink-0" />
+                                        <div className="min-w-0 flex-1">
+                                          <p className="text-xs font-semibold text-slate-900">Traitée par</p>
+                                          <p className="text-xs font-medium text-[#0b5d3f] mt-0.5 break-words">
+                                            {activeAlert.treatedByName || "Agent"}
+                                          </p>
+                                          {activeAlert.resolutionNote && (
+                                            <p className="text-[11px] text-slate-600 mt-0.5 break-words">
+                                              {activeAlert.resolutionNote}
+                                            </p>
+                                          )}
+                                        </div>
+                                      </div>
+                                    )}
                                   </div>
 
                                   {(activeAlert.imagePath || activeAlert.audioPath) && (
@@ -3486,65 +3500,51 @@ function AlertsPage() {
                                     </div>
                                   )}
 
-                                  {st === "resolue" && (activeAlert.treatedByName || activeAlert.resolutionNote) && (
-                                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3 py-2 text-xs text-emerald-900">
-                                      Traitée
-                                      {activeAlert.treatedByName ? ` par ${activeAlert.treatedByName}` : ""}
-                                      {activeAlert.resolutionNote ? ` - ${activeAlert.resolutionNote}` : ""}
-                                    </div>
-                                  )}
                                 </div>
 
-                                <div className="px-5 py-3.5 border-t border-slate-100 bg-slate-50/50 flex flex-wrap items-center justify-between gap-2">
+                                <div className="relative px-14 py-2.5 border-t border-slate-100 bg-slate-50/70 flex flex-wrap items-center justify-center gap-2.5 shrink-0">
                                   <Button
                                     type="button"
                                     variant="outline"
                                     size="sm"
                                     disabled={!activeAlert.location}
                                     onClick={() => openDirectionsForAlert(activeAlert)}
-                                    className="bg-white border-slate-200/90 text-slate-700 hover:bg-slate-50 gap-1.5 h-9 px-3.5 rounded-lg whitespace-nowrap shrink-0"
+                                    className="bg-white border-slate-200/90 text-slate-700 hover:bg-slate-50 gap-1.5 h-8 px-3.5 rounded-lg whitespace-nowrap shrink-0 text-xs"
                                   >
                                     <Navigation className="h-3.5 w-3.5 text-[#0b5d3f]" />
                                     Itinéraire
                                   </Button>
 
-                                  <div className="flex items-center gap-2 shrink-0">
-                                    {st === "resolue" ? (
-                                      <span className="inline-flex items-center gap-1.5 h-9 px-4 rounded-lg bg-emerald-50 border border-emerald-200 text-[#0b5d3f] text-xs font-semibold whitespace-nowrap shrink-0">
-                                        <Check className="h-4 w-4" />
-                                        Alerte traitée
-                                      </span>
-                                    ) : (
-                                      <Button
-                                        type="button"
-                                        size="sm"
-                                        disabled={isUpdatingThis}
-                                        onClick={() => void markAlertAsTreated(activeAlert)}
-                                        className="bg-[#0b5d3f] hover:bg-[#094a32] text-white gap-1.5 h-9 px-4 rounded-lg font-medium whitespace-nowrap shrink-0"
-                                      >
-                                        {isUpdatingThis ? (
-                                          <Loader2 className="h-4 w-4 animate-spin" />
-                                        ) : (
-                                          <Check className="h-4 w-4" />
-                                        )}
-                                        Marquer comme traitée
-                                      </Button>
-                                    )}
+                                  {st !== "resolue" && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      disabled={isUpdatingThis}
+                                      onClick={() => void markAlertAsTreated(activeAlert)}
+                                      className="bg-[#0b5d3f] hover:bg-[#094a32] text-white gap-1.5 h-8 px-3.5 rounded-lg font-medium whitespace-nowrap shrink-0 text-xs"
+                                    >
+                                      {isUpdatingThis ? (
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                      ) : (
+                                        <Check className="h-3.5 w-3.5" />
+                                      )}
+                                      Marquer comme traitée
+                                    </Button>
+                                  )}
 
-                                    {canDeleteThis && (
-                                      <Button
-                                        type="button"
-                                        variant="outline"
-                                        size="icon"
-                                        onClick={() => setDeleteConfirmAlert(activeAlert)}
-                                        className="h-9 w-9 rounded-lg bg-white border-slate-200/90 text-slate-500 hover:text-red-600 hover:border-red-200 hover:bg-red-50 shrink-0"
-                                        title="Supprimer cette alerte"
-                                        aria-label="Supprimer cette alerte"
-                                      >
-                                        <Trash2 className="h-4 w-4" />
-                                      </Button>
-                                    )}
-                                  </div>
+                                  {canDeleteThis && (
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="icon"
+                                      onClick={() => setDeleteConfirmAlert(activeAlert)}
+                                      className="absolute right-4 top-1/2 -translate-y-1/2 h-8 w-8 rounded-lg bg-white border-slate-200/90 text-slate-500 hover:text-red-600 hover:border-red-200 hover:bg-red-50 shrink-0"
+                                      title="Supprimer cette alerte"
+                                      aria-label="Supprimer cette alerte"
+                                    >
+                                      <Trash2 className="h-3.5 w-3.5" />
+                                    </Button>
+                                  )}
                                 </div>
                               </div>
                             );
