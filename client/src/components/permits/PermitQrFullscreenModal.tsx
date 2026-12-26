@@ -41,7 +41,7 @@ export default function PermitQrFullscreenModal({
         e.stopPropagation();
         onClose();
       }}
-      className="fixed inset-0 z-[400] flex flex-col items-center justify-between bg-gradient-to-b from-[#0b5d3f] via-[#0e6b48] to-[#06432d] text-white overflow-y-auto"
+      className="fixed inset-0 z-[10050] pointer-events-auto flex flex-col items-center justify-between bg-gradient-to-b from-[#0b5d3f] via-[#0e6b48] to-[#06432d] text-white overflow-y-auto"
       style={{
         paddingTop: "max(1rem, env(safe-area-inset-top, 0px))",
         paddingBottom: "max(1.25rem, env(safe-area-inset-bottom, 0px))",
