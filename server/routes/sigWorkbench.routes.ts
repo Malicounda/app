@@ -633,6 +633,48 @@ async function enrichPreviewWithPostGIS(layers: ParsedSigLayer[]) {
         ? `ST_MakeEnvelope(${minLon - 0.02}, ${minLat - 0.02}, ${maxLon + 0.02}, ${maxLat + 0.02}, 4326)`
         : null;
 
+    if (!hasAnyInSenegal) {
+      // Hors emprise Sénégal (ex. plan CAD local) : éviter d'envoyer des milliers de géométries à PostGIS
+      // (gain massif de temps : ~2 ms au lieu de plusieurs secondes)
+      const degToM = 111320;
+      const calcRingLen = (ring: any[]): number => {
+        let len = 0;
+        for (let k = 1; k < ring.length; k++) {
+          const a = ring[k - 1];
+          const b = ring[k];
+          if (Array.isArray(a) && Array.isArray(b)) {
+            const dx = (Number(b[0]) - Number(a[0])) * degToM;
+            const dy = (Number(b[1]) - Number(a[1])) * degToM;
+            if (Number.isFinite(dx) && Number.isFinite(dy)) len += Math.hypot(dx, dy);
+          }
+        }
+        return len;
+      };
+      for (const it of flatItems) {
+        const g: any = it.feature.geometry;
+        let perimM = 0;
+        let centLon: number | null = null;
+        let centLat: number | null = null;
+        if (g?.type === 'Point' && Array.isArray(g.coordinates)) {
+          centLon = Number(g.coordinates[0]);
+          centLat = Number(g.coordinates[1]);
+        } else if (g?.type === 'LineString' && Array.isArray(g.coordinates)) {
+          perimM = calcRingLen(g.coordinates);
+        } else if (g?.type === 'Polygon' && Array.isArray(g.coordinates?.[0])) {
+          perimM = calcRingLen(g.coordinates[0]);
+        }
+        perIdxMetrics.set(it.idx, {
+          areaHa: 0,
+          perimKm: Number.isFinite(perimM) ? Number((perimM / 1000).toFixed(3)) : 0,
+          centroidLon: centLon !== null && Number.isFinite(centLon) ? Number(centLon.toFixed(6)) : null,
+          centroidLat: centLat !== null && Number.isFinite(centLat) ? Number(centLat.toFixed(6)) : null,
+          utmX: null,
+          utmY: null,
+          regions: [],
+          departements: [],
+        });
+      }
+    } else {
     const [regCols, depCols] = envSql
       ? await Promise.all([getTableColumns('regions'), getTableColumns('departements')])
       : [new Set<string>(), new Set<string>()];
@@ -647,6 +689,7 @@ async function enrichPreviewWithPostGIS(layers: ParsedSigLayer[]) {
                SELECT nom, ${buildNormalizedGeomExpr(regGeomCol)} AS ng
                FROM regions
                WHERE ${regGeomCol} IS NOT NULL
+                 AND ${regGeomCol} && ST_Transform(${envSql}, CASE WHEN ST_SRID(${regGeomCol}) IN (32628, 32629) THEN ST_SRID(${regGeomCol}) ELSE 4326 END)
              ) r
              WHERE r.ng && ${envSql}
            )`
@@ -662,6 +705,7 @@ async function enrichPreviewWithPostGIS(layers: ParsedSigLayer[]) {
                SELECT nom, ${buildNormalizedGeomExpr(depGeomCol)} AS ng
                FROM departements
                WHERE ${depGeomCol} IS NOT NULL
+                 AND ${depGeomCol} && ST_Transform(${envSql}, CASE WHEN ST_SRID(${depGeomCol}) IN (32628, 32629) THEN ST_SRID(${depGeomCol}) ELSE 4326 END)
              ) d
              WHERE d.ng && ${envSql}
            )`
@@ -754,6 +798,7 @@ async function enrichPreviewWithPostGIS(layers: ParsedSigLayer[]) {
         departements: depsArr,
       });
     }
+    }
   } catch (err) {
     console.warn('[SIG-WORKBENCH] PostGIS preview enrichment fallback:', (err as any)?.message || err);
   }
@@ -812,6 +857,7 @@ async function enrichPreviewWithPostGIS(layers: ParsedSigLayer[]) {
       format: layer.format,
       appliedCrs: layer.appliedCrs,
       missingPrj: Boolean(layer.missingPrj),
+      cadColor: layer.cadColor,
       featureCount: layer.featureCount,
       geometryTypes: layer.geometryTypes,
       warnings: layer.warnings,

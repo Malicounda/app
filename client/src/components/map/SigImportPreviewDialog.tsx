@@ -47,6 +47,7 @@ interface SigPreviewLayerSummary {
   format: string;
   appliedCrs: string;
   missingPrj: boolean;
+  cadColor?: string;
   featureCount: number;
   geometryTypes: string[];
   warnings: string[];
@@ -437,9 +438,25 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
           totalPerimeterKm: Number(json.totalPerimeterKm || 0),
         };
         setPreviewData(normalizedData);
+        const isCadFormat =
+          safeMeta.format === 'DXF' ||
+          safeMeta.format === 'DWG' ||
+          safeLayers.some((l) => l.format === 'DXF' || l.format === 'DWG');
         if (!opts.preserveName) {
           setImportCustomName(cleanBaseName);
           resetEdits();
+          if (isCadFormat) {
+            // Rendu filaire AutoCAD fidèle par défaut (contour seul + couleurs d'origine)
+            setImportNoFill(true);
+            const cadLayerColors: Record<string, string> = {};
+            const cadLayerNoFill: Record<string, boolean> = {};
+            safeLayers.forEach((l) => {
+              if (l.cadColor) cadLayerColors[l.layerId] = l.cadColor;
+              cadLayerNoFill[l.layerId] = true;
+            });
+            setLayerColors(cadLayerColors);
+            setLayerNoFill(cadLayerNoFill);
+          }
         }
         if (safeMeta.csvColumns && safeMeta.csvColumns.length > 0) {
           if (!opts.xColumn && safeMeta.csvXColumn) setImportXCol(safeMeta.csvXColumn);
@@ -501,7 +518,10 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
       return map;
     }
     layers.forEach((l, i) => {
-      map.set(l.layerId, layerColors[l.layerId] || MULTI_LAYER_PALETTE[i % MULTI_LAYER_PALETTE.length]);
+      map.set(
+        l.layerId,
+        layerColors[l.layerId] || l.cadColor || MULTI_LAYER_PALETTE[i % MULTI_LAYER_PALETTE.length]
+      );
     });
     return map;
   }, [previewData?.layers, importColor, layerColors]);
@@ -514,7 +534,7 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
       return map;
     }
     layers.forEach((l) => {
-      map.set(l.layerId, Boolean(layerNoFill[l.layerId]));
+      map.set(l.layerId, layerNoFill[l.layerId] ?? importNoFill);
     });
     return map;
   }, [previewData?.layers, importNoFill, layerNoFill]);
@@ -634,20 +654,31 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
     return () => window.clearTimeout(timer);
   }, [fullscreen, updateDynamicScale]);
 
+  const isCadPreview =
+    previewData?.meta?.format === 'DXF' ||
+    previewData?.meta?.format === 'DWG' ||
+    (previewData?.layers || []).some((l) => l.format === 'DXF' || l.format === 'DWG');
+
   const computeStyleForIdx = useCallback(
-    (idx: number, layerId: string, isPoint: boolean) => {
+    (idx: number, layerId: string, isPoint: boolean, cadEntityColor?: string) => {
       const isChecked = selectedIndicesRef.current.has(idx);
       const isFocused = focusedIdxRef.current === idx;
-      const baseColor = featureColors[idx] || layerColorMap.get(layerId) || importColor;
+      const baseColor =
+        featureColors[idx] ||
+        layerColors[layerId] ||
+        cadEntityColor ||
+        layerColorMap.get(layerId) ||
+        importColor;
       const isNoFill =
         idx in featureNoFill
           ? Boolean(featureNoFill[idx])
           : (layerNoFillMap.get(layerId) ?? importNoFill);
+      const baseWeight = isPoint ? 1.8 : isCadPreview ? 1.25 : 2.2;
       if (isFocused) {
         return {
           color: baseColor,
           fillColor: baseColor,
-          weight: isPoint ? 2.8 : 3.4,
+          weight: isPoint ? 2.8 : isCadPreview ? 2.4 : 3.4,
           opacity: 1,
           fill: !isNoFill,
           fillOpacity: isNoFill ? 0 : isPoint ? 0.95 : 0.42,
@@ -659,8 +690,8 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
         return {
           color: baseColor,
           fillColor: baseColor,
-          weight: 1.5,
-          opacity: 0.48,
+          weight: isCadPreview ? 0.8 : 1.5,
+          opacity: 0.42,
           fill: !isNoFill,
           fillOpacity: isNoFill ? 0 : 0.08,
           dashArray: '4 4',
@@ -670,7 +701,7 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
       return {
         color: baseColor,
         fillColor: baseColor,
-        weight: isPoint ? 1.8 : 2.2,
+        weight: baseWeight,
         opacity: 0.95,
         fill: !isNoFill,
         fillOpacity: isNoFill ? 0 : isPoint ? 0.85 : 0.34,
@@ -678,7 +709,7 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
         radius: 6,
       };
     },
-    [importColor, importNoFill, layerColorMap, layerNoFillMap, featureColors, featureNoFill]
+    [importColor, importNoFill, layerColors, layerColorMap, layerNoFillMap, featureColors, featureNoFill, isCadPreview]
   );
 
   // Recadrer la carte sur les entités visibles (uniquement si coordonnées géographiques valides)
@@ -731,11 +762,13 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
     const summaryByIdx = new Map<number, SigPreviewFeatureSummary>();
     (previewData?.featuresSummary || []).forEach((s) => summaryByIdx.set(s.idx, s));
 
+    const enableStickyTooltips = fc.features.length <= 250;
     const gl = L.geoJSON(fc as any, {
       style: (feature) => {
         const idx = Number(feature?.properties?.__previewIdx ?? -1);
         const layerId = String(feature?.properties?.__layerId ?? '');
-        const s = computeStyleForIdx(idx, layerId, false);
+        const cadColor = typeof feature?.properties?.__cadColor === 'string' ? feature.properties.__cadColor : undefined;
+        const s = computeStyleForIdx(idx, layerId, false, cadColor);
         return {
           color: s.color,
           fillColor: s.fillColor,
@@ -749,10 +782,11 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
       pointToLayer: (feature, latlng) => {
         const idx = Number(feature?.properties?.__previewIdx ?? -1);
         const layerId = String(feature?.properties?.__layerId ?? '');
-        const s = computeStyleForIdx(idx, layerId, true);
+        const cadColor = typeof feature?.properties?.__cadColor === 'string' ? feature.properties.__cadColor : undefined;
+        const s = computeStyleForIdx(idx, layerId, true, cadColor);
         const isDense = fc.features.length > 1000;
         return L.circleMarker(latlng, {
-          radius: isDense ? Math.min(s.radius, 4) : s.radius,
+          radius: isDense ? Math.min(s.radius, 3.5) : s.radius,
           color: s.fill ? '#ffffff' : s.color,
           fillColor: s.fillColor,
           weight: isDense ? 1 : s.weight,
@@ -766,20 +800,23 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
         if (idx >= 0) {
           featureLayerByIdxRef.current.set(idx, layer);
         }
-        const info = summaryByIdx.get(idx);
-        const label = info?.name || `Entité ${idx + 1}`;
-        const regText = info?.regions?.length ? ` - ${info.regions.join(', ')}` : '';
-        const metricText =
-          info && info.areaHa > 0
-            ? ` (${info.areaHa.toLocaleString('fr-FR')} ha)`
-            : info && info.perimKm > 0
-              ? ` (${info.perimKm.toLocaleString('fr-FR')} km)`
-              : '';
-        layer.bindTooltip(`${label}${regText}${metricText}`, {
-          sticky: true,
-          direction: 'top',
-          opacity: 0.92,
-        });
+        // Éviter 1 000+ tooltips sticky Leaflet qui ralentissent fortement l'aperçu 2D
+        if (enableStickyTooltips) {
+          const info = summaryByIdx.get(idx);
+          const label = info?.name || `Entité ${idx + 1}`;
+          const regText = info?.regions?.length ? ` - ${info.regions.join(', ')}` : '';
+          const metricText =
+            info && info.areaHa > 0
+              ? ` (${info.areaHa.toLocaleString('fr-FR')} ha)`
+              : info && info.perimKm > 0
+                ? ` (${info.perimKm.toLocaleString('fr-FR')} km)`
+                : '';
+          layer.bindTooltip(`${label}${regText}${metricText}`, {
+            sticky: true,
+            direction: 'top',
+            opacity: 0.92,
+          });
+        }
         layer.on('click', () => {
           if (idx < 0) return;
           setSelectedIndices((prev) => {
@@ -826,8 +863,9 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
       const feat = layer.feature;
       const idx = Number(feat?.properties?.__previewIdx ?? -1);
       const layerId = String(feat?.properties?.__layerId ?? '');
+      const cadColor = typeof feat?.properties?.__cadColor === 'string' ? feat.properties.__cadColor : undefined;
       const isPoint = layer instanceof L.CircleMarker;
-      const s = computeStyleForIdx(idx, layerId, isPoint);
+      const s = computeStyleForIdx(idx, layerId, isPoint, cadColor);
       if (isPoint) {
         layer.setRadius(isDense && focusedIdx !== idx ? Math.min(s.radius, 4) : s.radius);
         layer.setStyle({
@@ -2064,7 +2102,7 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
                       </div>
                     )}
 
-                    {(previewData.meta.warnings || []).map((w, i) => (
+                    {Array.from(new Set(previewData.meta.warnings || [])).map((w, i) => (
                       <div
                         key={i}
                         className={`rounded-md px-2.5 py-1.5 text-[10.5px] ${

@@ -64,6 +64,7 @@ export interface ParsedSigLayer {
   featureCount: number;
   geometryTypes: string[];
   warnings: string[];
+  cadColor?: string;
   collection: ParsedSigFeatureCollection;
 }
 
@@ -459,6 +460,132 @@ function parseGmlText(gmlText: string): ParsedSigFeatureCollection {
   return { type: 'FeatureCollection', features };
 }
 
+// Palette standard AutoCAD ACI (indices les plus courants) pour fidélité visuelle DXF/DWG
+const ACI_COLOR_MAP: Record<number, string> = {
+  1: '#ef4444', // Rouge
+  2: '#eab308', // Jaune
+  3: '#22c55e', // Vert
+  4: '#06b6d4', // Cyan
+  5: '#3b82f6', // Bleu
+  6: '#d946ef', // Magenta
+  7: '#1e293b', // Blanc/Noir AutoCAD (lisible sur fond blanc)
+  8: '#64748b', // Gris foncé
+  9: '#94a3b8', // Gris clair
+  10: '#dc2626',
+  11: '#f87171',
+  12: '#b91c1c',
+  20: '#ea580c',
+  21: '#fb923c',
+  30: '#f97316',
+  31: '#fdba74',
+  40: '#d97706',
+  41: '#fcd34d',
+  50: '#ca8a04',
+  60: '#65a30d',
+  70: '#16a34a',
+  80: '#15803d',
+  90: '#059669',
+  100: '#0d9488',
+  110: '#0f766e',
+  120: '#0891b2',
+  130: '#0284c7',
+  140: '#2563eb',
+  150: '#1d4ed8',
+  160: '#4f46e5',
+  170: '#4338ca',
+  180: '#7c3aed',
+  190: '#9333ea',
+  200: '#a855f7',
+  210: '#c026d3',
+  220: '#db2777',
+  230: '#e11d48',
+  240: '#be123c',
+  250: '#334155',
+  251: '#475569',
+  252: '#64748b',
+  253: '#94a3b8',
+  254: '#cbd5e1',
+  255: '#475569',
+};
+
+function aciToHexColor(aciRaw: number): string | null {
+  const aci = Math.abs(Math.round(aciRaw));
+  if (!Number.isFinite(aci) || aci === 0 || aci === 256) return null; // ByBlock / ByLayer
+  if (ACI_COLOR_MAP[aci]) return ACI_COLOR_MAP[aci];
+  if (aci >= 10 && aci <= 249) {
+    const hueBand = Math.floor((aci - 10) / 10);
+    const nearest = 10 + hueBand * 10;
+    return ACI_COLOR_MAP[nearest] || '#334155';
+  }
+  return '#334155';
+}
+
+function trueColorToHex(raw: number): string | null {
+  if (!Number.isFinite(raw) || raw < 0 || raw > 0xffffff) return null;
+  const n = Math.round(raw);
+  // Éviter le blanc pur invisible sur fond blanc par défaut
+  if (n >= 0xf5f5f5) return '#1e293b';
+  return `#${n.toString(16).padStart(6, '0')}`;
+}
+
+function tessellateBulgeSegment(
+  p1: [number, number],
+  p2: [number, number],
+  bulge: number
+): number[][] {
+  if (!Number.isFinite(bulge) || Math.abs(bulge) < 1e-4) return [p2];
+  const dx = p2[0] - p1[0];
+  const dy = p2[1] - p1[1];
+  const chord = Math.hypot(dx, dy);
+  if (chord < 1e-9) return [p2];
+  const theta = 4 * Math.atan(bulge);
+  const sinHalf = Math.sin(theta / 2);
+  if (Math.abs(sinHalf) < 1e-9) return [p2];
+  const radius = Math.abs(chord / (2 * sinHalf));
+  const halfAngle = Math.atan(bulge);
+  const sagittaDist = radius * Math.cos(theta / 2);
+  const sign = bulge > 0 ? 1 : -1;
+  const mx = (p1[0] + p2[0]) / 2;
+  const my = (p1[1] + p2[1]) / 2;
+  const nx = -dy / chord;
+  const ny = dx / chord;
+  const distToCenter = Math.cos(theta / 2) >= 0 ? sagittaDist * sign : sagittaDist * sign;
+  const cx = mx + nx * distToCenter;
+  const cy = my + ny * distToCenter;
+  const a1 = Math.atan2(p1[1] - cy, p1[0] - cx);
+  const steps = Math.max(4, Math.min(24, Math.ceil(Math.abs(halfAngle * 4) / (Math.PI / 12))));
+  const out: number[][] = [];
+  for (let s = 1; s < steps; s++) {
+    const a = a1 + (theta * s) / steps;
+    out.push([cx + radius * Math.cos(a), cy + radius * Math.sin(a)]);
+  }
+  out.push(p2);
+  return out;
+}
+
+function sampleArcPoints(
+  cx: number,
+  cy: number,
+  r: number,
+  startDeg: number,
+  endDeg: number,
+  maxSteps = 32
+): number[][] {
+  if (!Number.isFinite(r) || r <= 0) return [];
+  let s = startDeg;
+  let e = endDeg;
+  while (e < s) e += 360;
+  const span = e - s;
+  if (span <= 0.01) return [];
+  const steps = Math.max(6, Math.min(maxSteps, Math.ceil(span / 10)));
+  const pts: number[][] = [];
+  for (let k = 0; k <= steps; k++) {
+    const rad = ((s + (span * k) / steps) * Math.PI) / 180;
+    pts.push([cx + r * Math.cos(rad), cy + r * Math.sin(rad)]);
+  }
+  return pts;
+}
+
 function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
   const lines = dxfText.split(/\r?\n/);
   const pairs: Array<{ code: number; val: string }> = [];
@@ -468,6 +595,60 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
     if (Number.isFinite(code)) pairs.push({ code, val });
   }
 
+  // 1. Extraire les couleurs des calques depuis TABLES -> LAYER
+  const layerColors = new Map<string, string>();
+  let inTables = false;
+  let inLayerTable = false;
+  let ti = 0;
+  while (ti < pairs.length) {
+    const p = pairs[ti];
+    if (p.code === 2 && p.val.toUpperCase() === 'TABLES') {
+      inTables = true;
+      ti += 1;
+      continue;
+    }
+    if (inTables && p.code === 0 && p.val.toUpperCase() === 'ENDSEC') break;
+    if (inTables && p.code === 2 && p.val.toUpperCase() === 'LAYER') {
+      inLayerTable = true;
+      ti += 1;
+      continue;
+    }
+    if (inLayerTable && p.code === 0 && p.val.toUpperCase() === 'ENDTAB') {
+      inLayerTable = false;
+      ti += 1;
+      continue;
+    }
+    if (inLayerTable && p.code === 0 && p.val.toUpperCase() === 'LAYER') {
+      let name = '';
+      let colorHex: string | null = null;
+      ti += 1;
+      while (ti < pairs.length && pairs[ti].code !== 0) {
+        const c = pairs[ti].code;
+        const v = pairs[ti].val;
+        if (c === 2) name = v.trim();
+        else if (c === 420) colorHex = trueColorToHex(Number(v)) || colorHex;
+        else if (c === 62 && !colorHex) colorHex = aciToHexColor(Number(v));
+        ti += 1;
+      }
+      if (name && colorHex) layerColors.set(name, colorHex);
+      continue;
+    }
+    ti += 1;
+  }
+
+  const resolveEntityColor = (layer: string, entAci: number | null, entTrueColor: number | null): string | undefined => {
+    if (entTrueColor !== null) {
+      const tc = trueColorToHex(entTrueColor);
+      if (tc) return tc;
+    }
+    if (entAci !== null) {
+      const ac = aciToHexColor(entAci);
+      if (ac) return ac;
+    }
+    return layerColors.get(layer);
+  };
+
+  // 2. Extraire les entités 2D fidèlement (courbes, arcs, cercles, ellipses, splines, polylignes)
   const features: ParsedSigFeatureCollection['features'] = [];
   let inEntities = false;
   let i = 0;
@@ -488,46 +669,56 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
     }
 
     const entity = p.val.toUpperCase();
+    const pushFeature = (
+      geometry: any,
+      label: string,
+      layer: string,
+      entAci: number | null,
+      entTrueColor: number | null
+    ) => {
+      idx += 1;
+      const cadColor = resolveEntityColor(layer, entAci, entTrueColor);
+      const props: Record<string, any> = { nom: label, calque: layer };
+      if (cadColor) props.__cadColor = cadColor;
+      features.push({ type: 'Feature', geometry, properties: props });
+    };
+
     if (entity === 'POINT') {
-      let x = NaN;
-      let y = NaN;
-      let layer = '0';
+      let x = NaN, y = NaN, layer = '0';
+      let aci: number | null = null, tc: number | null = null;
       i += 1;
       while (i < pairs.length && pairs[i].code !== 0) {
-        if (pairs[i].code === 8) layer = pairs[i].val;
-        else if (pairs[i].code === 10) x = Number(pairs[i].val);
-        else if (pairs[i].code === 20) y = Number(pairs[i].val);
+        const c = pairs[i].code, v = pairs[i].val;
+        if (c === 8) layer = v;
+        else if (c === 62) aci = Number(v);
+        else if (c === 420) tc = Number(v);
+        else if (c === 10) x = Number(v);
+        else if (c === 20) y = Number(v);
         i += 1;
       }
       if (Number.isFinite(x) && Number.isFinite(y)) {
-        idx += 1;
-        features.push({
-          type: 'Feature',
-          geometry: { type: 'Point', coordinates: [x, y] },
-          properties: { nom: `Point DXF ${idx}`, calque: layer },
-        });
+        pushFeature({ type: 'Point', coordinates: [x, y] }, `Point DXF ${idx + 1}`, layer, aci, tc);
       }
       continue;
     }
 
     if (entity === 'LINE') {
       let x1 = NaN, y1 = NaN, x2 = NaN, y2 = NaN, layer = '0';
+      let aci: number | null = null, tc: number | null = null;
       i += 1;
       while (i < pairs.length && pairs[i].code !== 0) {
-        if (pairs[i].code === 8) layer = pairs[i].val;
-        else if (pairs[i].code === 10) x1 = Number(pairs[i].val);
-        else if (pairs[i].code === 20) y1 = Number(pairs[i].val);
-        else if (pairs[i].code === 11) x2 = Number(pairs[i].val);
-        else if (pairs[i].code === 21) y2 = Number(pairs[i].val);
+        const c = pairs[i].code, v = pairs[i].val;
+        if (c === 8) layer = v;
+        else if (c === 62) aci = Number(v);
+        else if (c === 420) tc = Number(v);
+        else if (c === 10) x1 = Number(v);
+        else if (c === 20) y1 = Number(v);
+        else if (c === 11) x2 = Number(v);
+        else if (c === 21) y2 = Number(v);
         i += 1;
       }
       if ([x1, y1, x2, y2].every(Number.isFinite)) {
-        idx += 1;
-        features.push({
-          type: 'Feature',
-          geometry: { type: 'LineString', coordinates: [[x1, y1], [x2, y2]] },
-          properties: { nom: `Ligne DXF ${idx}`, calque: layer },
-        });
+        pushFeature({ type: 'LineString', coordinates: [[x1, y1], [x2, y2]] }, `Ligne ${idx + 1}`, layer, aci, tc);
       }
       continue;
     }
@@ -535,37 +726,244 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
     if (entity === 'LWPOLYLINE') {
       let layer = '0';
       let closed = false;
-      const pts: number[][] = [];
-      let curX = NaN;
+      let aci: number | null = null, tc: number | null = null;
+      const verts: Array<{ x: number; y: number; bulge: number }> = [];
+      let cur: { x: number; y: number; bulge: number } | null = null;
       i += 1;
       while (i < pairs.length && pairs[i].code !== 0) {
-        const c = pairs[i].code;
-        const v = pairs[i].val;
+        const c = pairs[i].code, v = pairs[i].val;
         if (c === 8) layer = v;
+        else if (c === 62) aci = Number(v);
+        else if (c === 420) tc = Number(v);
         else if (c === 70) closed = (Number(v) & 1) === 1;
-        else if (c === 10) curX = Number(v);
-        else if (c === 20 && Number.isFinite(curX)) {
-          const y = Number(v);
-          if (Number.isFinite(y)) pts.push([curX, y]);
-          curX = NaN;
+        else if (c === 10) {
+          if (cur && Number.isFinite(cur.x) && Number.isFinite(cur.y)) verts.push(cur);
+          cur = { x: Number(v), y: NaN, bulge: 0 };
+        } else if (c === 20 && cur) {
+          cur.y = Number(v);
+        } else if (c === 42 && cur) {
+          const b = Number(v);
+          if (Number.isFinite(b)) cur.bulge = b;
         }
         i += 1;
       }
-      if (pts.length >= 2) {
-        idx += 1;
-        if (closed && pts.length >= 3) {
-          features.push({
-            type: 'Feature',
-            geometry: { type: 'Polygon', coordinates: [ensureClosedRing(pts)] },
-            properties: { nom: `Polygone DXF ${idx}`, calque: layer },
-          });
-        } else {
-          features.push({
-            type: 'Feature',
-            geometry: { type: 'LineString', coordinates: pts },
-            properties: { nom: `Polyligne DXF ${idx}`, calque: layer },
-          });
+      if (cur && Number.isFinite(cur.x) && Number.isFinite(cur.y)) verts.push(cur);
+      if (verts.length >= 2) {
+        const pts: number[][] = [[verts[0].x, verts[0].y]];
+        const segCount = closed ? verts.length : verts.length - 1;
+        for (let k = 0; k < segCount; k++) {
+          const a = verts[k];
+          const b = verts[(k + 1) % verts.length];
+          pts.push(...tessellateBulgeSegment([a.x, a.y], [b.x, b.y], a.bulge));
         }
+        if (closed && verts.length >= 3) {
+          pushFeature({ type: 'Polygon', coordinates: [ensureClosedRing(pts)] }, `Contour ${idx + 1}`, layer, aci, tc);
+        } else {
+          pushFeature({ type: 'LineString', coordinates: pts }, `Polyligne ${idx + 1}`, layer, aci, tc);
+        }
+      }
+      continue;
+    }
+
+    if (entity === 'POLYLINE') {
+      let layer = '0';
+      let closed = false;
+      let aci: number | null = null, tc: number | null = null;
+      const verts: Array<{ x: number; y: number; bulge: number }> = [];
+      i += 1;
+      while (i < pairs.length && pairs[i].code !== 0) {
+        const c = pairs[i].code, v = pairs[i].val;
+        if (c === 8) layer = v;
+        else if (c === 62) aci = Number(v);
+        else if (c === 420) tc = Number(v);
+        else if (c === 70) closed = (Number(v) & 1) === 1;
+        i += 1;
+      }
+      while (i < pairs.length) {
+        if (pairs[i].code === 0 && pairs[i].val.toUpperCase() === 'SEQEND') {
+          i += 1;
+          break;
+        }
+        if (pairs[i].code === 0 && pairs[i].val.toUpperCase() === 'VERTEX') {
+          let vx = NaN, vy = NaN, bulge = 0;
+          i += 1;
+          while (i < pairs.length && pairs[i].code !== 0) {
+            const c = pairs[i].code, v = pairs[i].val;
+            if (c === 10) vx = Number(v);
+            else if (c === 20) vy = Number(v);
+            else if (c === 42) {
+              const b = Number(v);
+              if (Number.isFinite(b)) bulge = b;
+            }
+            i += 1;
+          }
+          if (Number.isFinite(vx) && Number.isFinite(vy)) verts.push({ x: vx, y: vy, bulge });
+          continue;
+        }
+        if (pairs[i].code === 0) break;
+        i += 1;
+      }
+      if (verts.length >= 2) {
+        const pts: number[][] = [[verts[0].x, verts[0].y]];
+        const segCount = closed ? verts.length : verts.length - 1;
+        for (let k = 0; k < segCount; k++) {
+          const a = verts[k];
+          const b = verts[(k + 1) % verts.length];
+          pts.push(...tessellateBulgeSegment([a.x, a.y], [b.x, b.y], a.bulge));
+        }
+        if (closed && verts.length >= 3) {
+          pushFeature({ type: 'Polygon', coordinates: [ensureClosedRing(pts)] }, `Contour ${idx + 1}`, layer, aci, tc);
+        } else {
+          pushFeature({ type: 'LineString', coordinates: pts }, `Polyligne ${idx + 1}`, layer, aci, tc);
+        }
+      }
+      continue;
+    }
+
+    if (entity === 'CIRCLE') {
+      let cx = NaN, cy = NaN, r = NaN, layer = '0';
+      let aci: number | null = null, tc: number | null = null;
+      i += 1;
+      while (i < pairs.length && pairs[i].code !== 0) {
+        const c = pairs[i].code, v = pairs[i].val;
+        if (c === 8) layer = v;
+        else if (c === 62) aci = Number(v);
+        else if (c === 420) tc = Number(v);
+        else if (c === 10) cx = Number(v);
+        else if (c === 20) cy = Number(v);
+        else if (c === 40) r = Number(v);
+        i += 1;
+      }
+      if ([cx, cy, r].every(Number.isFinite) && r > 0) {
+        const pts = sampleArcPoints(cx, cy, r, 0, 360, 36);
+        if (pts.length >= 4) {
+          pushFeature({ type: 'LineString', coordinates: pts }, `Cercle ${idx + 1}`, layer, aci, tc);
+        }
+      }
+      continue;
+    }
+
+    if (entity === 'ARC') {
+      let cx = NaN, cy = NaN, r = NaN, startDeg = 0, endDeg = 360, layer = '0';
+      let aci: number | null = null, tc: number | null = null;
+      i += 1;
+      while (i < pairs.length && pairs[i].code !== 0) {
+        const c = pairs[i].code, v = pairs[i].val;
+        if (c === 8) layer = v;
+        else if (c === 62) aci = Number(v);
+        else if (c === 420) tc = Number(v);
+        else if (c === 10) cx = Number(v);
+        else if (c === 20) cy = Number(v);
+        else if (c === 40) r = Number(v);
+        else if (c === 50) startDeg = Number(v);
+        else if (c === 51) endDeg = Number(v);
+        i += 1;
+      }
+      if ([cx, cy, r, startDeg, endDeg].every(Number.isFinite) && r > 0) {
+        const pts = sampleArcPoints(cx, cy, r, startDeg, endDeg, 32);
+        if (pts.length >= 2) {
+          pushFeature({ type: 'LineString', coordinates: pts }, `Arc ${idx + 1}`, layer, aci, tc);
+        }
+      }
+      continue;
+    }
+
+    if (entity === 'ELLIPSE') {
+      let cx = NaN, cy = NaN, mx = NaN, my = NaN, ratio = 1, p0 = 0, p1 = Math.PI * 2, layer = '0';
+      let aci: number | null = null, tc: number | null = null;
+      i += 1;
+      while (i < pairs.length && pairs[i].code !== 0) {
+        const c = pairs[i].code, v = pairs[i].val;
+        if (c === 8) layer = v;
+        else if (c === 62) aci = Number(v);
+        else if (c === 420) tc = Number(v);
+        else if (c === 10) cx = Number(v);
+        else if (c === 20) cy = Number(v);
+        else if (c === 11) mx = Number(v);
+        else if (c === 21) my = Number(v);
+        else if (c === 40) ratio = Number(v);
+        else if (c === 41) p0 = Number(v);
+        else if (c === 42) p1 = Number(v);
+        i += 1;
+      }
+      if ([cx, cy, mx, my, ratio].every(Number.isFinite) && ratio > 0) {
+        let end = p1;
+        while (end <= p0) end += Math.PI * 2;
+        const steps = 32;
+        const minX = -my * ratio;
+        const minY = mx * ratio;
+        const pts: number[][] = [];
+        for (let k = 0; k <= steps; k++) {
+          const t = p0 + ((end - p0) * k) / steps;
+          pts.push([cx + mx * Math.cos(t) + minX * Math.sin(t), cy + my * Math.cos(t) + minY * Math.sin(t)]);
+        }
+        if (pts.length >= 2) {
+          pushFeature({ type: 'LineString', coordinates: pts }, `Ellipse ${idx + 1}`, layer, aci, tc);
+        }
+      }
+      continue;
+    }
+
+    if (entity === 'SPLINE') {
+      let layer = '0';
+      let aci: number | null = null, tc: number | null = null;
+      const fitPts: number[][] = [];
+      const ctrlPts: number[][] = [];
+      let fx = NaN, cx = NaN;
+      i += 1;
+      while (i < pairs.length && pairs[i].code !== 0) {
+        const c = pairs[i].code, v = pairs[i].val;
+        if (c === 8) layer = v;
+        else if (c === 62) aci = Number(v);
+        else if (c === 420) tc = Number(v);
+        else if (c === 11) fx = Number(v);
+        else if (c === 21 && Number.isFinite(fx)) {
+          const fy = Number(v);
+          if (Number.isFinite(fy)) fitPts.push([fx, fy]);
+          fx = NaN;
+        } else if (c === 10) cx = Number(v);
+        else if (c === 20 && Number.isFinite(cx)) {
+          const cy = Number(v);
+          if (Number.isFinite(cy)) ctrlPts.push([cx, cy]);
+          cx = NaN;
+        }
+        i += 1;
+      }
+      const pts = fitPts.length >= 2 ? fitPts : ctrlPts;
+      if (pts.length >= 2) {
+        pushFeature({ type: 'LineString', coordinates: pts }, `Spline ${idx + 1}`, layer, aci, tc);
+      }
+      continue;
+    }
+
+    if (entity === 'SOLID' || entity === 'TRACE' || entity === '3DFACE') {
+      let layer = '0';
+      let aci: number | null = null, tc: number | null = null;
+      const coords: Array<[number, number]> = [
+        [NaN, NaN],
+        [NaN, NaN],
+        [NaN, NaN],
+        [NaN, NaN],
+      ];
+      i += 1;
+      while (i < pairs.length && pairs[i].code !== 0) {
+        const c = pairs[i].code, v = pairs[i].val;
+        if (c === 8) layer = v;
+        else if (c === 62) aci = Number(v);
+        else if (c === 420) tc = Number(v);
+        else if (c === 10) coords[0][0] = Number(v);
+        else if (c === 20) coords[0][1] = Number(v);
+        else if (c === 11) coords[1][0] = Number(v);
+        else if (c === 21) coords[1][1] = Number(v);
+        else if (c === 12) coords[2][0] = Number(v);
+        else if (c === 22) coords[2][1] = Number(v);
+        else if (c === 13) coords[3][0] = Number(v);
+        else if (c === 23) coords[3][1] = Number(v);
+        i += 1;
+      }
+      const valid = coords.filter((pt) => Number.isFinite(pt[0]) && Number.isFinite(pt[1]));
+      if (valid.length >= 3) {
+        pushFeature({ type: 'LineString', coordinates: ensureClosedRing(valid) }, `Face ${idx + 1}`, layer, aci, tc);
       }
       continue;
     }
@@ -1457,6 +1855,7 @@ interface RawLayerCandidate {
   nativeCrs: SigKnownCrs | null;
   customPrjWkt?: string | null;
   missingPrj?: boolean;
+  cadColor?: string;
   collection: ParsedSigFeatureCollection;
   csvMeta?: ParsedCsvResult | null;
 }
@@ -1588,6 +1987,23 @@ function parseXlsxBufferToCandidates(
   return candidates;
 }
 
+function pickDominantCadColor(feats: ParsedSigFeatureCollection['features']): string | undefined {
+  const counts = new Map<string, number>();
+  for (const f of feats) {
+    const c = typeof f.properties?.__cadColor === 'string' ? f.properties.__cadColor : '';
+    if (c) counts.set(c, (counts.get(c) || 0) + 1);
+  }
+  let best: string | undefined;
+  let max = 0;
+  counts.forEach((n, color) => {
+    if (n > max) {
+      max = n;
+      best = color;
+    }
+  });
+  return best;
+}
+
 function splitCadCollectionByCalque(
   collection: ParsedSigFeatureCollection,
   baseName: string,
@@ -1610,6 +2026,7 @@ function splitCadCollectionByCalque(
         name: baseName,
         format,
         nativeCrs: null,
+        cadColor: pickDominantCadColor(collection.features),
         collection,
       },
     ];
@@ -1622,6 +2039,7 @@ function splitCadCollectionByCalque(
       name: `${baseName} - ${calque}`,
       format,
       nativeCrs: null,
+      cadColor: pickDominantCadColor(feats),
       collection: { type: 'FeatureCollection', features: feats },
     });
     idx += 1;
@@ -2244,6 +2662,7 @@ export async function parseSigUpload(
       nativeCrs: cand.nativeCrs,
       appliedCrs: meta.appliedCrs,
       missingPrj: cand.missingPrj,
+      cadColor: cand.cadColor,
       featureCount: collection.features.length,
       geometryTypes: meta.geometryTypes,
       warnings: layerWarnings,
@@ -2254,12 +2673,23 @@ export async function parseSigUpload(
     if (meta.swappedAxes) anySwapped = true;
     meta.geometryTypes.forEach((t) => geomTypeSet.add(t));
     layerWarnings.forEach((w) => {
+      // Agréger les alertes "hors emprise du Sénégal" en une seule bannière concise au lieu d'une par calque
+      if (w.includes('hors emprise du Sénégal')) return;
       if (!allWarnings.includes(w)) allWarnings.push(w);
     });
     if (!primaryMeta) {
       primaryMeta = meta;
       primaryCsvMeta = cand.csvMeta || null;
     }
+  }
+
+  if (totalOutOfBounds > 0 && !primaryMeta?.axisSwapSuggested) {
+    const isCad = processedLayers.some((l) => l.format === 'DXF' || l.format === 'DWG');
+    allWarnings.unshift(
+      isCad
+        ? `${totalOutOfBounds} entité(s) sur ${allFeatures.length} hors emprise du Sénégal (plan CAD en coordonnées locales ou SCR non géoréférencé - affiché en mode contour fidèle).`
+        : `${totalOutOfBounds} entité(s) sur ${allFeatures.length} hors emprise du Sénégal (Lon -17.6 à -11.3, Lat 12.3 à 16.7). Vérifiez le système de coordonnées ou l'ordre des colonnes.`
+    );
   }
 
   if (allFeatures.length === 0) {
