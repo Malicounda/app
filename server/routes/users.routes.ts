@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { hashPassword } from '../lib/passwordHash.js';
 import { and, count, asc as dslAsc, desc as dslDesc, eq, ilike, isNotNull, or, SQL, sql } from 'drizzle-orm';
 import express, { Request, Router } from 'express';
@@ -99,8 +98,6 @@ const createAgentSchema = baseInsertUserSchema.extend({
   departement: z.string().optional(),
   domain: z.string().optional(),
   confirmExisting: z.boolean().optional(),
-}).omit({
-  hunterId: true,
 });
 
 // Pré-remplissage : récupérer le profil agent (table agents + fallback users) par matricule

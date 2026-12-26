@@ -1,4 +1,5 @@
 import L from 'leaflet';
+import { sanitizeFeatureCollectionForLeaflet } from '@/lib/leafletGeoJsonSanitizer';
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
@@ -718,8 +719,11 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
       deletedIndices.size === 0
         ? rawFc.features
         : rawFc.features.filter((f: any) => !deletedIndices.has(Number(f?.properties?.__previewIdx ?? -1)));
-    if (visibleGeoFeatures.length === 0) return;
-    const fc = { type: 'FeatureCollection' as const, features: visibleGeoFeatures };
+    const fc = sanitizeFeatureCollectionForLeaflet({
+      type: 'FeatureCollection',
+      features: visibleGeoFeatures,
+    });
+    if (fc.features.length === 0) return;
 
     const summaryByIdx = new Map<number, SigPreviewFeatureSummary>();
     (previewData?.featuresSummary || []).forEach((s) => summaryByIdx.set(s.idx, s));

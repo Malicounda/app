@@ -8,6 +8,7 @@ import { isCapacitorNative, resolveApiUrl } from '@/utils/environment';
 import { Geolocation } from '@capacitor/geolocation';
 import { MAP_BASEMAP_OPTIONS, type MapBasemapId } from '../../../shared/mapMenuConfig';
 import { repairMojibakeText } from '../../../shared/textEncoding';
+import { sanitizeFeatureCollectionForLeaflet } from '@/lib/leafletGeoJsonSanitizer';
 // Ajouter le style CSS pour le motif de croix des zones inactives
 if (typeof window !== 'undefined' && !document.getElementById('inactive-zone-pattern-style')) {
   const style = document.createElement('style');
@@ -1009,13 +1010,14 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
           highlight && highlight.layerId === wl.id && Array.isArray(highlight.featureIndices)
             ? new Set(highlight.featureIndices)
             : null;
-        const indexedGeo = {
+        const indexedGeo = sanitizeFeatureCollectionForLeaflet({
           type: 'FeatureCollection',
           features: wl.geojson.features.map((f, idx) => ({
             ...f,
             properties: { ...(f.properties || {}), __sigIdx: idx },
           })),
-        };
+        });
+        if (indexedGeo.features.length === 0) continue;
         const pat = wl.fillPattern || 'solid';
         const patUrl = patternUrlByLayer.get(wl.id);
         const layer = L.geoJSON(indexedGeo as any, {

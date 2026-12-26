@@ -1,5 +1,6 @@
 import { jsPDF } from 'jspdf';
 import L from 'leaflet';
+import { sanitizeFeatureCollectionForLeaflet } from '@/lib/leafletGeoJsonSanitizer';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignCenter,
@@ -954,9 +955,11 @@ export const MapComposerDialog: React.FC<MapComposerDialogProps> = ({
       const group = L.layerGroup();
       const ordered = [...visibleWorkLayers].reverse();
       for (const wl of ordered) {
+        const cleanWlGeo = sanitizeFeatureCollectionForLeaflet(wl.geojson as any);
+        if (cleanWlGeo.features.length === 0) continue;
         const pat = wl.fillPattern || 'solid';
         const patUrl = patternUrlByLayer.get(wl.id);
-        const geoLayer = L.geoJSON(wl.geojson as any, {
+        const geoLayer = L.geoJSON(cleanWlGeo as any, {
           style: (feature) => {
             const fProps = (feature?.properties || {}) as Record<string, any>;
             const featColor =
@@ -1048,7 +1051,9 @@ export const MapComposerDialog: React.FC<MapComposerDialogProps> = ({
         const allBounds: L.LatLngBounds[] = [];
         for (const wl of visibleWorkLayers) {
           try {
-            const b = L.geoJSON(wl.geojson as any).getBounds();
+            const clean = sanitizeFeatureCollectionForLeaflet(wl.geojson as any);
+            if (clean.features.length === 0) continue;
+            const b = L.geoJSON(clean as any).getBounds();
             if (b.isValid()) allBounds.push(b);
           } catch {}
         }
@@ -1064,7 +1069,9 @@ export const MapComposerDialog: React.FC<MapComposerDialogProps> = ({
       const wl = visibleWorkLayers.find((l) => String(l.id) === target);
       if (!wl) return;
       try {
-        const b = L.geoJSON(wl.geojson as any).getBounds();
+        const clean = sanitizeFeatureCollectionForLeaflet(wl.geojson as any);
+        if (clean.features.length === 0) return;
+        const b = L.geoJSON(clean as any).getBounds();
         if (b.isValid()) {
           map.fitBounds(b, { padding: [40, 40], maxZoom: 17, animate: true });
         }

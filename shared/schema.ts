@@ -568,38 +568,38 @@ export const insertHistorySchema = createInsertSchema(history).omit({
   createdAt: true,
 });
 
-// Types
-export type InsertUser = z.infer<typeof insertUserSchema>;
+// Types (inférence native Drizzle $inferInsert / $inferSelect - compatible drizzle-orm 0.45+ et Zod 3)
+export type InsertUser = typeof users.$inferInsert;
 export type User = typeof users.$inferSelect;
 
-export type InsertGuardian = z.infer<typeof insertGuardianSchema>;
+export type InsertGuardian = typeof guardians.$inferInsert;
 export type Guardian = typeof guardians.$inferSelect;
 
-export type InsertHunter = z.infer<typeof insertHunterSchema>;
+export type InsertHunter = typeof hunters.$inferInsert;
 export type Hunter = typeof hunters.$inferSelect;
-export type InsertUserDomain = z.infer<typeof insertUserDomainSchema>;
+export type InsertUserDomain = typeof userDomains.$inferInsert;
 export type UserDomain = typeof userDomains.$inferSelect;
 
-export type InsertPermit = z.infer<typeof insertPermitSchema>;
+export type InsertPermit = typeof permits.$inferInsert;
 export type Permit = typeof permits.$inferSelect;
 
-export type InsertTax = z.infer<typeof insertTaxSchema>;
+export type InsertTax = typeof taxes.$inferInsert;
 export type Tax = typeof taxes.$inferSelect;
 
-export type InsertTaxeEspeces = z.infer<typeof insertTaxeEspecesSchema>;
+export type InsertTaxeEspeces = typeof taxeEspeces.$inferInsert;
 export type TaxeEspeces = typeof taxeEspeces.$inferSelect;
-export type UpdateTaxeEspeces = z.infer<typeof updateTaxeEspecesSchema>;
+export type UpdateTaxeEspeces = Partial<typeof taxeEspeces.$inferInsert>;
 
-export type InsertPermitRequest = z.infer<typeof insertPermitRequestSchema>;
+export type InsertPermitRequest = typeof permitRequests.$inferInsert;
 export type PermitRequest = typeof permitRequests.$inferSelect;
 
-export type InsertHuntingReport = z.infer<typeof insertHuntingReportSchema>;
+export type InsertHuntingReport = typeof huntingReports.$inferInsert;
 export type HuntingReport = typeof huntingReports.$inferSelect;
 
-export type InsertHuntedSpecies = z.infer<typeof insertHuntedSpeciesSchema>;
+export type InsertHuntedSpecies = typeof huntedSpecies.$inferInsert;
 export type HuntedSpecies = typeof huntedSpecies.$inferSelect;
 
-export type InsertHistory = z.infer<typeof insertHistorySchema>;
+export type InsertHistory = typeof history.$inferInsert;
 export type History = typeof history.$inferSelect;
 
 export type PushSubscription = typeof pushSubscriptions.$inferSelect;
@@ -624,7 +624,7 @@ export const insertGuideHunterAssociationSchema = createInsertSchema(guideHunter
   createdAt: true,
 });
 
-export type InsertGuideHunterAssociation = z.infer<typeof insertGuideHunterAssociationSchema>;
+export type InsertGuideHunterAssociation = typeof guideHunterAssociations.$inferInsert;
 export type GuideHunterAssociation = typeof guideHunterAssociations.$inferSelect;
 
 // Enum pour les types de messages
@@ -663,7 +663,7 @@ export const insertMessageSchema = createInsertSchema(messages).omit({
   createdAt: true,
 });
 
-export type InsertMessage = z.infer<typeof insertMessageSchema>;
+export type InsertMessage = typeof messages.$inferInsert;
 export type Message = typeof messages.$inferSelect;
 
 // Table pour les messages groupés/diffusion
@@ -690,7 +690,7 @@ export const insertGroupMessageSchema = createInsertSchema(groupMessages).omit({
   createdAt: true,
 });
 
-export type InsertGroupMessage = z.infer<typeof insertGroupMessageSchema>;
+export type InsertGroupMessage = typeof groupMessages.$inferInsert;
 export type GroupMessage = typeof groupMessages.$inferSelect;
 
 // Table de lecture pour les messages groupés
@@ -708,7 +708,7 @@ export const insertGroupMessageReadSchema = createInsertSchema(groupMessageReads
   readAt: true,
 });
 
-export type InsertGroupMessageRead = z.infer<typeof insertGroupMessageReadSchema>;
+export type InsertGroupMessageRead = typeof groupMessageReads.$inferInsert;
 export type GroupMessageRead = typeof groupMessageReads.$inferSelect;
 
 // Alerts and Notifications (Messagerie/Alertes)
@@ -1181,25 +1181,25 @@ export const insertReforestationLocaliteSchema = createInsertSchema(reforestatio
 
 // Types
 export type ReforestationReport = typeof reforestationReports.$inferSelect;
-export type InsertReforestationReport = z.infer<typeof insertReforestationReportSchema>;
+export type InsertReforestationReport = typeof reforestationReports.$inferInsert;
 
 export type ReforestationProductionData = typeof reforestationProductionData.$inferSelect;
-export type InsertReforestationProductionData = z.infer<typeof insertReforestationProductionDataSchema>;
+export type InsertReforestationProductionData = typeof reforestationProductionData.$inferInsert;
 
 export type ReforestationSpeciesData = typeof reforestationSpeciesData.$inferSelect;
-export type InsertReforestationSpeciesData = z.infer<typeof insertReforestationSpeciesDataSchema>;
+export type InsertReforestationSpeciesData = typeof reforestationSpeciesData.$inferInsert;
 
 export type ReforestationFieldData = typeof reforestationFieldData.$inferSelect;
-export type InsertReforestationFieldData = z.infer<typeof insertReforestationFieldDataSchema>;
+export type InsertReforestationFieldData = typeof reforestationFieldData.$inferInsert;
 
 export type ReforestationPlantsData = typeof reforestationPlantsData.$inferSelect;
-export type InsertReforestationPlantsData = z.infer<typeof insertReforestationPlantsDataSchema>;
+export type InsertReforestationPlantsData = typeof reforestationPlantsData.$inferInsert;
 
 export type ReforestationNurseryType = typeof reforestationNurseryTypes.$inferSelect;
-export type InsertReforestationNurseryType = z.infer<typeof insertReforestationNurseryTypeSchema>;
+export type InsertReforestationNurseryType = typeof reforestationNurseryTypes.$inferInsert;
 
 export type ReforestationLocalite = typeof reforestationLocalites.$inferSelect;
-export type InsertReforestationLocalite = z.infer<typeof insertReforestationLocaliteSchema>;
+export type InsertReforestationLocalite = typeof reforestationLocalites.$inferInsert;
 
 
 // --- AUTO-GENERATED MISSING TABLES ---

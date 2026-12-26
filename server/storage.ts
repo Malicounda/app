@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { hashPassword as hashPasswordNative } from "./lib/passwordHash.js";
 import { deleteObject, extractS3Key, resolveS3PointerString } from "./lib/objectStorage.js";
 import { and, count, desc, eq, getTableColumns, gte, inArray, lt, or, sql, isNull } from "drizzle-orm";
@@ -1919,6 +1918,7 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
         reportDate: huntingReports.reportDate,
         latitude: huntingReports.latitude,
         longitude: huntingReports.longitude,
+        version: huntingReports.version,
         createdAt: huntingReports.createdAt,
         updatedAt: huntingReports.updatedAt
       }).from(huntingReports).where(eq(huntingReports.hunterId, hunterId)).orderBy(desc(huntingReports.createdAt));
@@ -1938,6 +1938,7 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
         reportDate: huntingReports.reportDate,
         latitude: huntingReports.latitude,
         longitude: huntingReports.longitude,
+        version: huntingReports.version,
         createdAt: huntingReports.createdAt,
         updatedAt: huntingReports.updatedAt
       }).from(huntingReports).orderBy(desc(huntingReports.createdAt));

@@ -380,7 +380,60 @@ async function convertSingleLayerToGeoJson(
   if (!parsed || parsed.type !== 'FeatureCollection' || !Array.isArray(parsed.features)) {
     return { collection: null, stderr: cleanStderr };
   }
-  const validFeatures = parsed.features.filter((f: any) => f && f.geometry);
+  const isValidPos = (p: unknown): boolean =>
+    Array.isArray(p) &&
+    p.length >= 2 &&
+    typeof p[0] === 'number' &&
+    typeof p[1] === 'number' &&
+    Number.isFinite(p[0]) &&
+    Number.isFinite(p[1]);
+  const cleanLine = (arr: unknown, min: number): number[][] | null => {
+    if (!Array.isArray(arr)) return null;
+    const out = arr.filter(isValidPos) as number[][];
+    return out.length >= min ? out : null;
+  };
+  const cleanGeom = (g: any): any | null => {
+    if (!g || typeof g !== 'object') return null;
+    if (g.type === 'Point') return isValidPos(g.coordinates) ? g : null;
+    if (g.type === 'MultiPoint') {
+      const c = cleanLine(g.coordinates, 1);
+      return c ? { ...g, coordinates: c } : null;
+    }
+    if (g.type === 'LineString') {
+      const c = cleanLine(g.coordinates, 2);
+      return c ? { ...g, coordinates: c } : null;
+    }
+    if (g.type === 'MultiLineString') {
+      if (!Array.isArray(g.coordinates)) return null;
+      const c = g.coordinates.map((l: any) => cleanLine(l, 2)).filter(Boolean);
+      return c.length > 0 ? { ...g, coordinates: c } : null;
+    }
+    if (g.type === 'Polygon') {
+      if (!Array.isArray(g.coordinates)) return null;
+      const c = g.coordinates.map((r: any) => cleanLine(r, 3)).filter(Boolean);
+      return c.length > 0 ? { ...g, coordinates: c } : null;
+    }
+    if (g.type === 'MultiPolygon') {
+      if (!Array.isArray(g.coordinates)) return null;
+      const c = g.coordinates
+        .map((p: any) => (Array.isArray(p) ? p.map((r: any) => cleanLine(r, 3)).filter(Boolean) : []))
+        .filter((p: any[]) => p.length > 0);
+      return c.length > 0 ? { ...g, coordinates: c } : null;
+    }
+    if (g.type === 'GeometryCollection') {
+      if (!Array.isArray(g.geometries)) return null;
+      const c = g.geometries.map(cleanGeom).filter(Boolean);
+      return c.length > 0 ? { ...g, geometries: c } : null;
+    }
+    return null;
+  };
+
+  const validFeatures = parsed.features
+    .map((f: any) => {
+      const cg = cleanGeom(f?.geometry);
+      return cg ? { ...f, geometry: cg } : null;
+    })
+    .filter(Boolean);
   if (validFeatures.length === 0) return { collection: null, stderr: cleanStderr };
   return {
     collection: {
