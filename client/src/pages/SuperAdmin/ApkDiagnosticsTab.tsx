@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -384,24 +384,32 @@ export default function ApkDiagnosticsTab() {
     <div className="space-y-4 flex-1 flex flex-col min-h-0">
       {/* Tableau principal des crashs & diagnostics APK */}
       <Card className="border-0 shadow-lg flex flex-col flex-1 min-h-0">
-        <CardHeader className="bg-slate-50/50 border-b border-slate-100 pb-4 flex flex-col gap-3 shrink-0">
-          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-            <div>
-              <CardTitle className="text-lg font-semibold flex items-center gap-2">
-                <Bug className="h-5 w-5 text-red-600" />
-                Suivi des Crashs et Diagnostics APK
-              </CardTitle>
-              <CardDescription className="mt-1">
-                Remontée automatique (en ligne et hors-ligne) des plantages APK, Desktop et Web : modèle d&apos;appareil, version OTA, domaine, utilisateur et stack trace ({total} rapport(s)).
-              </CardDescription>
-            </div>
+        <CardHeader className="bg-slate-50/50 border-b border-slate-100 py-3.5 flex flex-col gap-3 shrink-0">
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 min-w-0">
+            <CardTitle className="text-lg font-semibold flex items-center gap-2 min-w-0">
+              <Bug className="h-5 w-5 text-red-600 shrink-0" />
+              <span className="truncate">Suivi des Crashs et Diagnostics APK</span>
+            </CardTitle>
 
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 shrink-0 justify-end">
+              {selectedIds.size > 0 && (
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  className="h-8 gap-1.5 text-xs whitespace-nowrap shrink-0"
+                  disabled={bulkDeleteMut.isPending}
+                  onClick={() => bulkDeleteMut.mutate(Array.from(selectedIds))}
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Supprimer ({selectedIds.size})
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                className="h-8 gap-1.5 text-xs"
+                className="h-8 gap-1.5 text-xs whitespace-nowrap shrink-0"
                 onClick={() => setSummaryModalOpen(true)}
                 title="Voir la synthèse des crashs APK et appareils impactés"
               >
@@ -420,7 +428,7 @@ export default function ApkDiagnosticsTab() {
                   setPage(1);
                 }}
               >
-                <SelectTrigger className="w-32 h-8 text-xs">
+                <SelectTrigger className="w-28 h-8 text-xs shrink-0">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -430,19 +438,6 @@ export default function ApkDiagnosticsTab() {
                   <SelectItem value="all">Tout</SelectItem>
                 </SelectContent>
               </Select>
-              {selectedIds.size > 0 && (
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="sm"
-                  className="h-8 gap-1.5 text-xs"
-                  disabled={bulkDeleteMut.isPending}
-                  onClick={() => bulkDeleteMut.mutate(Array.from(selectedIds))}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Supprimer ({selectedIds.size})
-                </Button>
-              )}
             </div>
           </div>
 
