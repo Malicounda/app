@@ -442,17 +442,19 @@ export default function PermitQuitusModal({
                   </div>
                 </div>
 
-                <div className="mt-4 w-full max-w-[256px] space-y-2">
+                <div className={`mt-4 w-full max-w-[256px] grid gap-2 ${qrCodeUrl ? "grid-cols-2" : "grid-cols-1"}`}>
                   {qrCodeUrl && (
                     <Button
                       type="button"
                       variant="outline"
                       onClick={() => setShowQrFullscreen(true)}
                       size="sm"
-                      className="w-full text-xs font-semibold h-9 rounded-xl border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 whitespace-nowrap"
+                      title="QR Code plein écran"
+                      aria-label="QR Code plein écran"
+                      className="w-full min-w-0 px-2.5 text-xs font-semibold h-9 rounded-xl border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 whitespace-nowrap"
                     >
-                      <Maximize2 className="w-4 h-4 mr-2 shrink-0" />
-                      QR Code plein écran
+                      <Maximize2 className="w-3.5 h-3.5 mr-1.5 shrink-0" />
+                      Plein écran
                     </Button>
                   )}
                   <Button
@@ -460,18 +462,20 @@ export default function PermitQuitusModal({
                     onClick={handleDownloadPermit}
                     disabled={downloadingPdf}
                     size="sm"
+                    title="Télécharger le permis (PDF)"
+                    aria-label="Télécharger le permis"
                     style={{
                       backgroundColor: pdfStyle.headerBgFrom,
                       color: pdfStyle.headerTextColor,
                     }}
-                    className="w-full hover:brightness-110 text-xs font-semibold h-9 rounded-xl shadow-sm whitespace-nowrap"
+                    className="w-full min-w-0 px-2.5 hover:brightness-110 text-xs font-semibold h-9 rounded-xl shadow-sm whitespace-nowrap"
                   >
                     {downloadingPdf ? (
-                      <Loader2 className="w-4 h-4 mr-2 animate-spin shrink-0" />
+                      <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin shrink-0" />
                     ) : (
-                      <Download className="w-4 h-4 mr-2 shrink-0" />
+                      <Download className="w-3.5 h-3.5 mr-1.5 shrink-0" />
                     )}
-                    {downloadingPdf ? "Génération..." : "Télécharger le Permis"}
+                    {downloadingPdf ? "En cours..." : "Télécharger"}
                   </Button>
                 </div>
               </div>
