@@ -1,16 +1,23 @@
-import axios from 'axios';
-
 async function main() {
   try {
-    const res = await axios.post('http://localhost:3000/api/auth/login', {
-      identifier: '618834/D',
-      password: '',
-      domain: 'ALERTE'
+    const res = await fetch('http://localhost:3000/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        identifier: '618834/D',
+        password: '',
+        domain: 'ALERTE',
+      }),
     });
-    console.log('SUCCESS:', res.data);
+    const data = await res.json().catch(() => null);
+    if (!res.ok) {
+      console.log('STATUS:', res.status);
+      console.log('ERROR:', data);
+      return;
+    }
+    console.log('SUCCESS:', data);
   } catch (err: any) {
-    console.log('STATUS:', err.response?.status);
-    console.log('ERROR:', err.response?.data);
+    console.log('ERROR:', err?.message || err);
   }
 }
 

@@ -158,14 +158,15 @@ export default function PermitRequestReception() {
         headers['Authorization'] = `Bearer ${token}`;
       }
       
-      const isAutre = currentRequest.hunterCategory?.toLowerCase() === 'autre';
-      const endpoint = isAutre 
-        ? `/api/hunter-documents/${currentRequest.hunterId}/${docCode}`
-        : `/api/attachments/${currentRequest.hunterId}/${docCode}?inline=1`;
-
-      const response = await fetch(resolveApiUrl(endpoint), {
+      // Pipeline unifié /api/attachments/* avec repli automatique vers /api/hunter-documents/* si absent (legacy)
+      let response = await fetch(resolveApiUrl(`/api/attachments/${currentRequest.hunterId}/${docCode}?inline=1`), {
         headers
       });
+      if (!response.ok) {
+        response = await fetch(resolveApiUrl(`/api/hunter-documents/${currentRequest.hunterId}/${docCode}?inline=1`), {
+          headers
+        });
+      }
       if (!response.ok) throw new Error("Impossible de charger le document");
       
       const blob = await response.blob();
@@ -187,16 +188,20 @@ export default function PermitRequestReception() {
       const fetchHunterAttachments = async () => {
         setLoadingAttachments(true);
         try {
-          const isAutre = currentRequest.hunterCategory?.toLowerCase() === 'autre';
-          const endpoint = isAutre 
-            ? `/api/hunter-documents/${currentRequest.hunterId}`
-            : `/api/attachments/${currentRequest.hunterId}`;
-
-          const res = await fetch(resolveApiUrl(endpoint));
-          if (res.ok) {
-            const data = await res.json();
-            setHunterAttachments(data.items || []);
-          }
+          const token = localStorage.getItem('token');
+          const authHeaders: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
+          const [canonicalRes, legacyRes] = await Promise.all([
+            fetch(resolveApiUrl(`/api/attachments/${currentRequest.hunterId}`), { headers: authHeaders }),
+            fetch(resolveApiUrl(`/api/hunter-documents/${currentRequest.hunterId}`), { headers: authHeaders }),
+          ]);
+          const canonicalItems = canonicalRes.ok ? ((await canonicalRes.json()).items || []) : [];
+          const legacyItems = legacyRes.ok ? ((await legacyRes.json()).items || []) : [];
+          const presentTypes = new Set(canonicalItems.filter((i: any) => i.present).map((i: any) => i.type));
+          const merged = [
+            ...canonicalItems,
+            ...legacyItems.filter((i: any) => i.present && !presentTypes.has(i.type)),
+          ];
+          setHunterAttachments(merged);
         } catch (err) {
           console.error("Error loading hunter attachments:", err);
         } finally {

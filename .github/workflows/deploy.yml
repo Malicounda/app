@@ -38,6 +38,8 @@ jobs:
       (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success') ||
       github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    outputs:
+      release_tag: ${{ steps.release.outputs.tag }}
     environment:
       name: Staging
       url: ${{ vars.STAGING_HEALTH_URL }}
@@ -64,11 +66,17 @@ jobs:
       - name: Upload & deploy release to Staging
         env:
           TAG: ${{ steps.release.outputs.tag }}
+          PROMOTE_PROD: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy_target == 'production-pipeline' && inputs.confirm_production == 'DEPLOY-PRODUCTION' && 'true' || 'false' }}
         run: |
           scp -i ~/.ssh/deploy_key -P "${{ secrets.VPS_SSH_PORT || 22 }}" \
             "/tmp/release_artifact/scodi-release-${TAG}.tar.gz" \
             "/tmp/release_artifact/scodi-release-${TAG}.tar.gz.sha256" \
             "${{ secrets.VPS_DEPLOY_USER }}@${{ secrets.VPS_HOST }}:/tmp/"
+          if [ "${PROMOTE_PROD}" = "true" ]; then
+            ssh -i ~/.ssh/deploy_key -p "${{ secrets.VPS_SSH_PORT || 22 }}" \
+              "${{ secrets.VPS_DEPLOY_USER }}@${{ secrets.VPS_HOST }}" \
+              "mkdir -p /tmp/scodi-promote-${TAG} && cp -p /tmp/scodi-release-${TAG}.tar.gz /tmp/scodi-release-${TAG}.tar.gz.sha256 /tmp/scodi-promote-${TAG}/"
+          fi
           ssh -i ~/.ssh/deploy_key -p "${{ secrets.VPS_SSH_PORT || 22 }}" \
             "${{ secrets.VPS_DEPLOY_USER }}@${{ secrets.VPS_HOST }}" \
             "sudo -n /opt/scodi/ops/deploy-ci-release.sh deploy-artifact-target staging /tmp/scodi-release-${TAG}.tar.gz"
@@ -97,15 +105,6 @@ jobs:
     timeout-minutes: 25
 
     steps:
-      - name: Checkout target commit on main
-        uses: actions/checkout@v4
-        with:
-          ref: 'main'
-
-      - name: Build deterministic release tarball
-        id: release
-        uses: ./.github/actions/build-release
-
       - name: Configure SSH key (limited scodi-deploy user)
         run: |
           install -d -m 700 ~/.ssh
@@ -114,18 +113,29 @@ jobs:
           printf '%s\n' "${{ secrets.VPS_SSH_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
           chmod 644 ~/.ssh/known_hosts
 
-      - name: Execute Pre-deploy Backup, Atomic Switch, Health Check & 5xx Auto-Rollback Watch
+      - name: Reuse exact verified Staging artifact, Backup, Atomic Switch & 5xx Auto-Rollback Watch
         id: prod_deploy
         env:
-          TAG: ${{ steps.release.outputs.tag }}
+          TAG: ${{ needs.deploy-staging.outputs.release_tag }}
         run: |
-          scp -i ~/.ssh/deploy_key -P "${{ secrets.VPS_SSH_PORT || 22 }}" \
-            "/tmp/release_artifact/scodi-release-${TAG}.tar.gz" \
-            "/tmp/release_artifact/scodi-release-${TAG}.tar.gz.sha256" \
-            "${{ secrets.VPS_DEPLOY_USER }}@${{ secrets.VPS_HOST }}:/tmp/"
+          if [ -z "${TAG}" ]; then
+            echo "❌ Release tag manquant depuis deploy-staging." >&2
+            exit 1
+          fi
           ssh -i ~/.ssh/deploy_key -p "${{ secrets.VPS_SSH_PORT || 22 }}" \
             "${{ secrets.VPS_DEPLOY_USER }}@${{ secrets.VPS_HOST }}" \
-            "sudo -n /opt/scodi/ops/deploy-ci-release.sh deploy-artifact-target production /tmp/scodi-release-${TAG}.tar.gz"
+            "set -euo pipefail; mv /tmp/scodi-promote-${TAG}/scodi-release-${TAG}.tar.gz /tmp/scodi-promote-${TAG}/scodi-release-${TAG}.tar.gz.sha256 /tmp/; rmdir /tmp/scodi-promote-${TAG} 2>/dev/null || true; (cd /tmp && sha256sum -c scodi-release-${TAG}.tar.gz.sha256); sudo -n /opt/scodi/ops/deploy-ci-release.sh deploy-artifact-target production /tmp/scodi-release-${TAG}.tar.gz"
+
+      - name: Cleanup promoted artifact directory on failure
+        if: always()
+        env:
+          TAG: ${{ needs.deploy-staging.outputs.release_tag }}
+        run: |
+          if [ -n "${TAG}" ]; then
+            ssh -i ~/.ssh/deploy_key -p "${{ secrets.VPS_SSH_PORT || 22 }}" \
+              "${{ secrets.VPS_DEPLOY_USER }}@${{ secrets.VPS_HOST }}" \
+              "rm -rf /tmp/scodi-promote-${TAG}" || true
+          fi
 
       - name: Notify Production outcome (success / failure / rollback)
         if: always()
@@ -133,7 +143,7 @@ jobs:
           WEBHOOK_URL: ${{ secrets.DEPLOY_NOTIFY_WEBHOOK_URL }}
         run: |
           STATUS="${{ job.status }}"
-          MSG="[SCoDi CD][Production] Release=${{ steps.release.outputs.tag }} Status=${STATUS} Run=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          MSG="[SCoDi CD][Production] Release=${{ needs.deploy-staging.outputs.release_tag }} Status=${STATUS} Run=${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
           if [ -n "$WEBHOOK_URL" ]; then
             curl -fsS -X POST -H "Content-Type: application/json" \

@@ -96,21 +96,22 @@ export default function DemandePermisChasse() {
   const fetchAttachments = async (hunterId: number) => {
     setLoadingAttachments(true);
     try {
-      const [cynegetiqueData, autresData] = await Promise.all([
+      // Pipeline unifié /api/attachments/* (inclut moralCertificate et S3) avec lecture de repli legacy
+      const [canonicalData, legacyData] = await Promise.all([
         apiRequest<any>({ url: `/api/attachments/${hunterId}`, method: 'GET' }).catch(() => ({ items: [] })),
         apiRequest<any>({ url: `/api/hunter-documents/${hunterId}`, method: 'GET' }).catch(() => ({ items: [] }))
       ]);
-      
-      // On ne garde que les documents RÉELLEMENT présents
-      const cynegetiqueItems = (cynegetiqueData.items || [])
+
+      const canonicalItems = (canonicalData.items || [])
         .filter((i: any) => i.present)
-        .map((i: any) => ({ ...i, source: 'CYNEGETIQUE' }));
-        
-      const autresItems = (autresData.items || [])
-        .filter((i: any) => i.present)
-        .map((i: any) => ({ ...i, source: 'AUTRE' }));
-        
-      setAttachments([...cynegetiqueItems, ...autresItems]);
+        .map((i: any) => ({ ...i, source: i.type === 'moralCertificate' ? 'AUTRE' : 'CYNEGETIQUE', storage: 'attachments' }));
+
+      const canonicalTypes = new Set(canonicalItems.map((i: any) => i.type));
+      const legacyItems = (legacyData.items || [])
+        .filter((i: any) => i.present && !canonicalTypes.has(i.type))
+        .map((i: any) => ({ ...i, source: 'AUTRE', storage: 'legacy' }));
+
+      setAttachments([...canonicalItems, ...legacyItems]);
     } catch (err) {
       console.error("Error loading attachments", err);
     } finally {
@@ -237,7 +238,11 @@ export default function DemandePermisChasse() {
         })
       : file;
 
-    const finalDocCode = category === 'AUTRE' ? `${docCode}_${Date.now()}_${Math.random().toString(36).substr(2, 5)}` : docCode;
+    // Convergence vers le pipeline unifié /api/attachments/* pour les types canoniques (dont moralCertificate)
+    const isCanonicalAttachment = ['idCardDocument', 'weaponPermit', 'insurance', 'hunterPhoto', 'treasuryStamp', 'weaponReceipt', 'moralCertificate'].includes(docCode);
+    const finalDocCode = isCanonicalAttachment
+      ? docCode
+      : `${docCode}_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`;
 
     const formData = new FormData();
     formData.append('file', processedFile);
@@ -248,9 +253,9 @@ export default function DemandePermisChasse() {
 
     try {
       setLoadingAttachments(true);
-      const endpoint = category === 'AUTRE' 
-        ? `/api/hunter-documents/${hunterProfile.id}` 
-        : `/api/attachments/${hunterProfile.id}`;
+      const endpoint = isCanonicalAttachment
+        ? `/api/attachments/${hunterProfile.id}`
+        : `/api/hunter-documents/${hunterProfile.id}`;
         
       await apiRequest<any>({
         url: endpoint,
@@ -272,11 +277,11 @@ export default function DemandePermisChasse() {
     try {
       setLoadingAttachments(true);
       
-      // On détermine la source depuis l'état actuel ou la catégorie
+      // Utiliser le pipeline d'origine (canonical /api/attachments/* ou repli legacy)
       const doc = attachments.find(a => a.type === docCode);
-      const isAutre = doc?.source === 'AUTRE' || category === 'AUTRE';
-      const endpoint = isAutre 
-        ? `/api/hunter-documents/${hunterProfile.id}/${docCode}` 
+      const useLegacy = (doc as any)?.storage === 'legacy';
+      const endpoint = useLegacy
+        ? `/api/hunter-documents/${hunterProfile.id}/${docCode}`
         : `/api/attachments/${hunterProfile.id}/${docCode}`;
 
       await apiRequest<any>({

@@ -54,6 +54,16 @@ export const users = pgTable("users", {
   active: boolean("active").notNull().default(true),
   isSuspended: boolean("is_suspended").notNull().default(false),
   activeSessionId: text("active_session_id"),
+  passwordResetCount: integer("password_reset_count").notNull().default(0),
+  passwordChangeCount: integer("password_change_count").notNull().default(0),
+  welcomeEmailSentAt: timestamp("welcome_email_sent_at", { withTimezone: true }),
+  allowedDevices: jsonb("allowed_devices").notNull().default(sql`'["WEB_BROWSER","DESKTOP_APP"]'::jsonb`),
+  allowScreenshots: boolean("allow_screenshots").notNull().default(false),
+  strictDeviceBinding: boolean("strict_device_binding").notNull().default(false),
+  boundDeviceUuid: varchar("bound_device_uuid"),
+  lastDeviceInfo: jsonb("last_device_info"),
+  tokenVersion: integer("token_version").notNull().default(1),
+  allowedApps: jsonb("allowed_apps"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   // Ajout des colonnes de suivi
   lastLogin: timestamp("last_login"),
@@ -69,6 +79,16 @@ export const insertUserSchema = createInsertSchema(users).omit({
   createdByUserId: true,
   isActive: true,
   isSuspended: true,
+  passwordResetCount: true,
+  passwordChangeCount: true,
+  welcomeEmailSentAt: true,
+  allowedDevices: true,
+  allowScreenshots: true,
+  strictDeviceBinding: true,
+  boundDeviceUuid: true,
+  lastDeviceInfo: true,
+  tokenVersion: true,
+  allowedApps: true,
   createdAt: true,
   lastLogin: true,
   updatedAt: true,
@@ -1187,14 +1207,14 @@ export type InsertReforestationLocalite = z.infer<typeof insertReforestationLoca
 export const alertNature = pgEnum("AlertNature", ['braconnage', 'trafic_bois', 'feux_brousse', 'autre', 'feux_de_brousse'])
 export const notificationStatus = pgEnum("NotificationStatus", ['READ', 'NON_LU'])
 export const agentLevel = pgEnum("agent_level", ['regional', 'departmental'])
-export const messageType = pgEnum("message_type", ['standard', 'urgent', 'information', 'notification'])
-export const niveauHierarchique = pgEnum("niveau_hierarchique", ['NATIONAL', 'REGIONAL', 'SECTEUR'])
-export const permitRequestStatus = pgEnum("permit_request_status", ['pending', 'approved', 'rejected'])
+export const messageType = messageTypeEnum
+export const niveauHierarchique = niveauHierarchiqueEnum
+export const permitRequestStatus = permitRequestStatusEnum
 export const profilCompteStatus = pgEnum("profil_compte_status", ['Actif', 'User', 'Inactif'])
-export const region = pgEnum("region", ['dakar', 'thies', 'saint-louis', 'louga', 'fatick', 'kaolack', 'kaffrine', 'matam', 'tambacounda', 'kedougou', 'kolda', 'sedhiou', 'ziguinchor', 'diourbel'])
+export const region = regionEnum
 export const regionStatus = pgEnum("region_status", ['open', 'closed', 'partially_open'])
-export const userRole = pgEnum("user_role", ['admin', 'hunter', 'agent', 'sub-agent', 'hunting-guide', 'brigade', 'triage', 'poste-control', 'sous-secteur'])
-export const weaponType = pgEnum("weapon_type", ['fusil', 'carabine', 'arbalete', 'arc', 'lance-pierre', 'autre'])
+export const userRole = userRoleEnum
+export const weaponType = weaponTypeEnum
 export const zoneType = pgEnum("zone_type", ['ZIC', 'Amodié', 'Amodi‚'])
 
 

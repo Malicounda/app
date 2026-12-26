@@ -83,7 +83,7 @@ export default defineConfig({
           vendor: ['react', 'react-dom'],
           router: ['wouter'],
           ui: ['@radix-ui/react-dialog', '@radix-ui/react-dropdown-menu'],
-          utils: ['axios', 'zod', 'date-fns']
+          utils: ['zod', 'date-fns']
         }
       }
     },
