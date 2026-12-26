@@ -45,7 +45,7 @@ Les requêtes mutantes peuvent inclure l'en-tête optionnel `X-Idempotency-Key` 
 
 ## 5. Verrouillage optimiste (`409 VERSION_CONFLICT`)
 
-Huit routes de mutation vérifient la version de la ressource avant mise à jour. L'extraction de la version attendue suit cet ordre de priorité :
+Plusieurs routes de mutation vérifient la version de la ressource avant mise à jour (de manière rétrocompatible : un client qui ne fournit pas de version reste accepté). L'extraction de la version attendue suit cet ordre de priorité :
 
 1. En-tête `If-Match`
 2. En-tête `X-Resource-Version`
@@ -62,15 +62,23 @@ Huit routes de mutation vérifient la version de la ressource avant mise à jour
 6. `PATCH /reboisement/reports/:id/status`
 7. `PUT /infractions/infractions/:id`
 8. `PATCH /messages/:id/content`
+9. `POST /permit-requests/:requestId/{process,approve,reject,reexamine,deliver}`
+10. `PATCH /alerts/:alertId/status`
+11. `POST /declaration-especes/:declarationId/review`
+12. `PATCH /hunting-activities/admin/prelevements/declaration/:id`
 
 Les lectures (`GET`) ne déclenchent jamais `409 VERSION_CONFLICT`.
 
-## 6. Synchronisation offline et pièces jointes
+## 6. Conformité RGPD / CDP (Droit d'accès et portabilité)
+
+- **Export personnel** : `GET /api/v1/auth/me/export` (ou `/api/auth/me/export`) retourne une archive JSON des données du compte authentifié (profil, domaines, profil chasseur, permis, demandes, rapports et historique récent), sans mot de passe, jeton ni secret. Ajouter `?download=1` pour forcer le téléchargement en pièce jointe (`Content-Disposition: attachment`).
+
+## 7. Synchronisation offline et pièces jointes
 
 - **Synchronisation par lot** : `POST /api/v1/sync/batch` (opérations `create` uniquement).
 - **Téléversement fragmenté** : `POST /api/v1/attachments/chunk` (exclu du middleware d'idempotence).
 
-## 7. Validation locale de la spécification
+## 8. Validation locale de la spécification
 
 ```bash
 npm run openapi:validate

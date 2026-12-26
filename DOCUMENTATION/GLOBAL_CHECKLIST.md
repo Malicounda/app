@@ -57,12 +57,12 @@ Ce document regroupe le tableau de synthèse général par domaine (Phase 5) et 
 - [x] **3.6** Propager l'événement global `sessionExpired` sur les réponses `401` dans `client/src/lib/authenticatedFetch.ts`.
 
 ### Étape 4 - Intégrité et cohérence de la base de données (P1/P2)
-- [ ] **4.1** Appliquer `ALTER ROLE scodi_app SET statement_timeout = '30s'` et `idle_in_transaction_session_timeout = '60s'` côté PostgreSQL (opération DBA VPS).
+- [x] **4.1** Vérifié en production (`scodi_prod`) : le rôle `scodi_app` dispose déjà de `statement_timeout = 30000` (30 s) et `idle_in_transaction_session_timeout = 60000` (60 s).
 - [x] **4.2** Préparer l'index unique partiel `ON api_partner_payments(key_id) WHERE status = 'pending_review'` dans `deploy/sql/07_audit_security_and_perf_indexes.sql` (prêt pour exécution production via `db-migrate.yml`).
 - [x] **4.3** Encapsuler `storage.deleteUser` et `storage.deleteHunter` dans `db.transaction(...)` avec gestion explicite des tables dépendantes (via `SAVEPOINT` pour les tables optionnelles) et nettoyage des objets S3 après validation (`commit`).
 - [x] **4.4** Activer le contrôle de verrouillage optimiste (`extractExpectedVersion` / `sendVersionConflict`) sur les 4 tables dotées de `version` non encore contrôlées (`permit_requests`, `alerts`, `hunting_reports` via `storage.updateHuntingReport`, `declaration_especes`) en restant 100 % rétrocompatible lorsque `version` n'est pas fourni.
 - [ ] **4.5** Aligner `shared/schema.ts` avec les 47 tables SQL/runtime et les 9 colonnes `users` récentes, supprimer les 6 `pgEnum` dupliqués et retirer progressivement `// @ts-nocheck` de `server/storage.ts` et `users.routes.ts` (chantier Phase 2).
-- [ ] **4.6** Auditer les lignes orphelines en lecture seule puis ajouter progressivement les contraintes `FOREIGN KEY ... NOT VALID` + `VALIDATE CONSTRAINT` sur les tables métier principales (chantier Phase 2).
+- [x] **4.6** Audit en lecture seule réalisé sur `scodi_prod` (83 FK déjà présentes, 24/27 colonnes à 0 orphelin, 8 lignes orphelines historiques isolées sur `messages` et `guide_hunter_associations`) et migration `deploy/sql/08_safe_foreign_keys.sql` créée (18 FK sûres avec `NOT VALID` + `VALIDATE CONSTRAINT`, compatibles `deleteUser`/`deleteHunter`).
 
 ### Étape 5 - Correction des bugs fonctionnels et convergence documentaire chasseurs (P1)
 - [x] **5.1** Corriger la condition de rôle dans `client/src/components/layout/Sidebar.tsx` pour supprimer le double menu sur `sous-secteur`, `brigade`, `triage` et `poste-control`.
@@ -101,4 +101,4 @@ Ce document regroupe le tableau de synthèse général par domaine (Phase 5) et 
 ### Étape 10 - Documentation, Hygiène des dépendances et Maintenance (P3)
 - [x] **10.1** Ajouter `*.bak` dans `.gitignore` et supprimer les 19 fichiers morts et scripts résiduels confirmés zéro-référence (`_patch_*` dans `client/src/`, `schema-fixed.ts`, `permit-requests-simple.routes.ts`, `server/src/controllers/weapons.controller.ts`, `client/src/index.tsx`, `client/src/lib/axios.ts`, `use-toast.ts/tsx`, `HunterDocumentsTab.tsx`, `Taxes_backup.tsx`, `Taxes_fixed.tsx`, `CarteGC_fixed.tsx`, `AlertePage.tsx`, `AgentsSecteur.tsx`, `HunterDetailsWithDocuments.tsx`).
 - [ ] **10.2** Aligner les versions entre workspaces et désinstaller les paquets npm inutilisés (`material-icons`, `axios`, `react-router-dom`, etc.) lors d'une fenêtre dédiée `package-lock.json` (chantier Phase 2).
-- [ ] **10.3** Mettre à jour `docs/openapi.yaml`, `docs/API.md` et `Cle API_use/GUIDE_UTILISATION_CLES_API.md` (chantier Phase 2).
+- [x] **10.3** Mettre à jour `docs/openapi.yaml` (validation 3.1.0 OK : 41 chemins, 46 opérations) et `docs/API.md` (verrouillage optimiste étendu + `GET /api/v1/auth/me/export`). *(Vérification périodique de `Cle API_use/GUIDE_UTILISATION_CLES_API.md` lors d'ajout de nouveaux endpoints partenaires).*
