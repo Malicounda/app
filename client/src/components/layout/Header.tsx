@@ -1,15 +1,10 @@
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
+import AccountMenuDropdown from "@/components/layout/AccountMenuDropdown";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
+import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { isElectronDesktop } from "@/utils/environment";
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronDown, LogOut, Menu, RefreshCw, User } from "lucide-react";
+import { ChevronDown, Menu, RefreshCw, User } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import Navbar from "./Navbar";
@@ -98,25 +93,12 @@ export default function Header({ hideMenuToggle = false, isPilotage = false, sho
   const [showRefresh, setShowRefresh] = useState<boolean>(true);
   const [showLogout, setShowLogout] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
-  const [isOnline, setIsOnline] = useState<boolean>(
-    typeof navigator !== "undefined" ? navigator.onLine : true
-  );
+  const isOnline = useOnlineStatus();
 
   const isSuperAdmin = (user as any)?.isSuperAdmin === true;
   const isDesktopApp = isElectronDesktop();
   const pageTitle = useMemo(() => resolvePageTitle(location, isPilotage), [location, isPilotage]);
   const brandTitle = useMemo(() => resolveBrandTitle(), []);
-
-  useEffect(() => {
-    const onOnline = () => setIsOnline(true);
-    const onOffline = () => setIsOnline(false);
-    window.addEventListener("online", onOnline);
-    window.addEventListener("offline", onOffline);
-    return () => {
-      window.removeEventListener("online", onOnline);
-      window.removeEventListener("offline", onOffline);
-    };
-  }, []);
 
   useEffect(() => {
     const hide = () => setShowRefresh(false);
@@ -301,8 +283,30 @@ export default function Header({ hideMenuToggle = false, isPilotage = false, sho
         )}
 
         {user && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+          <AccountMenuDropdown
+            align="end"
+            contentClassName="w-64"
+            headerContent={
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
+                  <User className="w-4.5 h-4.5" strokeWidth={2} aria-hidden />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-slate-900 truncate">{fullName}</div>
+                  {roleSubtitle && (
+                    <div className="text-[11px] text-slate-500 truncate">{roleSubtitle}</div>
+                  )}
+                </div>
+              </div>
+            }
+            showNetworkStatus={false}
+            showProfile={!isSuperAdmin}
+            profileLabel="Mon Profil"
+            onProfileClick={() => setLocation("/profile")}
+            showAbout
+            showLogout={showLogout}
+            onLogout={() => logout()}
+            trigger={
               <button
                 type="button"
                 title={`${fullName}${roleSubtitle ? ` - ${roleSubtitle}` : ""}`}
@@ -314,43 +318,8 @@ export default function Header({ hideMenuToggle = false, isPilotage = false, sho
                   <ChevronDown className="w-2.5 h-2.5 text-slate-600 stroke-[2.5]" />
                 </span>
               </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" sideOffset={8} className="w-64 z-[260] rounded-xl p-1.5 shadow-lg border border-slate-200">
-              <div className="px-2.5 py-2 flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center shrink-0">
-                  <User className="w-4.5 h-4.5" strokeWidth={2} aria-hidden />
-                </div>
-                <div className="min-w-0">
-                  <div className="text-xs font-bold text-slate-900 truncate">{fullName}</div>
-                  {roleSubtitle && (
-                    <div className="text-[11px] text-slate-500 truncate">{roleSubtitle}</div>
-                  )}
-                </div>
-              </div>
-              <DropdownMenuSeparator />
-              {!isSuperAdmin && (
-                <>
-                  <DropdownMenuItem
-                    onSelect={() => setLocation("/profile")}
-                    className="gap-2 cursor-pointer rounded-lg text-xs"
-                  >
-                    <User className="h-3.5 w-3.5 text-slate-600 shrink-0" />
-                    <span>Mon Profil</span>
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                </>
-              )}
-              {showLogout && (
-                <DropdownMenuItem
-                  onSelect={() => logout()}
-                  className="gap-2 cursor-pointer rounded-lg text-xs font-semibold text-red-600 focus:text-red-700 focus:bg-red-50"
-                >
-                  <LogOut className="h-3.5 w-3.5 shrink-0" />
-                  <span>Déconnexion</span>
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
+            }
+          />
         )}
       </div>
     </header>

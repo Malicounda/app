@@ -3,17 +3,10 @@ import { useUnreadNotificationsCount } from "@/lib/hooks/useUnreadNotifications"
 import { SLOW_POLLING_FALLBACK_MS, useSocketConnected } from "@/hooks/use-notifications";
 import { useQuery } from "@tanstack/react-query";
 import AlerteDomainActionCard from "@/components/alerte/AlerteDomainActionCard";
-import { Bell, ChevronDown, Info, LogOut, MessageSquare, User as UserIcon } from "lucide-react";
+import { Bell, ChevronDown, MessageSquare, User as UserIcon } from "lucide-react";
 import { useLocation } from "wouter";
 import { useState, useEffect } from "react";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import LicenseDialog from "@/components/layout/LicenseDialog";
+import AccountMenuDropdown from "@/components/layout/AccountMenuDropdown";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { apiRequestBlob } from "@/lib/api";
 import {
@@ -47,20 +40,6 @@ export default function AgentTopHeader() {
   });
   const [avatarError, setAvatarError] = useState(false);
   const [photoRefreshTick, setPhotoRefreshTick] = useState(0);
-  const [licenseOpen, setLicenseOpen] = useState(false);
-  const [isOnline, setIsOnline] = useState<boolean>(() =>
-    typeof navigator === "undefined" ? true : navigator.onLine
-  );
-
-  useEffect(() => {
-    const syncOnline = () => setIsOnline(navigator.onLine);
-    window.addEventListener("online", syncOnline);
-    window.addEventListener("offline", syncOnline);
-    return () => {
-      window.removeEventListener("online", syncOnline);
-      window.removeEventListener("offline", syncOnline);
-    };
-  }, []);
 
   // Rafraîchir immédiatement la photo quand une photo est mise à jour
   useEffect(() => {
@@ -262,8 +241,15 @@ export default function AgentTopHeader() {
         {/* Ligne du haut : avatar + nom (menu compte mobile pour Chasseur / Guide) + (desktop: onglets inline) */}
         <div className="flex items-center justify-between gap-3">
           {user?.role === 'hunter' || user?.role === 'hunting-guide' ? (
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
+            <AccountMenuDropdown
+              align="start"
+              contentClassName="z-[250] rounded-2xl"
+              showNetworkStatus
+              showProfile={location !== '/profile' && (user?.role === 'hunting-guide' || isProfileComplete)}
+              onProfileClick={() => setLocation('/profile')}
+              showAbout
+              onLogout={() => logout()}
+              trigger={
                 <button
                   type="button"
                   aria-label="Ouvrir le menu du compte"
@@ -300,49 +286,8 @@ export default function AgentTopHeader() {
                     )}
                   </div>
                 </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                align="start"
-                sideOffset={8}
-                className="z-[250] w-60 max-w-[calc(100vw-2rem)] rounded-2xl border border-slate-200 bg-white p-1.5 text-slate-800 shadow-xl"
-              >
-                <div className="px-3 py-2 flex items-center gap-2 text-xs font-medium">
-                  <span
-                    className={`h-2 w-2 rounded-full shrink-0 ${
-                      isOnline ? 'bg-emerald-500' : 'bg-red-500'
-                    }`}
-                  />
-                  <span className={isOnline ? 'text-emerald-700' : 'text-red-600'}>
-                    {isOnline ? 'En ligne' : 'Hors ligne'}
-                  </span>
-                </div>
-                <DropdownMenuSeparator className="my-1 bg-slate-100" />
-                {location !== '/profile' && (user?.role === 'hunting-guide' || isProfileComplete) && (
-                  <DropdownMenuItem
-                    onSelect={() => setLocation('/profile')}
-                    className="cursor-pointer rounded-xl px-3 py-2.5 text-sm font-medium text-slate-700 focus:bg-slate-100 focus:text-slate-900"
-                  >
-                    <UserIcon className="mr-2.5 h-4 w-4 text-emerald-700 shrink-0" />
-                    <span className="whitespace-nowrap">Mon profil</span>
-                  </DropdownMenuItem>
-                )}
-                <DropdownMenuItem
-                  onSelect={() => setLicenseOpen(true)}
-                  className="cursor-pointer rounded-xl px-3 py-2.5 text-sm font-medium text-slate-700 focus:bg-slate-100 focus:text-slate-900"
-                >
-                  <Info className="mr-2.5 h-4 w-4 text-blue-600 shrink-0" />
-                  <span className="whitespace-nowrap">À propos et licence</span>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator className="my-1 bg-slate-100" />
-                <DropdownMenuItem
-                  onSelect={() => logout()}
-                  className="cursor-pointer rounded-xl px-3 py-2.5 text-sm font-semibold text-red-600 focus:bg-red-50 focus:text-red-700"
-                >
-                  <LogOut className="mr-2.5 h-4 w-4 shrink-0" />
-                  <span className="whitespace-nowrap">Déconnexion</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+              }
+            />
           ) : (
             <div className="flex items-center gap-3 min-w-0">
               {/* Avatar style contact téléphone avec photo de profil si disponible */}
@@ -481,8 +426,6 @@ export default function AgentTopHeader() {
           </div>
         </div>
       )}
-
-      <LicenseDialog isOpen={licenseOpen} onClose={() => setLicenseOpen(false)} />
     </div>
   );
 }

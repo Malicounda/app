@@ -1,11 +1,4 @@
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
-import LicenseDialog from "@/components/layout/LicenseDialog";
+import AccountMenuDropdown from "@/components/layout/AccountMenuDropdown";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { useUnreadMessagesCount } from "@/lib/hooks/useUnreadMessages";
@@ -14,16 +7,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   Bell,
   ChevronDown,
-  Info,
   LayoutDashboard,
-  LogOut,
   Map as MapIcon,
   MessageSquare,
   RefreshCw,
   User,
   UserCircle,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useLocation } from "wouter";
 
 interface AmodiataireNavBarProps {
@@ -36,21 +27,6 @@ export default function AmodiataireNavBar({ smsChatOpen = false }: AmodiataireNa
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [refreshing, setRefreshing] = useState(false);
-  const [licenseOpen, setLicenseOpen] = useState(false);
-  const [isOnline, setIsOnline] = useState<boolean>(
-    typeof navigator !== "undefined" ? navigator.onLine : true
-  );
-
-  useEffect(() => {
-    const onOnline = () => setIsOnline(true);
-    const onOffline = () => setIsOnline(false);
-    window.addEventListener("online", onOnline);
-    window.addEventListener("offline", onOffline);
-    return () => {
-      window.removeEventListener("online", onOnline);
-      window.removeEventListener("offline", onOffline);
-    };
-  }, []);
 
   const displayUserName =
     `${user?.firstName ?? ""} ${typeof user?.lastName === "string" ? user.lastName.toUpperCase() : ""}`.trim() ||
@@ -206,8 +182,20 @@ export default function AmodiataireNavBar({ smsChatOpen = false }: AmodiataireNa
             <span className="hidden md:inline">Actualiser</span>
           </button>
 
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
+          <AccountMenuDropdown
+            align="end"
+            contentClassName="w-52"
+            headerContent={
+              <div className="sm:hidden min-w-0">
+                <div className="text-xs font-bold text-slate-900 truncate">{displayUserName}</div>
+                <div className="text-[11px] text-slate-500 truncate">Amodiataire</div>
+              </div>
+            }
+            showNetworkStatus
+            showAbout
+            aboutLabel="À propos"
+            onLogout={() => logout()}
+            trigger={
               <button
                 type="button"
                 aria-label="Menu du compte"
@@ -227,54 +215,10 @@ export default function AmodiataireNavBar({ smsChatOpen = false }: AmodiataireNa
                 </div>
                 <ChevronDown className="h-3.5 w-3.5 text-white/90 shrink-0" aria-hidden />
               </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              sideOffset={8}
-              className="w-52 z-[260] rounded-xl p-1.5 shadow-lg border border-slate-200"
-            >
-              <div className="px-2.5 py-2 space-y-1.5">
-                <div className="sm:hidden min-w-0">
-                  <div className="text-xs font-bold text-slate-900 truncate">{displayUserName}</div>
-                  <div className="text-[11px] text-slate-500 truncate">Amodiataire</div>
-                </div>
-                <div
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
-                    isOnline
-                      ? "border-emerald-200/90 bg-emerald-50/90 text-emerald-700"
-                      : "border-red-200/90 bg-red-50/90 text-red-700"
-                  }`}
-                >
-                  <span
-                    className={`h-2 w-2 rounded-full shrink-0 ${
-                      isOnline ? "bg-emerald-500" : "bg-red-500"
-                    }`}
-                    aria-hidden
-                  />
-                  <span>{isOnline ? "En ligne" : "Hors ligne"}</span>
-                </div>
-              </div>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onSelect={() => setLicenseOpen(true)}
-                className="gap-2 cursor-pointer rounded-lg text-xs"
-              >
-                <Info className="h-3.5 w-3.5 text-slate-600 shrink-0" />
-                <span>À propos</span>
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onSelect={() => logout()}
-                className="gap-2 cursor-pointer rounded-lg text-xs font-semibold text-red-600 focus:text-red-700 focus:bg-red-50"
-              >
-                <LogOut className="h-3.5 w-3.5 shrink-0" />
-                <span>Déconnexion</span>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+            }
+          />
         </div>
       </header>
-      <LicenseDialog isOpen={licenseOpen} onClose={() => setLicenseOpen(false)} />
 
       {/* Barre fixe inférieure (Mobile uniquement) */}
       {!smsChatOpen && (
