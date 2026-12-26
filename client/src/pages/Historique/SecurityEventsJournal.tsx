@@ -603,49 +603,17 @@ export default function SecurityEventsJournal({
 
       {/* Tableau principal SOC */}
       <Card className="border-0 shadow-md overflow-hidden">
-        <CardHeader className="p-4 sm:p-5 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
+        <CardHeader className="p-4 sm:p-5 border-b flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          <div className="min-w-0">
             <CardTitle className="text-base sm:text-lg flex items-center gap-2">
-              <ShieldCheck className="h-5 w-5 text-emerald-700" />
-              Journal Sécurité, Surcharge et Événements Système
+              <ShieldCheck className="h-5 w-5 text-emerald-700 shrink-0" />
+              <span className="truncate">Journal Sécurité, Surcharge et Événements Système</span>
             </CardTitle>
-            <CardDescription>
+            <CardDescription className="truncate">
               Détection WAF (SQLi, XSS, Traversal, Scans), force brute, surcharges serveur et actions critiques DB ({total} incident(s))
             </CardDescription>
           </div>
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => purgeResolvedMut.mutate()}
-              disabled={purgeResolvedMut.isPending}
-              className="text-xs"
-            >
-              Purger les traités
-            </Button>
-            {selectedIds.size > 0 && (
-              <Button
-                type="button"
-                size="sm"
-                variant="destructive"
-                disabled={bulkDeleteMut.isPending}
-                onClick={() => bulkDeleteMut.mutate(Array.from(selectedIds))}
-                className="text-xs gap-1"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Supprimer ({selectedIds.size})
-              </Button>
-            )}
-          </div>
-        </CardHeader>
-
-        <CardContent className="p-3 sm:p-5 space-y-4">
-          {/* Séparation par nature d'alerte : Surcharge / Sécurité / CSP / Autres */}
-          <div className="flex flex-wrap items-center gap-1.5 pb-2 border-b border-slate-100">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mr-1">
-              Type d'alerte :
-            </span>
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0 xl:justify-end">
             {(
               [
                 {
@@ -700,8 +668,34 @@ export default function SecurityEventsJournal({
                 </button>
               );
             })}
+            <span className="hidden sm:inline-block h-5 w-px bg-slate-200 mx-0.5 shrink-0" aria-hidden="true" />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => purgeResolvedMut.mutate()}
+              disabled={purgeResolvedMut.isPending}
+              className="text-xs whitespace-nowrap shrink-0"
+            >
+              Purger les traités
+            </Button>
+            {selectedIds.size > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                disabled={bulkDeleteMut.isPending}
+                onClick={() => bulkDeleteMut.mutate(Array.from(selectedIds))}
+                className="text-xs gap-1 whitespace-nowrap shrink-0"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Supprimer ({selectedIds.size})
+              </Button>
+            )}
           </div>
+        </CardHeader>
 
+        <CardContent className="p-3 sm:p-5 space-y-4">
           {/* Pastilles dynamiques d'origine (APK / Desktop / Web) */}
           <div className="flex flex-wrap items-center gap-1.5">
             <button
