@@ -614,14 +614,32 @@ export default function SecurityEventsJournal({
             </CardDescription>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 min-w-0 xl:justify-end">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => purgeResolvedMut.mutate()}
+              disabled={purgeResolvedMut.isPending}
+              className="text-xs whitespace-nowrap shrink-0 h-8"
+            >
+              Purger les traités
+            </Button>
+            {selectedIds.size > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                variant="destructive"
+                disabled={bulkDeleteMut.isPending}
+                onClick={() => bulkDeleteMut.mutate(Array.from(selectedIds))}
+                className="text-xs gap-1 whitespace-nowrap shrink-0 h-8"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                Supprimer ({selectedIds.size})
+              </Button>
+            )}
+            <span className="hidden sm:inline-block h-5 w-px bg-slate-200 mx-0.5 shrink-0" aria-hidden="true" />
             {(
               [
-                {
-                  key: "all" as AlertGroupKey,
-                  label: "Toutes",
-                  count: kpis?.totalEvents ?? 0,
-                  activeCls: "bg-slate-900 text-white border-slate-900",
-                },
                 {
                   key: "overload" as AlertGroupKey,
                   label: "Surcharge et Système",
@@ -653,12 +671,13 @@ export default function SecurityEventsJournal({
                 <button
                   key={grp.key}
                   type="button"
+                  title={active ? "Cliquer pour afficher tous les types" : `Filtrer sur ${grp.label}`}
                   onClick={() => {
-                    setAlertGroup(grp.key);
+                    setAlertGroup(active ? "all" : grp.key);
                     setCategory("all");
                     setPage(1);
                   }}
-                  className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 h-8 inline-flex items-center ${
                     active
                       ? grp.activeCls
                       : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
@@ -668,30 +687,6 @@ export default function SecurityEventsJournal({
                 </button>
               );
             })}
-            <span className="hidden sm:inline-block h-5 w-px bg-slate-200 mx-0.5 shrink-0" aria-hidden="true" />
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => purgeResolvedMut.mutate()}
-              disabled={purgeResolvedMut.isPending}
-              className="text-xs whitespace-nowrap shrink-0"
-            >
-              Purger les traités
-            </Button>
-            {selectedIds.size > 0 && (
-              <Button
-                type="button"
-                size="sm"
-                variant="destructive"
-                disabled={bulkDeleteMut.isPending}
-                onClick={() => bulkDeleteMut.mutate(Array.from(selectedIds))}
-                className="text-xs gap-1 whitespace-nowrap shrink-0"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Supprimer ({selectedIds.size})
-              </Button>
-            )}
           </div>
         </CardHeader>
 
