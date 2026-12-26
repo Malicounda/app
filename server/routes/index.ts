@@ -263,9 +263,10 @@ export default function registerRoutes(app: Express): void {
     next();
   }, apiRouter);
 
-  // Montage rétrocompatible (/api) pour Web, Android (EF Alerte / SN Chasse) et iOS
-  app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
-    res.setHeader('X-API-Version', 'legacy');
+  // Montage rétrocompatible (/api) pour Web, Android (EF Alerte / SN Chasse), iOS et passerelle partenaire /api/partner/v1/*
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    const isPartnerV1 = req.path === '/partner/v1' || req.path.startsWith('/partner/v1/');
+    res.setHeader('X-API-Version', isPartnerV1 ? 'v1' : 'legacy');
     next();
   }, apiRouter);
 
