@@ -287,9 +287,24 @@ export default function NavMenuVisibilityTab({ users }: NavMenuVisibilityTabProp
                     mode === "USER" ? selectedUser?.id : null,
                     item.key
                   );
+                  const isLockedHome =
+                    item.key === "dashboard" &&
+                    (activeRoleForDisplay === "hunter" || activeRoleForDisplay === "hunting-guide");
                   return (
                     <TableRow key={item.key}>
-                      <TableCell className="font-medium text-slate-900">{item.label}</TableCell>
+                      <TableCell className="font-medium text-slate-900">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span>{item.label}</span>
+                          {isLockedHome && (
+                            <Badge
+                              variant="outline"
+                              className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px] font-medium whitespace-nowrap"
+                            >
+                              Accueil requis
+                            </Badge>
+                          )}
+                        </div>
+                      </TableCell>
                       <TableCell>
                         <Badge variant="outline" className="text-xs font-normal">
                           {item.category}
@@ -321,17 +336,18 @@ export default function NavMenuVisibilityTab({ users }: NavMenuVisibilityTabProp
                             {eff.enabled ? "Affichée" : "Masquée"}
                           </Badge>
                           <Switch
-                            checked={eff.enabled}
-                            disabled={upsertRuleMutation.isPending}
-                            onCheckedChange={(checked) =>
+                            checked={isLockedHome ? true : eff.enabled}
+                            disabled={upsertRuleMutation.isPending || isLockedHome}
+                            onCheckedChange={(checked) => {
+                              if (isLockedHome) return;
                               upsertRuleMutation.mutate({
                                 targetType: mode,
                                 targetRole: mode === "ROLE" ? selectedRole : null,
                                 targetUserId: mode === "USER" ? selectedUser?.id ?? null : null,
                                 pageKey: item.key,
                                 isEnabled: checked,
-                              })
-                            }
+                              });
+                            }}
                           />
                         </div>
                       </TableCell>
