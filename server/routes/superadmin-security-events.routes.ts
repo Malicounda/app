@@ -40,7 +40,17 @@ const VALID_CATEGORIES = new Set([
   'database_security',
   'rate_limit',
   'access_control',
+  'csp_violation',
 ]);
+const OVERLOAD_GROUP_CATEGORIES = ['overload', 'rate_limit', 'system_error'];
+const SECURITY_GROUP_CATEGORIES = ['intrusion', 'auth_security', 'access_control', 'database_security'];
+const CSP_GROUP_CATEGORIES = ['csp_violation'];
+const KNOWN_GROUP_CATEGORIES = [
+  ...OVERLOAD_GROUP_CATEGORIES,
+  ...SECURITY_GROUP_CATEGORIES,
+  ...CSP_GROUP_CATEGORIES,
+];
+const VALID_GROUPS = new Set(['overload', 'security', 'csp', 'other']);
 const VALID_SEVERITIES = new Set(['info', 'warning', 'high', 'critical']);
 const VALID_STATUSES = new Set(['open', 'investigating', 'resolved', 'false_positive']);
 
@@ -82,6 +92,10 @@ router.get('/overview', async (req: Request, res: Response) => {
           COUNT(*) FILTER (WHERE severity IN ('high', 'critical') AND status = 'open')::int AS open_high_critical,
           COUNT(*) FILTER (WHERE category IN ('intrusion', 'auth_security', 'access_control', 'rate_limit'))::int AS security_threats,
           COUNT(*) FILTER (WHERE category IN ('overload', 'system_error'))::int AS overload_and_errors,
+          COUNT(*) FILTER (WHERE category IN ('overload', 'rate_limit', 'system_error'))::int AS overload_group_count,
+          COUNT(*) FILTER (WHERE category IN ('intrusion', 'auth_security', 'access_control', 'database_security'))::int AS security_group_count,
+          COUNT(*) FILTER (WHERE category = 'csp_violation')::int AS csp_group_count,
+          COUNT(*) FILTER (WHERE category NOT IN ('overload', 'rate_limit', 'system_error', 'intrusion', 'auth_security', 'access_control', 'database_security', 'csp_violation'))::int AS other_group_count,
           COUNT(*) FILTER (WHERE category = 'intrusion')::int AS waf_intrusions,
           COUNT(*) FILTER (WHERE event_type = 'BRUTE_FORCE_DETECTED')::int AS brute_force_alerts,
           COUNT(DISTINCT source_ip) FILTER (WHERE severity IN ('high', 'critical') AND source_ip IS NOT NULL AND source_ip <> '-')::int AS suspect_ips
@@ -194,6 +208,10 @@ router.get('/overview', async (req: Request, res: Response) => {
         openHighCritical: Number(kpi.open_high_critical ?? 0),
         securityThreats: Number(kpi.security_threats ?? 0),
         overloadAndErrors: Number(kpi.overload_and_errors ?? 0),
+        overloadGroupCount: Number(kpi.overload_group_count ?? 0),
+        securityGroupCount: Number(kpi.security_group_count ?? 0),
+        cspGroupCount: Number(kpi.csp_group_count ?? 0),
+        otherGroupCount: Number(kpi.other_group_count ?? 0),
         wafIntrusions: Number(kpi.waf_intrusions ?? 0),
         bruteForceAlerts: Number(kpi.brute_force_alerts ?? 0),
         suspectIps: Number(kpi.suspect_ips ?? 0),
@@ -230,6 +248,23 @@ router.get('/', async (req: Request, res: Response) => {
     const interval = parseTimeframeInterval(req.query.timeframe);
     if (interval) {
       whereClauses.push(`last_seen_at >= NOW() - INTERVAL '${interval}'`);
+    }
+
+    const group = String(req.query.group || '').trim().toLowerCase();
+    if (group && group !== 'all' && VALID_GROUPS.has(group)) {
+      if (group === 'overload') {
+        whereClauses.push(`category = ANY($${idx++}::text[])`);
+        params.push(OVERLOAD_GROUP_CATEGORIES);
+      } else if (group === 'security') {
+        whereClauses.push(`category = ANY($${idx++}::text[])`);
+        params.push(SECURITY_GROUP_CATEGORIES);
+      } else if (group === 'csp') {
+        whereClauses.push(`category = ANY($${idx++}::text[])`);
+        params.push(CSP_GROUP_CATEGORIES);
+      } else if (group === 'other') {
+        whereClauses.push(`NOT (category = ANY($${idx++}::text[]))`);
+        params.push(KNOWN_GROUP_CATEGORIES);
+      }
     }
 
     const category = String(req.query.category || '').trim().toLowerCase();

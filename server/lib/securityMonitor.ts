@@ -12,7 +12,8 @@ export type SecurityCategory =
   | 'system_error'
   | 'database_security'
   | 'rate_limit'
-  | 'access_control';
+  | 'access_control'
+  | 'csp_violation';
 
 export type SecuritySeverity = 'info' | 'warning' | 'high' | 'critical';
 
@@ -509,6 +510,77 @@ export function recordRateLimitHit(req: Request, limiterName: 'auth' | 'api' | '
       : `IP ${ip} limitée pour rafale de requêtes anormale (HTTP 429 sur ${limiterName})`,
     evidence: { limiter: limiterName },
     dedupeKey: `RL|${limiterName}|${ip}`,
+  });
+}
+
+function stripQueryString(raw: unknown, maxLen = 240): string {
+  const txt = sanitizeText(raw, maxLen);
+  if (!txt) return '-';
+  const qIdx = txt.indexOf('?');
+  return (qIdx >= 0 ? txt.slice(0, qIdx) : txt).slice(0, maxLen) || '-';
+}
+
+export function recordCspViolation(req: Request, rawReport: Record<string, unknown>): void {
+  const directive = sanitizeText(
+    rawReport['effective-directive'] ?? rawReport.effectiveDirective ?? rawReport['violated-directive'] ?? rawReport.violatedDirective,
+    120
+  );
+  if (!directive) return;
+
+  const blockedUriRaw = rawReport['blocked-uri'] ?? rawReport.blockedURL ?? rawReport.blockedUri ?? '';
+  const blockedClean = stripQueryString(blockedUriRaw, 240);
+  const documentClean = stripQueryString(rawReport['document-uri'] ?? rawReport.documentURL ?? rawReport.documentUri ?? '', 240);
+  const sourceFile = stripQueryString(rawReport['source-file'] ?? rawReport.sourceFile ?? '', 240);
+  const disposition = String(rawReport.disposition || 'report').toLowerCase() === 'enforce' ? 'enforce' : 'report';
+  const lineNumber = Number.isFinite(Number(rawReport['line-number'] ?? rawReport.lineNumber))
+    ? Number(rawReport['line-number'] ?? rawReport.lineNumber)
+    : null;
+
+  let blockedTarget = blockedClean;
+  try {
+    if (blockedClean.startsWith('http://') || blockedClean.startsWith('https://')) {
+      blockedTarget = new URL(blockedClean).origin;
+    }
+  } catch {
+    // garder la valeur nettoyée
+  }
+
+  let docPath = '/';
+  try {
+    if (documentClean.startsWith('http://') || documentClean.startsWith('https://')) {
+      docPath = new URL(documentClean).pathname || '/';
+    } else if (documentClean.startsWith('/')) {
+      docPath = documentClean;
+    }
+  } catch {
+    // fallback '/'
+  }
+
+  const ip = extractClientIp(req);
+  const isEnforced = disposition === 'enforce';
+
+  enqueueSecurityEvent({
+    category: 'csp_violation',
+    eventType: isEnforced ? 'CSP_VIOLATION_ENFORCED' : 'CSP_VIOLATION_REPORT_ONLY',
+    severity: isEnforced ? 'warning' : 'info',
+    riskScore: isEnforced ? 48 : 20,
+    sourceIp: ip,
+    method: 'POST',
+    path: docPath.slice(0, 200),
+    statusCode: 204,
+    userAgent: sanitizeText(req.headers['user-agent'], 300),
+    ruleId: isEnforced ? 'CSP-ENF-01' : 'CSP-RO-01',
+    mitreTactic: 'Execution (T1059.007 - Browser Policy Monitoring)',
+    summary: `Violation CSP (${isEnforced ? 'Bloquée' : 'Report-Only'}) : ${directive} vers ${blockedTarget}`,
+    evidence: {
+      disposition,
+      effectiveDirective: directive,
+      blockedTarget,
+      documentPath: docPath.slice(0, 200),
+      sourceFile: sourceFile !== '-' ? sourceFile : undefined,
+      lineNumber: lineNumber ?? undefined,
+    },
+    dedupeKey: `CSP|${disposition}|${directive}|${blockedTarget}|${docPath.slice(0, 80)}`,
   });
 }
 

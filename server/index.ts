@@ -52,6 +52,7 @@ import { isObjectStorageConfigured } from './lib/objectStorage.js';
 import { closeBackgroundQueues } from './lib/jobQueue.js';
 import { handleMetricsRequest, metricsMiddleware } from './lib/metrics.js';
 import {
+  recordCspViolation,
   recordInvalidJwt,
   recordRateLimitHit,
   recordUnhandledServerException,
@@ -123,6 +124,7 @@ const SCODI_CSP_REPORT_ONLY = [
   "base-uri 'self'",
   "frame-ancestors 'self'",
   "form-action 'self'",
+  "report-uri /api/security/csp-report",
 ].join('; ');
 
 app.use((_req, res, next) => {
@@ -242,6 +244,13 @@ app.use(
 );
 
 // Middleware pour parser le JSON et les données de formulaire
+app.use(
+  ['/api/security/csp-report', '/api/v1/security/csp-report'],
+  express.json({
+    limit: '32kb',
+    type: ['application/csp-report', 'application/reports+json', 'application/json'],
+  })
+);
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
 
@@ -424,6 +433,41 @@ app.use(
   ],
   authLimiter,
 );
+const cspReportLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  max: 60,
+  standardHeaders: false,
+  legacyHeaders: false,
+  passOnStoreError: true,
+});
+
+app.post(
+  ['/api/security/csp-report', '/api/v1/security/csp-report'],
+  cspReportLimiter,
+  (req: Request, res: Response) => {
+    try {
+      const body = req.body;
+      if (Array.isArray(body)) {
+        for (const item of body.slice(0, 10)) {
+          if (item && typeof item === 'object' && item.body && typeof item.body === 'object') {
+            recordCspViolation(req, item.body as Record<string, unknown>);
+          }
+        }
+      } else if (body && typeof body === 'object') {
+        const report =
+          (body as Record<string, unknown>)['csp-report'] &&
+          typeof (body as Record<string, unknown>)['csp-report'] === 'object'
+            ? ((body as Record<string, unknown>)['csp-report'] as Record<string, unknown>)
+            : (body as Record<string, unknown>);
+        recordCspViolation(req, report);
+      }
+    } catch {
+      // Collecte non bloquante : ne jamais échouer côté navigateur
+    }
+    return res.status(204).end();
+  }
+);
+
 app.use('/api', apiLimiter);
 
 // Middleware pour vérifier et gérer la session

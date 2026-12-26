@@ -110,6 +110,10 @@ interface SecurityOverviewResponse {
     openHighCritical: number;
     securityThreats: number;
     overloadAndErrors: number;
+    overloadGroupCount?: number;
+    securityGroupCount?: number;
+    cspGroupCount?: number;
+    otherGroupCount?: number;
     wafIntrusions: number;
     bruteForceAlerts: number;
     suspectIps: number;
@@ -148,7 +152,26 @@ const CATEGORY_LABELS: Record<string, string> = {
   overload: "Surcharge et Perf",
   system_error: "Erreurs Système",
   database_security: "Sécurité Base DB",
+  csp_violation: "CSP Navigateur",
 };
+
+type AlertGroupKey = "all" | "overload" | "security" | "csp" | "other";
+
+const OVERLOAD_CATS = new Set(["overload", "rate_limit", "system_error"]);
+const SECURITY_CATS = new Set(["intrusion", "auth_security", "access_control", "database_security"]);
+
+function resolveAlertGroupMeta(cat: string): { key: Exclude<AlertGroupKey, "all">; label: string; className: string } {
+  if (OVERLOAD_CATS.has(cat)) {
+    return { key: "overload", label: "Surcharge", className: "bg-amber-50 text-amber-800 border-amber-200" };
+  }
+  if (SECURITY_CATS.has(cat)) {
+    return { key: "security", label: "Sécurité", className: "bg-red-50 text-red-700 border-red-200" };
+  }
+  if (cat === "csp_violation") {
+    return { key: "csp", label: "CSP", className: "bg-indigo-50 text-indigo-700 border-indigo-200" };
+  }
+  return { key: "other", label: "Autre", className: "bg-slate-100 text-slate-700 border-slate-200" };
+}
 
 const SEVERITY_META: Record<string, { label: string; className: string }> = {
   critical: { label: "Critique", className: "bg-red-600 text-white border-red-700" },
@@ -193,6 +216,7 @@ export default function SecurityEventsJournal({
   const [timeframe, setTimeframe] = useState("24h");
   const [appNameFilter, setAppNameFilter] = useState("all");
   const [domainFilter, setDomainFilter] = useState("all");
+  const [alertGroup, setAlertGroup] = useState<AlertGroupKey>("all");
   const [category, setCategory] = useState("all");
   const [severity, setSeverity] = useState("all");
   const [status, setStatus] = useState("all");
@@ -223,6 +247,7 @@ export default function SecurityEventsJournal({
     timeframe,
     ...(appNameFilter !== "all" ? { appName: appNameFilter } : {}),
     ...(domainFilter !== "all" ? { domain: domainFilter } : {}),
+    ...(alertGroup !== "all" ? { group: alertGroup } : {}),
     category,
     severity,
     status,
@@ -245,6 +270,7 @@ export default function SecurityEventsJournal({
       timeframe,
       appNameFilter,
       domainFilter,
+      alertGroup,
       category,
       severity,
       status,
@@ -401,7 +427,7 @@ export default function SecurityEventsJournal({
   const eventsWindow = useVirtualTableWindow(events, {
     rowHeight: 68,
     threshold: 40,
-    resetKey: `${page}-${search}-${severity}-${status}-${category}-${appNameFilter}-${domainFilter}`,
+    resetKey: `${page}-${search}-${severity}-${status}-${alertGroup}-${category}-${appNameFilter}-${domainFilter}`,
   });
 
   const appFilterItems = React.useMemo(() => {
@@ -615,6 +641,67 @@ export default function SecurityEventsJournal({
         </CardHeader>
 
         <CardContent className="p-3 sm:p-5 space-y-4">
+          {/* Séparation par nature d'alerte : Surcharge / Sécurité / CSP / Autres */}
+          <div className="flex flex-wrap items-center gap-1.5 pb-2 border-b border-slate-100">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 mr-1">
+              Type d'alerte :
+            </span>
+            {(
+              [
+                {
+                  key: "all" as AlertGroupKey,
+                  label: "Toutes",
+                  count: kpis?.totalEvents ?? 0,
+                  activeCls: "bg-slate-900 text-white border-slate-900",
+                },
+                {
+                  key: "overload" as AlertGroupKey,
+                  label: "Surcharge et Système",
+                  count: kpis?.overloadGroupCount ?? kpis?.overloadAndErrors ?? 0,
+                  activeCls: "bg-amber-600 text-white border-amber-700",
+                },
+                {
+                  key: "security" as AlertGroupKey,
+                  label: "Sécurité et Menaces",
+                  count: kpis?.securityGroupCount ?? kpis?.securityThreats ?? 0,
+                  activeCls: "bg-red-600 text-white border-red-700",
+                },
+                {
+                  key: "csp" as AlertGroupKey,
+                  label: "CSP Navigateur",
+                  count: kpis?.cspGroupCount ?? 0,
+                  activeCls: "bg-indigo-600 text-white border-indigo-700",
+                },
+                {
+                  key: "other" as AlertGroupKey,
+                  label: "Autres",
+                  count: kpis?.otherGroupCount ?? 0,
+                  activeCls: "bg-slate-700 text-white border-slate-800",
+                },
+              ]
+            ).map((grp) => {
+              const active = alertGroup === grp.key;
+              return (
+                <button
+                  key={grp.key}
+                  type="button"
+                  onClick={() => {
+                    setAlertGroup(grp.key);
+                    setCategory("all");
+                    setPage(1);
+                  }}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? grp.activeCls
+                      : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
+                  }`}
+                >
+                  {grp.label} ({grp.count})
+                </button>
+              );
+            })}
+          </div>
+
           {/* Pastilles dynamiques d'origine (APK / Desktop / Web) */}
           <div className="flex flex-wrap items-center gap-1.5">
             <button
@@ -691,6 +778,7 @@ export default function SecurityEventsJournal({
               value={category}
               onValueChange={(v) => {
                 setCategory(v);
+                if (v !== "all") setAlertGroup("all");
                 setPage(1);
               }}
             >
@@ -746,7 +834,7 @@ export default function SecurityEventsJournal({
             </Select>
           </div>
 
-          {(sourceIpFilter || appNameFilter !== "all" || domainFilter !== "all" || category !== "all" || severity !== "all" || status !== "all" || search) && (
+          {(sourceIpFilter || appNameFilter !== "all" || domainFilter !== "all" || alertGroup !== "all" || category !== "all" || severity !== "all" || status !== "all" || search) && (
             <div className="flex flex-wrap items-center gap-2 text-xs">
               {sourceIpFilter && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-red-50 text-red-700 border border-red-200 font-mono">
@@ -764,6 +852,7 @@ export default function SecurityEventsJournal({
                 onClick={() => {
                   setAppNameFilter("all");
                   setDomainFilter("all");
+                  setAlertGroup("all");
                   setCategory("all");
                   setSeverity("all");
                   setStatus("all");
@@ -907,14 +996,24 @@ export default function SecurityEventsJournal({
                           </div>
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap align-top">
-                          <div className="text-xs font-semibold text-slate-800">
+                          <div className="text-xs font-semibold text-slate-800 truncate max-w-full">
                             {CATEGORY_LABELS[ev.category] || ev.category}
                           </div>
-                          {ev.ruleId && (
-                            <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px]">
-                              {ev.ruleId}
-                            </span>
-                          )}
+                          <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                            {(() => {
+                              const grpMeta = resolveAlertGroupMeta(ev.category);
+                              return (
+                                <Badge variant="outline" className={`text-[10px] font-semibold px-1.5 py-0 leading-4 ${grpMeta.className}`}>
+                                  {grpMeta.label}
+                                </Badge>
+                              );
+                            })()}
+                            {ev.ruleId && (
+                              <span className="inline-block px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-mono text-[10px]">
+                                {ev.ruleId}
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td className="py-3 px-3 whitespace-nowrap align-top">
                           <button
