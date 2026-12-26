@@ -218,7 +218,11 @@ export default function DatabaseExplorerPage() {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || `Erreur ${res.status}`);
       }
-      return res.json();
+      const data = await res.json();
+      if (!data || !Array.isArray(data.schemas)) {
+        throw new Error("Réponse incomplète du serveur pour l'arborescence de la base.");
+      }
+      return data as DatabaseTreeResponse;
     },
     staleTime: 30_000,
   });
@@ -253,7 +257,11 @@ export default function DatabaseExplorerPage() {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.message || `Erreur ${res.status}`);
       }
-      return res.json();
+      const data = await res.json();
+      if (!data || !Array.isArray(data.columns) || !Array.isArray(data.rows)) {
+        throw new Error("Réponse incomplète du serveur pour les détails de la table.");
+      }
+      return data as TableDetailResponse;
     },
   });
 
@@ -380,13 +388,13 @@ export default function DatabaseExplorerPage() {
   });
 
   const filteredSchemas = useMemo(() => {
-    if (!tree) return [];
+    const schemas = Array.isArray(tree?.schemas) ? tree.schemas : [];
     const q = treeSearch.trim().toLowerCase();
-    if (!q) return tree.schemas;
-    return tree.schemas
+    if (!q) return schemas;
+    return schemas
       .map((s) => ({
         ...s,
-        tables: s.tables.filter(
+        tables: (Array.isArray(s?.tables) ? s.tables : []).filter(
           (t) => t.name.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)
         ),
       }))
@@ -394,10 +402,10 @@ export default function DatabaseExplorerPage() {
   }, [tree, treeSearch]);
 
   const topTablesBySize = useMemo(() => {
-    if (!tree) return [];
-    return tree.schemas
-      .flatMap((s) => s.tables)
-      .sort((a, b) => b.totalBytes - a.totalBytes)
+    const schemas = Array.isArray(tree?.schemas) ? tree.schemas : [];
+    return schemas
+      .flatMap((s) => (Array.isArray(s?.tables) ? s.tables : []))
+      .sort((a, b) => (b.totalBytes || 0) - (a.totalBytes || 0))
       .slice(0, 12);
   }, [tree]);
 

@@ -12,12 +12,18 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
 } from '@/components/ui/alert-dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { useToast } from '@/hooks/use-toast';
 import { useVirtualTableWindow } from '@/hooks/useVirtualTableWindow';
 import { useActionPolicy } from '@/hooks/useActionPolicy';
 import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
-import { Activity, MapPin, Search, Bell, MessageSquare, Trash2, Paperclip, Download, Bug, Smartphone } from 'lucide-react';
+import { Activity, MapPin, Search, Bell, MessageSquare, Trash2, Paperclip, Download, Bug, Smartphone, MoreHorizontal } from 'lucide-react';
 import MessageAttachmentViewer from '@/components/messaging/MessageAttachmentViewer';
 import { parseUserAgentDevice } from '@/lib/deviceParser';
 import { CLIENT_APP_REGISTRY, resolveClientAppIdentity, type ClientAppChannel } from '@shared/clientApps';
@@ -770,6 +776,7 @@ function MessagesTab({ messages, isLoading }: { messages: MessageItem[]; isLoadi
   const [typeFilter, setTypeFilter] = useState("all");
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [messageToDelete, setMessageToDelete] = useState<MessageItem | null>(null);
 
   const deleteMut = useMutation({
     mutationFn: (id: number) => apiRequest({ url: `/api/superadmin/comms/messages/${id}`, method: "DELETE" }),
@@ -898,18 +905,18 @@ function MessagesTab({ messages, isLoading }: { messages: MessageItem[]; isLoadi
           wrapperRef={messagesWindow.scrollRef}
           onWrapperScroll={messagesWindow.onScroll}
           wrapperClassName="flex-1 overflow-auto"
-          className="table-fixed min-w-[1000px]"
+          className="table-fixed min-w-[1120px]"
         >
           <colgroup>
             <col className="w-[42px]" />
-            <col className="w-[130px]" />
             <col className="w-[140px]" />
-            <col className="w-[125px]" />
-            <col className="w-[120px]" />
-            <col className="w-[140px]" />
+            <col className="w-[170px]" />
+            <col className="w-[160px]" />
+            <col className="w-[115px]" />
+            <col className="w-[170px]" />
             <col className="w-auto" />
             <col className="w-[40px]" />
-            <col className="w-[50px]" />
+            <col className="w-[52px]" />
           </colgroup>
           <TableHeader>
             <TableRow className="hover:bg-transparent">
@@ -923,7 +930,7 @@ function MessagesTab({ messages, isLoading }: { messages: MessageItem[]; isLoadi
               <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Destinataire</TableHead>
               <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm font-semibold text-slate-700 truncate">Contenu</TableHead>
               <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm w-[40px]"><Paperclip className="h-3.5 w-3.5" /></TableHead>
-              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm w-[50px]" />
+              <TableHead className="sticky top-0 bg-slate-100 z-10 shadow-sm w-[52px]" />
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -937,14 +944,14 @@ function MessagesTab({ messages, isLoading }: { messages: MessageItem[]; isLoadi
                 <TableCell>
                   <input type="checkbox" checked={selectedIds.has(m.id)} onChange={() => toggleSelect(m.id)} className="h-4 w-4 rounded border-slate-300 cursor-pointer" />
                 </TableCell>
-                <TableCell className="text-sm text-slate-600 whitespace-nowrap">{fmtDate(m.createdAt)}</TableCell>
-                <TableCell className="text-sm text-slate-900 whitespace-nowrap">{agentName(m.sender)}</TableCell>
-                <TableCell className="text-xs text-teal-700 font-medium whitespace-nowrap">{m.sender?.roleMetier || "-"}</TableCell>
-                <TableCell className="text-xs text-slate-500 max-w-[120px] truncate">{m.sender?.serviceLocation || "-"}</TableCell>
-                <TableCell className="text-sm text-slate-900 whitespace-nowrap">{agentName(m.recipient)}</TableCell>
-                <TableCell className="max-w-[260px]">
-                  {m.subject && <div className="font-medium text-xs text-slate-700 truncate">{m.subject}</div>}
-                  <div className="text-xs text-slate-500 truncate">{m.content}</div>
+                <TableCell className="text-sm text-slate-600 whitespace-nowrap overflow-hidden truncate" title={fmtDate(m.createdAt)}>{fmtDate(m.createdAt)}</TableCell>
+                <TableCell className="text-sm text-slate-900 overflow-hidden truncate" title={agentName(m.sender)}>{agentName(m.sender)}</TableCell>
+                <TableCell className="text-xs text-teal-700 font-medium overflow-hidden truncate" title={m.sender?.roleMetier || "-"}>{m.sender?.roleMetier || "-"}</TableCell>
+                <TableCell className="text-xs text-slate-500 overflow-hidden truncate" title={m.sender?.serviceLocation || "-"}>{m.sender?.serviceLocation || "-"}</TableCell>
+                <TableCell className="text-sm text-slate-900 overflow-hidden truncate" title={agentName(m.recipient)}>{agentName(m.recipient)}</TableCell>
+                <TableCell className="overflow-hidden">
+                  {m.subject && <div className="font-medium text-xs text-slate-700 truncate" title={m.subject}>{m.subject}</div>}
+                  <div className="text-xs text-slate-500 truncate" title={m.content}>{m.content}</div>
                 </TableCell>
                 <TableCell>
                   {m.attachment ? (
@@ -963,22 +970,23 @@ function MessagesTab({ messages, isLoading }: { messages: MessageItem[]; isLoadi
                     </button>
                   ) : null}
                 </TableCell>
-                <TableCell>
-                  <AlertDialog>
-                    <AlertDialogTrigger asChild>
-                      <Button variant="ghost" size="icon" className="h-7 w-7 text-red-400 hover:text-red-600 hover:bg-red-50"><Trash2 className="h-4 w-4" /></Button>
-                    </AlertDialogTrigger>
-                    <AlertDialogContent>
-                      <AlertDialogHeader>
-                        <AlertDialogTitle>Supprimer ce message ?</AlertDialogTitle>
-                        <AlertDialogDescription>Ce message sera supprimé définitivement de la base de données.</AlertDialogDescription>
-                      </AlertDialogHeader>
-                      <AlertDialogFooter>
-                        <AlertDialogCancel>Annuler</AlertDialogCancel>
-                        <AlertDialogAction className="bg-red-600 hover:bg-red-700" onClick={() => deleteMut.mutate(m.id)}>Supprimer</AlertDialogAction>
-                      </AlertDialogFooter>
-                    </AlertDialogContent>
-                  </AlertDialog>
+                <TableCell className="text-right">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" size="sm" className="h-8 w-8 p-0" aria-label="Actions">
+                        <MoreHorizontal className="h-4 w-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end">
+                      <DropdownMenuItem
+                        className="text-red-600 focus:text-red-600 focus:bg-red-50 cursor-pointer"
+                        onClick={() => setMessageToDelete(m)}
+                      >
+                        <Trash2 className="mr-2 h-4 w-4" />
+                        Supprimer
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
                 </TableCell>
               </TableRow>
             ))}
@@ -992,6 +1000,26 @@ function MessagesTab({ messages, isLoading }: { messages: MessageItem[]; isLoadi
           </TableBody>
         </Table>
       </CardContent>
+      <AlertDialog open={!!messageToDelete} onOpenChange={(open) => !open && setMessageToDelete(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Supprimer ce message ?</AlertDialogTitle>
+            <AlertDialogDescription>Ce message sera supprimé définitivement de la base de données.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Annuler</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-red-600 hover:bg-red-700"
+              onClick={() => {
+                if (messageToDelete) deleteMut.mutate(messageToDelete.id);
+                setMessageToDelete(null);
+              }}
+            >
+              Supprimer
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <MessageAttachmentViewer payload={previewPayload} onClose={() => setPreviewPayload(null)} />
     </Card>
   );

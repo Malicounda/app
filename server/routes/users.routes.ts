@@ -1248,11 +1248,13 @@ router.get('/', isAuthenticated, isAdmin, async (req: Request<{}, {}, {}, UserLi
     const totalUsers = await db.select({ count: count() }).from(usersTableSchema).where(conditions.length > 0 ? and(...conditions) : undefined);
 
     // Enrichir avec les informations de pilotage / observateurs KPI (roles_metier & affectations)
+    // et la liste dynamique des domaines actifs de chaque utilisateur (user_domains + affectations)
     const userIds = allUsers.map((u) => Number(u.id)).filter((id) => Number.isFinite(id) && id > 0);
     const kpiMetaByUserId = new Map<number, { isKpiObserver: boolean; roleMetierLabel: string | null }>();
+    const activeDomainsByUserId = new Map<number, Set<string>>();
     if (userIds.length > 0) {
+      const idsSql = sql.join(userIds.map((id) => sql`${id}`), sql`, `);
       try {
-        const idsSql = sql.join(userIds.map((id) => sql`${id}`), sql`, `);
         const metaRes: any = await db.execute(sql`
           SELECT
             ag.user_id AS "userId",
@@ -1282,14 +1284,49 @@ router.get('/', isAuthenticated, isAdmin, async (req: Request<{}, {}, {}, UserLi
       } catch (metaErr) {
         console.warn('[GET /api/users] KPI meta enrich skipped:', metaErr);
       }
+
+      try {
+        const domRes: any = await db.execute(sql`
+          SELECT ud.user_id AS "userId", UPPER(TRIM(ud.domain)) AS "domainCode"
+          FROM user_domains ud
+          WHERE ud.user_id IN (${idsSql})
+            AND COALESCE(ud.active, true) = true
+            AND ud.domain IS NOT NULL
+            AND TRIM(ud.domain) <> ''
+          UNION
+          SELECT ag.user_id AS "userId", UPPER(TRIM(d.nom_domaine)) AS "domainCode"
+          FROM agents ag
+          JOIN affectations af ON af.agent_id = ag.id_agent AND af.active = true
+          JOIN domaines d ON d.id = af.domaine_id
+          WHERE ag.user_id IN (${idsSql})
+            AND d.nom_domaine IS NOT NULL
+            AND TRIM(d.nom_domaine) <> ''
+        `);
+        const domRows: any[] = Array.isArray(domRes) ? domRes : domRes?.rows || [];
+        for (const row of domRows) {
+          const uid = Number(row.userId);
+          const code = String(row.domainCode || '').trim().toUpperCase();
+          if (!uid || !code) continue;
+          let set = activeDomainsByUserId.get(uid);
+          if (!set) {
+            set = new Set<string>();
+            activeDomainsByUserId.set(uid, set);
+          }
+          set.add(code);
+        }
+      } catch (domErr) {
+        console.warn('[GET /api/users] Active domains enrich skipped:', domErr);
+      }
     }
 
     const enrichedUsers = allUsers.map((u) => {
       const meta = kpiMetaByUserId.get(Number(u.id));
+      const domSet = activeDomainsByUserId.get(Number(u.id));
       return {
         ...u,
         isKpiObserver: meta?.isKpiObserver || false,
         roleMetierLabel: meta?.roleMetierLabel || null,
+        activeDomains: domSet ? Array.from(domSet).sort() : [],
       };
     });
 

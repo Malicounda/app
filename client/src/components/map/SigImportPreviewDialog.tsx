@@ -163,6 +163,7 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
   const [importCustomName, setImportCustomName] = useState('');
   const [importColor, setImportColor] = useState('#0b5d3f');
   const [importNoFill, setImportNoFill] = useState(false);
+  const [splitPerFeature, setSplitPerFeature] = useState(true);
   const [layerColors, setLayerColors] = useState<Record<string, string>>({});
   const [layerNoFill, setLayerNoFill] = useState<Record<string, boolean>>({});
   const [featureColors, setFeatureColors] = useState<Record<number, string>>({});
@@ -305,6 +306,7 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
         editedPropertiesByIdx?: Record<string, Record<string, string>>;
         includeMetrics?: boolean;
         includeCoords?: boolean;
+        splitPerFeature?: boolean;
       }
     ) => {
       const fd = new FormData();
@@ -361,6 +363,7 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
       }
       if (opts.includeMetrics) fd.append('includeMetrics', 'true');
       if (opts.includeCoords) fd.append('includeCoords', 'true');
+      if (opts.splitPerFeature) fd.append('splitPerFeature', 'true');
       return fd;
     },
     []
@@ -1252,7 +1255,7 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
 
       const fd = buildFormData(pendingFiles, {
         crs: importCrs,
-        customName: previewLayers.length <= 1 ? importCustomName : undefined,
+        customName: !splitPerFeature && previewLayers.length <= 1 ? importCustomName : undefined,
         color: importColor,
         fillOpacity: importNoFill ? 0 : 0.32,
         layerColors: layerColorsPayload,
@@ -1273,6 +1276,7 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
         editedPropertiesByIdx: editedByIdxPayload,
         includeMetrics,
         includeCoords,
+        splitPerFeature,
       });
 
       const res = await fetch(resolveApiUrl('/api/sig-workbench/import'), {
@@ -1342,7 +1346,7 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
     >
       <DialogContent
         onInteractOutside={(e) => e.preventDefault()}
-        className={`p-0 gap-0 overflow-hidden flex flex-col border-slate-200 bg-white shadow-2xl [&>button]:hidden ${
+        className={`p-0 gap-0 overflow-hidden flex flex-col border border-slate-300 bg-white shadow-2xl [&>button]:hidden ${
           fullscreen
             ? 'w-screen max-w-none h-[100dvh] max-h-[100dvh] rounded-none border-0'
             : 'w-[calc(100vw-1rem)] max-w-[1360px] h-[calc(100dvh-1.5rem)] max-h-[860px] rounded-2xl'
@@ -1373,7 +1377,7 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
               type="button"
               onClick={() => setFullscreen((v) => !v)}
               title={fullscreen ? 'Quitter le plein écran' : 'Plein écran'}
-              className="h-7 w-7 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-500 flex items-center justify-center transition-colors"
+              className="h-7 w-7 rounded-md border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 flex items-center justify-center transition-colors shadow-2xs"
             >
               {fullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
             </button>
@@ -1382,7 +1386,8 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
               disabled={uploading}
               onClick={() => onOpenChange(false)}
               title="Fermer"
-              className="h-7 w-7 rounded-lg border border-slate-200 bg-white hover:bg-red-50 hover:text-red-600 hover:border-red-200 text-slate-500 flex items-center justify-center disabled:opacity-40 transition-colors"
+              aria-label="Fermer"
+              className="h-7 w-7 rounded-md border border-red-700 bg-red-600 hover:bg-red-700 text-white flex items-center justify-center disabled:opacity-40 shadow-xs transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
@@ -1738,7 +1743,7 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
                                 <span className="relative w-2.5 h-2.5 rounded-[2px] border border-slate-400 bg-white overflow-hidden block shrink-0">
                                   <span className="absolute inset-0 bg-gradient-to-tr from-transparent via-red-500 to-transparent opacity-80" style={{ transform: 'rotate(-45deg) scaleY(0.18)' }} />
                                 </span>
-                                <span>{activeSwatchNoFill ? 'Sans fond' : 'Vide'}</span>
+                                <span>{activeSwatchNoFill ? 'Contour seul' : 'Vide'}</span>
                               </button>
                               {isSubsetSelected && (
                                 <span
@@ -2771,9 +2776,20 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
           </div>
         </div>
 
-        {/* Barre de pied de fenêtre blanche épurée (boutons à droite uniquement) */}
-        <div className="shrink-0 flex items-center justify-end gap-2 px-4 py-2.5 bg-white border-t border-slate-200">
-          <div className="flex items-center gap-2 shrink-0">
+        {/* Barre de pied de fenêtre blanche épurée (option séparation + boutons à droite) */}
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-white border-t border-slate-200">
+          <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none min-w-0">
+            <input
+              type="checkbox"
+              checked={splitPerFeature}
+              onChange={(e) => setSplitPerFeature(e.target.checked)}
+              className="h-3.5 w-3.5 rounded accent-[#0b5d3f] cursor-pointer shrink-0"
+            />
+            <span className="truncate">
+              Séparer chaque entité en sa propre couche (nom et couleur conservés)
+            </span>
+          </label>
+          <div className="flex items-center gap-2 shrink-0 ml-auto">
             <Button
               type="button"
               variant="outline"

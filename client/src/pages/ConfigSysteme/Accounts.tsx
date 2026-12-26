@@ -65,6 +65,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { useAuth } from "@/contexts/AuthContext";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
+import { usePortalDomains } from "@/hooks/usePortalDomains";
 import { isUserSuperAdmin } from "@/utils/navigation";
 import { apiRequest } from "@/lib/queryClient";
 import { exportArrayToCsv } from "@/utils/export";
@@ -129,7 +130,7 @@ function formatDisconnectDuration(iso?: string | null): string {
   return `le ${new Date(ts).toLocaleDateString("fr-FR")}`;
 }
 import { AlertTriangle, Check, ChevronDownIcon, Download, Edit, Eye, EyeOff, Printer, RefreshCw, Search, Trash2, User, UserPlus } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 // Types
 type TabKey = 'allUsers' | 'admins' | 'agents' | 'subagents' | 'guides' | 'hunters' | 'amodiataires' | 'kpiObservers';
@@ -150,6 +151,7 @@ interface User {
   guideId?: number;  // ID référençant un guide de chasse
   isKpiObserver?: boolean;
   roleMetierLabel?: string | null;
+  activeDomains?: string[];
 }
 
 interface Guide {
@@ -186,6 +188,9 @@ export default function Accounts() {
   const [isAddAgentDialogOpen, setIsAddAgentDialogOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [onlyOnline, setOnlyOnline] = useState(false);
+  const [selectedDomain, setSelectedDomain] = useState<string>("ALL");
+  const [selectedRoleTab, setSelectedRoleTab] = useState<TabKey>("allUsers");
+  const { activeDomaines: portalDomaines } = usePortalDomains();
   const [selectedIdsByTab, setSelectedIdsByTab] = useState<Partial<Record<TabKey, number[]>>>({});
   const [bulkDeleteTarget, setBulkDeleteTarget] = useState<{
     tab: TabKey;
@@ -525,14 +530,108 @@ export default function Accounts() {
     refetchOnWindowFocus: false,
   });
 
-  // Filtrer les utilisateurs par rôle
-  const admins = users.filter((user: User) => user.role === "admin");
-  const agents = users.filter((user: User) => user.role === "agent");
-  const subAgents = users.filter((user: User) => user.role === "sub-agent");
-  const hunters = users.filter((user: User) => user.role === "hunter");
-  const amodiataires = users.filter((user: User) => user.role === "amodiataire");
-  const kpiObservers = users.filter((user: User) => Boolean(user.isKpiObserver));
-  const guideUsers = users.filter((user: User) => user.role === "guide");
+  const getUserDomainCodes = (u: User): string[] => {
+    const raw = Array.isArray(u.activeDomains) ? u.activeDomains : [];
+    const cleaned = Array.from(new Set(raw.map((c) => String(c || "").trim().toUpperCase()).filter(Boolean)));
+    if (cleaned.length > 0) return cleaned;
+    // Compatibilité métier : un compte chasse/guide/amodiataire sans ligne user_domains explicite relève de CHASSE
+    if (u.role === "hunter" || u.role === "guide" || u.role === "hunting-guide" || u.role === "amodiataire") {
+      return ["CHASSE"];
+    }
+    return [];
+  };
+
+  const domainLabelMap = useMemo(() => {
+    const map = new Map<string, string>();
+    map.set("CHASSE", "Chasse");
+    map.set("ALERTE", "Alerte");
+    map.set("CITES", "e-CITES");
+    map.set("E-CITES", "e-CITES");
+    map.set("REBOISEMENT", "Reboisement");
+    map.set("INFRACTIONS", "Infractions");
+    map.set("FORET", "Forêts");
+    for (const d of portalDomaines || []) {
+      const code = String(d.nomDomaine || d.codeSlug || "").trim().toUpperCase();
+      if (!code) continue;
+      if (!map.has(code)) {
+        const pretty = (d.nomDomaine || d.codeSlug || code)
+          .toLowerCase()
+          .replace(/(^|\s|-)\S/g, (ch: string) => ch.toUpperCase());
+        map.set(code, pretty);
+      }
+    }
+    return map;
+  }, [portalDomaines]);
+
+  const domainTabs = useMemo(() => {
+    const counts = new Map<string, number>();
+    let unassignedCount = 0;
+
+    for (const d of portalDomaines || []) {
+      const code = String(d.nomDomaine || "").trim().toUpperCase();
+      if (code && !counts.has(code)) counts.set(code, 0);
+    }
+
+    for (const u of users) {
+      const doms = getUserDomainCodes(u);
+      if (doms.length === 0) {
+        unassignedCount += 1;
+        continue;
+      }
+      for (const code of doms) {
+        counts.set(code, (counts.get(code) || 0) + 1);
+      }
+    }
+
+    const items = Array.from(counts.entries())
+      .map(([code, count]) => ({
+        code,
+        label: domainLabelMap.get(code) || code,
+        count,
+      }))
+      .sort((a, b) => {
+        if (b.count !== a.count) return b.count - a.count;
+        return a.label.localeCompare(b.label, "fr");
+      });
+
+    if (unassignedCount > 0) {
+      items.push({ code: "NONE", label: "Sans domaine", count: unassignedCount });
+    }
+    return items;
+  }, [portalDomaines, users, domainLabelMap]);
+
+  const scopedUsers = useMemo(() => {
+    if (selectedDomain === "ALL" || selectedDomain === "PARTNER_API") return users;
+    if (selectedDomain === "NONE") return users.filter((u) => getUserDomainCodes(u).length === 0);
+    return users.filter((u) => getUserDomainCodes(u).includes(selectedDomain));
+  }, [users, selectedDomain]);
+
+  // Filtrer les utilisateurs par rôle (à l'intérieur du domaine actif)
+  const admins = scopedUsers.filter((user: User) => user.role === "admin");
+  const agents = scopedUsers.filter((user: User) => user.role === "agent");
+  const subAgents = scopedUsers.filter((user: User) => user.role === "sub-agent");
+  const hunters = scopedUsers.filter((user: User) => user.role === "hunter");
+  const amodiataires = scopedUsers.filter((user: User) => user.role === "amodiataire");
+  const kpiObservers = scopedUsers.filter((user: User) => Boolean(user.isKpiObserver));
+  const guideUsers = scopedUsers.filter((user: User) => user.role === "guide" || user.role === "hunting-guide");
+
+  // Résoudre le compte utilisateur associé à un guide
+  const findGuideUser = (guide: Guide): User | undefined =>
+    users.find(
+      (u) =>
+        (guide.userId != null && u.id === guide.userId) ||
+        (u.guideId != null && u.guideId === guide.id)
+    );
+
+  const scopedGuides = useMemo(() => {
+    if (selectedDomain === "ALL" || selectedDomain === "PARTNER_API") return guides;
+    return guides.filter((guide) => {
+      const linked = findGuideUser(guide);
+      const doms = linked ? getUserDomainCodes(linked) : ["CHASSE"];
+      if (selectedDomain === "NONE") return doms.length === 0;
+      return doms.includes(selectedDomain);
+    });
+  }, [guides, users, selectedDomain]);
 
   console.log('[Accounts.tsx] Agents Régionaux filtrés:', agents);
   console.log('[Accounts.tsx] Agents Secteurs filtrés:', subAgents);
@@ -556,16 +655,8 @@ export default function Accounts() {
     });
   };
 
-  // Résoudre le compte utilisateur associé à un guide
-  const findGuideUser = (guide: Guide): User | undefined =>
-    users.find(
-      (u) =>
-        (guide.userId != null && u.id === guide.userId) ||
-        (u.guideId != null && u.guideId === guide.id)
-    );
-
-  // Filtrage des guides par recherche + filtre "En ligne"
-  const filteredGuides = guides.filter((guide) => {
+  // Filtrage des guides par recherche + filtre "En ligne" (dans le domaine actif)
+  const filteredGuides = scopedGuides.filter((guide) => {
     if (onlyOnline) {
       const linkedUser = findGuideUser(guide);
       const uid = guide.userId ?? linkedUser?.id;
@@ -1035,26 +1126,28 @@ export default function Accounts() {
                     </TableCell>
                   )}
                   {!hideId && (<TableCell className="hidden md:table-cell">{user.id}</TableCell>)}
-                  <TableCell className="font-medium">
-                    <div className="flex items-center gap-2">
+                  <TableCell className="font-medium overflow-hidden">
+                    <div className="flex items-center gap-2 min-w-0">
                       {(tab === 'agents' || tab === 'subagents' || tab === 'hunters' || tab === 'admins' || tab === 'allUsers' || tab === 'amodiataires' || tab === 'kpiObservers') && (
-                        <Avatar className="h-8 w-8">
+                        <Avatar className="h-8 w-8 shrink-0">
                           <AvatarFallback className={`${
                               user.role === 'hunter'
                                 ? 'bg-amber-100 text-amber-600'
-                                : user.role === 'amodiataire'
-                                  ? 'bg-purple-100 text-purple-700'
-                                  : user.role === 'admin'
-                                    ? 'bg-emerald-700 text-white'
-                                    : user.role === 'sub-agent'
-                                      ? 'bg-blue-600 text-white'
-                                      : 'bg-green-600 text-white'
+                                : user.role === 'guide' || user.role === 'hunting-guide'
+                                  ? 'bg-blue-100 text-blue-600'
+                                  : user.role === 'amodiataire'
+                                    ? 'bg-purple-100 text-purple-700'
+                                    : user.role === 'admin'
+                                      ? 'bg-emerald-700 text-white'
+                                      : user.role === 'sub-agent'
+                                        ? 'bg-blue-600 text-white'
+                                        : 'bg-green-600 text-white'
                             }`}>
                             <User className="h-4 w-4" />
                           </AvatarFallback>
                         </Avatar>
                       )}
-                      <span>{user.username}</span>
+                      <span className="truncate" title={user.username}>{user.username}</span>
                     </div>
                     <Badge className="ml-2" variant={
                       user.role === 'admin' ? "destructive" :
@@ -1083,11 +1176,11 @@ export default function Accounts() {
                       </Badge>
                     )}
                   </TableCell>
-                  <TableCell>{user.lastName || "-"}</TableCell>
-                  <TableCell className="hidden sm:table-cell">{user.firstName || "-"}</TableCell>
-                  <TableCell className="hidden md:table-cell">{user.email}</TableCell>
-                  <TableCell>{user.phone || "-"}</TableCell>
-                  <TableCell className="hidden sm:table-cell">{user.region || "-"}</TableCell>
+                  <TableCell className="overflow-hidden truncate" title={user.lastName || "-"}>{user.lastName || "-"}</TableCell>
+                  <TableCell className="hidden sm:table-cell overflow-hidden truncate" title={user.firstName || "-"}>{user.firstName || "-"}</TableCell>
+                  <TableCell className="hidden md:table-cell overflow-hidden truncate" title={user.email || "-"}>{user.email}</TableCell>
+                  <TableCell className="overflow-hidden truncate whitespace-nowrap" title={user.phone || "-"}>{user.phone || "-"}</TableCell>
+                  <TableCell className="hidden sm:table-cell overflow-hidden truncate" title={user.region || "-"}>{user.region || "-"}</TableCell>
                   <TableCell className="hidden lg:table-cell">
                     {(() => {
                       const act = userActivityMap.get(user.id);
@@ -1740,119 +1833,142 @@ export default function Accounts() {
           </div>
 
           <div className="bg-card rounded-lg border border-border shadow-2xs overflow-hidden min-w-0">
-          <Tabs defaultValue="allUsers">
-            <div className="overflow-x-auto">
-              <TabsList className="w-full flex justify-start overflow-x-auto whitespace-nowrap gap-2 rounded-none">
-                <TabsTrigger value="allUsers" className="font-semibold">Tous les utilisateurs ({users.length})</TabsTrigger>
-                <TabsTrigger value="admins">Administrateurs ({admins.length})</TabsTrigger>
-                <TabsTrigger value="agents">Agents Régionaux ({agents.length})</TabsTrigger>
-                <TabsTrigger value="subagents">Agents Secteur ({subAgents.length})</TabsTrigger>
-                <TabsTrigger value="guides">Guides de Chasse ({guides.length})</TabsTrigger>
-                <TabsTrigger value="hunters">Chasseurs ({hunters.length})</TabsTrigger>
-                <TabsTrigger value="amodiataires">Amodiataires ({amodiataires.length})</TabsTrigger>
-                <TabsTrigger value="kpiObservers">Superviseurs KPI ({kpiObservers.length})</TabsTrigger>
+            {/* Niveau 1 : Onglets dynamiques par Domaine */}
+            <div className="overflow-x-auto border-b border-border bg-muted/40">
+              <div className="flex items-center flex-nowrap gap-1 p-1.5 w-max min-w-full">
+                <button
+                  type="button"
+                  onClick={() => setSelectedDomain("ALL")}
+                  className={`h-8 px-3 rounded-md text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                    selectedDomain === "ALL"
+                      ? "bg-background text-foreground shadow-xs border border-border"
+                      : "text-muted-foreground hover:text-foreground hover:bg-background/60"
+                  }`}
+                >
+                  Tous les domaines ({users.length})
+                </button>
+                {domainTabs.map((dom) => {
+                  const active = selectedDomain === dom.code;
+                  return (
+                    <button
+                      key={dom.code}
+                      type="button"
+                      onClick={() => {
+                        setSelectedDomain(dom.code);
+                        setSelectedRoleTab("allUsers");
+                      }}
+                      className={`h-8 px-3 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                        active
+                          ? "bg-background text-foreground shadow-xs border border-border font-semibold"
+                          : "text-muted-foreground hover:text-foreground hover:bg-background/60"
+                      }`}
+                    >
+                      {dom.label} ({dom.count})
+                    </button>
+                  );
+                })}
                 {isViewerSuperAdmin && (
-                  <TabsTrigger value="partnerApi" className="gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedDomain("PARTNER_API")}
+                    className={`h-8 px-3 rounded-md text-xs font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors ml-auto ${
+                      selectedDomain === "PARTNER_API"
+                        ? "bg-background text-foreground shadow-xs border border-border font-semibold"
+                        : "text-muted-foreground hover:text-foreground hover:bg-background/60"
+                    }`}
+                  >
                     <MsnBuddyIcon className="h-4 w-4 shrink-0" />
-                    <span>Partenaires API ({partnerDirectoryItems.length})</span>
-                  </TabsTrigger>
+                    <span>Clés API ({partnerDirectoryItems.length})</span>
+                  </button>
                 )}
-              </TabsList>
-              {/* Paramètre déplacé vers Options administratives */}
+              </div>
             </div>
 
-            <TabsContent value="allUsers" className="p-4">
-              <div className="pb-3">
-                <p className="text-sm text-muted-foreground">
-                  Vue globale de tous les comptes enregistrés dans le système, tous rôles confondus.
-                </p>
-              </div>
-              {renderUsersTable(users, 'allUsers')}
-            </TabsContent>
-
-            <TabsContent value="admins" className="p-4">
-              <div className="overflow-x-auto">
-                {renderUsersTable(admins, 'admins')}
-              </div>
-            </TabsContent>
-
-            <TabsContent value="agents" className="p-4">
-              <div className="pb-4 flex justify-end">
-                <Button
-                  variant="default"
-                  size="sm"
-                  className="bg-slate-900 hover:bg-slate-800 text-white whitespace-nowrap shrink-0"
-                  onClick={() => {
-                    if (document.body.hasAttribute("data-session-locked")) {
-                      toast({
-                        variant: "destructive",
-                        title: "Session expirée ou verrouillée",
-                        description:
-                          "Reconnectez-vous ou déverrouillez l'écran avant d'ajouter un agent.",
-                      });
-                      return;
-                    }
-                    setIsAddAgentDialogOpen(true);
-                  }}
-                >
-                  <UserPlus className="mr-2 h-4 w-4" />
-                  Ajouter un agent
-                </Button>
-              </div>
-              {renderUsersTable(agents, 'agents')}
-            </TabsContent>
-
-            <TabsContent value="subagents" className="p-4">
-              <div className="pb-4 flex justify-between">
-                <div className="text-sm text-muted-foreground">
-                  Agents Secteur créés par les agents régionaux
-                </div>
-              </div>
-              {renderUsersTable(subAgents, 'subagents')}
-            </TabsContent>
-
-            <TabsContent value="guides" className="p-4">
-              {renderGuidesTable()}
-            </TabsContent>
-
-            <TabsContent value="hunters" className="p-4">
-              {renderUsersTable(hunters, 'hunters')}
-            </TabsContent>
-
-            <TabsContent value="amodiataires" className="p-4">
-              <div className="pb-3">
-                <p className="text-sm text-muted-foreground">
-                  Comptes dédiés aux amodiataires de zones de chasse
-                </p>
-              </div>
-              {renderUsersTable(amodiataires, 'amodiataires')}
-            </TabsContent>
-
-            <TabsContent value="kpiObservers" className="p-4">
-              <div className="pb-3">
-                <p className="text-sm text-muted-foreground">
-                  Comptes superviseurs et pilotes disposant d&apos;un périmètre KPI territorial
-                </p>
-              </div>
-              {renderUsersTable(kpiObservers, 'kpiObservers')}
-            </TabsContent>
-
-            {isViewerSuperAdmin && (
-              <TabsContent value="partnerApi" className="p-4">
+            {selectedDomain === "PARTNER_API" && isViewerSuperAdmin ? (
+              <div className="p-4">
                 <PartnerApiAccountsTab
                   items={partnerDirectoryItems}
                   isLoading={isLoadingPartnerDirectory}
                   onRefresh={() => refetchPartnerDirectory()}
                 />
-              </TabsContent>
+              </div>
+            ) : (
+              <div className="p-4 space-y-3">
+                {/* Niveau 2 : Filtres par rôle dynamiques à l'intérieur du domaine actif + action Ajouter un agent */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+                  <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                    {(
+                      [
+                        { key: "allUsers" as TabKey, label: "Tous les rôles", count: scopedUsers.length },
+                        { key: "admins" as TabKey, label: "Administrateurs", count: admins.length },
+                        { key: "agents" as TabKey, label: "Agents Régionaux", count: agents.length },
+                        { key: "subagents" as TabKey, label: "Agents Secteur", count: subAgents.length },
+                        { key: "guides" as TabKey, label: "Guides de Chasse", count: scopedGuides.length },
+                        { key: "hunters" as TabKey, label: "Chasseurs", count: hunters.length },
+                        { key: "amodiataires" as TabKey, label: "Amodiataires", count: amodiataires.length },
+                        { key: "kpiObservers" as TabKey, label: "Superviseurs KPI", count: kpiObservers.length },
+                      ] as const
+                    )
+                      .filter((r) => r.key === "allUsers" || r.count > 0 || selectedRoleTab === r.key)
+                      .map((roleItem) => {
+                        const active = selectedRoleTab === roleItem.key;
+                        return (
+                          <button
+                            key={roleItem.key}
+                            type="button"
+                            onClick={() => setSelectedRoleTab(roleItem.key)}
+                            className={`h-7 px-2.5 rounded-md text-xs font-medium border whitespace-nowrap shrink-0 transition-colors ${
+                              active
+                                ? "bg-slate-900 text-white border-slate-900"
+                                : "bg-background text-slate-700 border-slate-200 hover:bg-slate-100"
+                            }`}
+                          >
+                            {roleItem.label} ({roleItem.count})
+                          </button>
+                        );
+                      })}
+                  </div>
+
+                  {(selectedRoleTab === "agents" || selectedRoleTab === "allUsers") && (
+                    <Button
+                      variant="default"
+                      size="sm"
+                      className="h-8 bg-slate-900 hover:bg-slate-800 text-white whitespace-nowrap shrink-0 text-xs"
+                      onClick={() => {
+                        if (document.body.hasAttribute("data-session-locked")) {
+                          toast({
+                            variant: "destructive",
+                            title: "Session expirée ou verrouillée",
+                            description:
+                              "Reconnectez-vous ou déverrouillez l'écran avant d'ajouter un agent.",
+                          });
+                          return;
+                        }
+                        setIsAddAgentDialogOpen(true);
+                      }}
+                    >
+                      <UserPlus className="mr-1.5 h-3.5 w-3.5" />
+                      Ajouter un agent
+                    </Button>
+                  )}
+                </div>
+
+                {selectedRoleTab === "allUsers" && renderUsersTable(scopedUsers, "allUsers")}
+                {selectedRoleTab === "admins" && renderUsersTable(admins, "admins")}
+                {selectedRoleTab === "agents" && renderUsersTable(agents, "agents")}
+                {selectedRoleTab === "subagents" && renderUsersTable(subAgents, "subagents")}
+                {selectedRoleTab === "guides" && renderGuidesTable()}
+                {selectedRoleTab === "hunters" && renderUsersTable(hunters, "hunters")}
+                {selectedRoleTab === "amodiataires" && renderUsersTable(amodiataires, "amodiataires")}
+                {selectedRoleTab === "kpiObservers" && renderUsersTable(kpiObservers, "kpiObservers")}
+              </div>
             )}
 
-      {/* Formulaire d'ajout d'agent */}
-      <AddAgentForm
-        open={isAddAgentDialogOpen}
-        onClose={() => setIsAddAgentDialogOpen(false)}
-      />
-          </Tabs>
+            {/* Formulaire d'ajout d'agent */}
+            <AddAgentForm
+              open={isAddAgentDialogOpen}
+              onClose={() => setIsAddAgentDialogOpen(false)}
+            />
           </div>
         </TabsContent>
 

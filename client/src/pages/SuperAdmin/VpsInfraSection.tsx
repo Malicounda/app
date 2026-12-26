@@ -28,12 +28,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import {
+  ArrowUpRight,
   BookOpen,
   CalendarClock,
   CheckCircle2,
   Copy,
   Cpu,
   CreditCard,
+  ExternalLink,
   Eye,
   EyeOff,
   Globe,
@@ -41,8 +43,10 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  Pencil,
   Play,
   Plus,
+  RefreshCw,
   Server,
   Settings2,
   ShieldCheck,
@@ -50,6 +54,53 @@ import {
   Trash2,
   TrendingUp,
 } from "lucide-react";
+import { repairMojibakeText } from "@shared/textEncoding";
+
+const BILLING_CYCLE_LABELS: Record<string, string> = {
+  mensuel: "Mensuel (1 mois)",
+  trimestriel: "Trimestriel (3 mois)",
+  annuel: "Annuel (12 mois)",
+};
+
+const BILLING_CYCLE_MONTHS: Record<string, number> = {
+  mensuel: 1,
+  trimestriel: 3,
+  annuel: 12,
+};
+
+const PLAN_PRESETS_BY_ID: Record<string, string[]> = {
+  "vps-main": ["VPS Starter (1 vCPU / 2 Go)", "VPS Value (2 vCPU / 4 Go)", "VPS Essential (4 vCPU / 8 Go)", "VPS Comfort (8 vCPU / 16 Go)", "VPS Elite (8 vCPU / 32 Go)"],
+  "domain-main": ["Domaine .org + DNS", "Domaine .org + DNS + DNSSEC", "Domaine .org + Pack Pro e-mail"],
+  "storage-s3": ["Object Storage Standard (Pay-as-you-go)", "Object Storage 50 Go", "Object Storage 250 Go", "Object Storage 1 To"],
+};
+
+function computeExpectedExpiry(startDateIso: string, cycle: string): string {
+  const base = startDateIso && /^\d{4}-\d{2}-\d{2}$/.test(startDateIso)
+    ? new Date(`${startDateIso}T00:00:00`)
+    : new Date();
+  const months = BILLING_CYCLE_MONTHS[cycle] || 1;
+  base.setMonth(base.getMonth() + months);
+  return base.toISOString().slice(0, 10);
+}
+
+function computeValidityProgress(lastPaidAt: string | null, expiresAt: string | null, cycle: string): number | null {
+  if (!expiresAt) return null;
+  const endTs = new Date(expiresAt).getTime();
+  if (!Number.isFinite(endTs)) return null;
+  let startTs: number;
+  if (lastPaidAt && Number.isFinite(new Date(lastPaidAt).getTime())) {
+    startTs = new Date(lastPaidAt).getTime();
+  } else {
+    const months = BILLING_CYCLE_MONTHS[cycle] || 1;
+    const d = new Date(endTs);
+    d.setMonth(d.getMonth() - months);
+    startTs = d.getTime();
+  }
+  const total = endTs - startTs;
+  if (total <= 0) return 100;
+  const elapsed = Date.now() - startTs;
+  return Math.max(0, Math.min(100, Math.round((elapsed / total) * 100)));
+}
 
 interface SubscriptionItem {
   id: string;
@@ -236,6 +287,8 @@ export default function VpsInfraSection() {
   // Modale d'édition configuration VPS / Domaine / Abonnements
   const [editOpen, setEditOpen] = useState(false);
   const [formState, setFormState] = useState<any>({});
+  // Modale dédiée d'évolution / mise à jour d'un abonnement
+  const [upgradeSub, setUpgradeSub] = useState<SubscriptionItem | null>(null);
 
   const overviewQuery = useQuery<VpsOverviewResponse>({
     queryKey: ["/api/superadmin/vps/overview"],
@@ -271,6 +324,7 @@ export default function VpsInfraSection() {
       setRevealedSshPass(null);
       setRevealedPanelPass(null);
       setEditOpen(false);
+      setUpgradeSub(null);
       toast({ title: "Configuration VPS enregistrée", description: "Les informations et secrets chiffrés sont à jour." });
     },
     onError: (e: any) =>
@@ -411,7 +465,7 @@ export default function VpsInfraSection() {
             onClick={openEditModal}
             disabled={!cfg}
           >
-            <Settings2 className="h-3.5 w-3.5" />
+            <Pencil className="h-3.5 w-3.5" />
             Configurer
           </Button>
         </div>
@@ -441,6 +495,10 @@ export default function VpsInfraSection() {
               <TabsTrigger value="console" className="text-xs gap-1.5">
                 <Terminal className="h-3.5 w-3.5" />
                 Console VPS
+              </TabsTrigger>
+              <TabsTrigger value="subscription" className="text-xs gap-1.5">
+                <CreditCard className="h-3.5 w-3.5" />
+                Abonnement
               </TabsTrigger>
             </TabsList>
 
@@ -882,7 +940,7 @@ export default function VpsInfraSection() {
                         >
                           <div className="min-w-0">
                             <div className="font-semibold text-foreground flex items-center gap-1.5 flex-wrap">
-                              <span>{sub.service}</span>
+                              <span>{repairMojibakeText(sub.service)}</span>
                               <Badge variant="outline" className={`text-[10px] ${st.cls}`}>
                                 {st.label}
                               </Badge>
@@ -898,7 +956,7 @@ export default function VpsInfraSection() {
                               )}
                             </div>
                             <div className="text-[11px] text-muted-foreground mt-0.5">
-                              {sub.provider} · {sub.plan} · Cycle {sub.billingCycle}
+                              {repairMojibakeText(sub.provider)} · {repairMojibakeText(sub.plan)} · Cycle {sub.billingCycle}
                               {sub.amount > 0 ? ` · ${sub.amount.toLocaleString("fr-FR")} ${sub.currency}` : ""}
                             </div>
                           </div>
@@ -992,6 +1050,171 @@ export default function VpsInfraSection() {
                   ))
                 )}
               </div>
+            </TabsContent>
+
+            {/* ── TAB 5 : Abonnement, validité, expiration et évolution d'offre ── */}
+            <TabsContent value="subscription" className="space-y-3.5 mt-0">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg border bg-muted/20 p-3">
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-foreground">
+                    Suivi des abonnements, durées de validité et dates d&apos;expiration
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Suivez vos offres actives et faites évoluer votre plan. La facturation finale est confirmée sur l&apos;espace client {repairMojibakeText(cfg?.provider || "OVHcloud")}.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 text-xs gap-1.5 whitespace-nowrap shrink-0"
+                    onClick={openEditModal}
+                  >
+                    <Settings2 className="h-3.5 w-3.5" />
+                    Gérer la liste
+                  </Button>
+                  {cfg?.panelUrl && (
+                    <a
+                      href={cfg.panelUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-medium whitespace-nowrap shrink-0 transition-colors"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      Espace {repairMojibakeText(cfg.provider || "OVHcloud")}
+                    </a>
+                  )}
+                </div>
+              </div>
+
+              {(cfg?.subscriptions || []).length === 0 ? (
+                <div className="rounded-lg border p-6 text-center text-xs text-muted-foreground space-y-2">
+                  <p>Aucun abonnement configuré pour le moment.</p>
+                  <Button type="button" size="sm" variant="outline" onClick={openEditModal}>
+                    Configurer les abonnements
+                  </Button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+                  {(cfg?.subscriptions || []).map((sub) => {
+                    const st = PAYMENT_STATUS_META[sub.paymentStatus] || PAYMENT_STATUS_META.actif;
+                    const isExpired = sub.daysRemaining != null && sub.daysRemaining < 0;
+                    const isSoon = sub.daysRemaining != null && sub.daysRemaining >= 0 && sub.daysRemaining <= 30;
+                    const progress = computeValidityProgress(sub.lastPaidAt, sub.expiresAt, sub.billingCycle);
+                    return (
+                      <div
+                        key={sub.id}
+                        className="rounded-lg border bg-background p-3.5 flex flex-col gap-3 justify-between min-w-0"
+                      >
+                        <div className="space-y-2.5 min-w-0">
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="min-w-0">
+                              <h4 className="text-xs font-semibold text-foreground truncate" title={repairMojibakeText(sub.service)}>
+                                {repairMojibakeText(sub.service)}
+                              </h4>
+                              <p className="text-[11px] text-muted-foreground truncate">
+                                {repairMojibakeText(sub.provider)} · {repairMojibakeText(sub.plan)}
+                              </p>
+                            </div>
+                            <Badge variant="outline" className={`text-[10px] shrink-0 ${st.cls}`}>
+                              {st.label}
+                            </Badge>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 rounded-md bg-muted/30 border border-border/50 p-2.5 text-[11px]">
+                            <div>
+                              <span className="text-muted-foreground block">Durée de validité</span>
+                              <span className="font-semibold text-foreground">
+                                {BILLING_CYCLE_LABELS[sub.billingCycle] || sub.billingCycle}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-muted-foreground block">Expiration prévue</span>
+                              <span className={`font-semibold ${isExpired ? "text-red-600" : isSoon ? "text-amber-700" : "text-foreground"}`}>
+                                {fmtDateShort(sub.expiresAt)}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-muted-foreground block">Dernier paiement</span>
+                              <span className="font-medium text-foreground">
+                                {fmtDateShort(sub.lastPaidAt)}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-muted-foreground block">Tarif</span>
+                              <span className="font-medium text-foreground">
+                                {sub.amount > 0 ? `${sub.amount.toLocaleString("fr-FR")} ${sub.currency}` : "Non renseigné"}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="space-y-1">
+                            <div className="flex items-center justify-between gap-2 text-[11px]">
+                              <span className="inline-flex items-center gap-1 text-muted-foreground">
+                                <RefreshCw className="h-3 w-3" />
+                                {sub.autoRenew ? "Auto-renouvellement actif" : "Renouvellement manuel"}
+                              </span>
+                              {sub.daysRemaining == null ? (
+                                <span className="text-muted-foreground">Date à renseigner</span>
+                              ) : isExpired ? (
+                                <span className="font-semibold text-red-600">
+                                  Expiré ({Math.abs(sub.daysRemaining)}j)
+                                </span>
+                              ) : isSoon ? (
+                                <span className="font-semibold text-amber-700">
+                                  {sub.daysRemaining}j restants
+                                </span>
+                              ) : (
+                                <span className="font-semibold text-emerald-700">
+                                  {sub.daysRemaining}j restants
+                                </span>
+                              )}
+                            </div>
+                            {progress != null && (
+                              <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full transition-all ${
+                                    isExpired ? "bg-red-600" : isSoon ? "bg-amber-500" : "bg-emerald-600"
+                                  }`}
+                                  style={{ width: `${progress}%` }}
+                                />
+                              </div>
+                            )}
+                          </div>
+
+                          {sub.notes && (
+                            <p className="text-[11px] text-muted-foreground line-clamp-2" title={repairMojibakeText(sub.notes)}>
+                              {repairMojibakeText(sub.notes)}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-2 pt-1 border-t border-border/50">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-8 text-xs flex-1 gap-1.5 whitespace-nowrap"
+                            onClick={() =>
+                              setUpgradeSub({
+                                ...sub,
+                                service: repairMojibakeText(sub.service),
+                                provider: repairMojibakeText(sub.provider),
+                                plan: repairMojibakeText(sub.plan),
+                                notes: sub.notes ? repairMojibakeText(sub.notes) : "",
+                              })
+                            }
+                          >
+                            <ArrowUpRight className="h-3.5 w-3.5 text-emerald-700" />
+                            Évoluer / Modifier
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </TabsContent>
           </Tabs>
         )}
@@ -1092,8 +1315,8 @@ export default function VpsInfraSection() {
         <DialogContent className="max-w-2xl max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base">
-              <Lock className="h-4 w-4 text-emerald-700" />
-              Configurer le VPS, le Domaine et les Paiements
+              <Pencil className="h-4 w-4 text-emerald-700" />
+              Configurer le VPS, le Domaine et les Paiements (Mode édition)
             </DialogTitle>
             <DialogDescription className="text-xs">
               Les mots de passe saisis sont chiffrés en AES-256-GCM avant enregistrement en base de données. Laissez un champ mot de passe vide pour conserver l&apos;existant.
@@ -1380,6 +1603,197 @@ export default function VpsInfraSection() {
               Enregistrer
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ═══════════════ Modale Évolution / Mise à jour d'un abonnement ═══════════════ */}
+      <Dialog open={!!upgradeSub} onOpenChange={(open) => !open && setUpgradeSub(null)}>
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-lg max-h-[90vh] overflow-y-auto">
+          {upgradeSub && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="text-base flex items-center gap-2">
+                  <ArrowUpRight className="h-4 w-4 text-emerald-700 shrink-0" />
+                  <span className="truncate">Évoluer : {upgradeSub.service}</span>
+                </DialogTitle>
+                <DialogDescription className="text-xs">
+                  Mettez à jour la formule, la durée de validité et l&apos;échéance prévue. Pour finaliser le changement de forfait et le paiement réel, passez par l&apos;espace client {repairMojibakeText(cfg?.provider || "OVHcloud")}.
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-3 text-xs">
+                <div>
+                  <Label className="text-xs">Nouvelle formule / Abonnement</Label>
+                  <Input
+                    value={upgradeSub.plan}
+                    onChange={(e) => setUpgradeSub({ ...upgradeSub, plan: e.target.value })}
+                    className="mt-1 h-8 text-xs"
+                    placeholder="Ex: VPS Essential (4 vCPU / 8 Go)"
+                  />
+                  {(PLAN_PRESETS_BY_ID[upgradeSub.id] || []).length > 0 && (
+                    <div className="flex flex-wrap gap-1 mt-1.5">
+                      {PLAN_PRESETS_BY_ID[upgradeSub.id].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => setUpgradeSub({ ...upgradeSub, plan: preset })}
+                          className={`px-2 py-0.5 rounded border text-[10px] transition-colors ${
+                            upgradeSub.plan === preset
+                              ? "bg-emerald-700 text-white border-emerald-800"
+                              : "bg-muted/40 text-foreground border-border hover:bg-muted"
+                          }`}
+                        >
+                          {preset}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <Label className="text-xs">Durée de validité (Cycle)</Label>
+                    <Select
+                      value={upgradeSub.billingCycle}
+                      onValueChange={(v) => {
+                        const nextCycle = v as SubscriptionItem["billingCycle"];
+                        const baseDate = upgradeSub.lastPaidAt ? String(upgradeSub.lastPaidAt).slice(0, 10) : new Date().toISOString().slice(0, 10);
+                        setUpgradeSub({
+                          ...upgradeSub,
+                          billingCycle: nextCycle,
+                          expiresAt: computeExpectedExpiry(baseDate, nextCycle),
+                        });
+                      }}
+                    >
+                      <SelectTrigger className="mt-1 h-8 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="mensuel">Mensuel (1 mois)</SelectItem>
+                        <SelectItem value="trimestriel">Trimestriel (3 mois)</SelectItem>
+                        <SelectItem value="annuel">Annuel (12 mois)</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div>
+                    <Label className="text-xs">Statut</Label>
+                    <Select
+                      value={upgradeSub.paymentStatus}
+                      onValueChange={(v) =>
+                        setUpgradeSub({ ...upgradeSub, paymentStatus: v as SubscriptionItem["paymentStatus"] })
+                      }
+                    >
+                      <SelectTrigger className="mt-1 h-8 text-xs">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="actif">Actif</SelectItem>
+                        <SelectItem value="paye">Payé</SelectItem>
+                        <SelectItem value="a_renouveler">À renouveler</SelectItem>
+                        <SelectItem value="en_attente">En attente</SelectItem>
+                        <SelectItem value="expire">Expiré</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div>
+                    <Label className="text-xs">Date de début / Dernier paiement</Label>
+                    <Input
+                      type="date"
+                      value={upgradeSub.lastPaidAt ? String(upgradeSub.lastPaidAt).slice(0, 10) : ""}
+                      onChange={(e) => {
+                        const nextPaid = e.target.value || null;
+                        setUpgradeSub({
+                          ...upgradeSub,
+                          lastPaidAt: nextPaid,
+                          expiresAt: nextPaid ? computeExpectedExpiry(nextPaid, upgradeSub.billingCycle) : upgradeSub.expiresAt,
+                        });
+                      }}
+                      className="mt-1 h-8 text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <Label className="text-xs">Date d&apos;expiration prévue</Label>
+                    <Input
+                      type="date"
+                      value={upgradeSub.expiresAt ? String(upgradeSub.expiresAt).slice(0, 10) : ""}
+                      onChange={(e) => setUpgradeSub({ ...upgradeSub, expiresAt: e.target.value || null })}
+                      className="mt-1 h-8 text-xs"
+                    />
+                  </div>
+
+                  <div>
+                    <Label className="text-xs">Montant</Label>
+                    <Input
+                      type="number"
+                      value={upgradeSub.amount || ""}
+                      onChange={(e) => setUpgradeSub({ ...upgradeSub, amount: Number(e.target.value) || 0 })}
+                      className="mt-1 h-8 text-xs"
+                      placeholder="Ex: 15"
+                    />
+                  </div>
+
+                  <div>
+                    <Label className="text-xs">Devise</Label>
+                    <Input
+                      value={upgradeSub.currency || "EUR"}
+                      onChange={(e) => setUpgradeSub({ ...upgradeSub, currency: e.target.value.toUpperCase() })}
+                      className="mt-1 h-8 text-xs"
+                      placeholder="EUR / XOF"
+                    />
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2 cursor-pointer select-none pt-1">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(upgradeSub.autoRenew)}
+                    onChange={(e) => setUpgradeSub({ ...upgradeSub, autoRenew: e.target.checked })}
+                    className="h-4 w-4 rounded border-slate-300"
+                  />
+                  <span>Renouvellement automatique activé chez le fournisseur</span>
+                </label>
+              </div>
+
+              <DialogFooter className="gap-2 flex-wrap sm:justify-between">
+                {cfg?.panelUrl ? (
+                  <a
+                    href={cfg.panelUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-700 hover:underline mr-auto"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" />
+                    Ouvrir {repairMojibakeText(cfg.provider || "OVHcloud")}
+                  </a>
+                ) : (
+                  <span />
+                )}
+                <div className="flex items-center gap-2">
+                  <Button type="button" variant="outline" size="sm" onClick={() => setUpgradeSub(null)}>
+                    Annuler
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={saveConfigMut.isPending}
+                    className="gap-1.5"
+                    onClick={() => {
+                      const updatedList = (cfg?.subscriptions || []).map((s) =>
+                        s.id === upgradeSub.id ? upgradeSub : s
+                      );
+                      saveConfigMut.mutate({ subscriptions: updatedList });
+                    }}
+                  >
+                    {saveConfigMut.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />}
+                    Enregistrer l&apos;offre
+                  </Button>
+                </div>
+              </DialogFooter>
+            </>
+          )}
         </DialogContent>
       </Dialog>
     </Card>

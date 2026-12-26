@@ -958,8 +958,13 @@ router.post('/import', sigUploadFields, async (req: Request, res: Response) => {
       );
     }
 
+    const splitPerFeature =
+      req.body?.splitPerFeature === true ||
+      String(req.body?.splitPerFeature || '').toLowerCase() === 'true';
+
     // Reconstruire les couches filtrées en respectant exactement les index globaux de /preview
     const layersToInsert: Array<{ layerId: string; name: string; format: string; collection: typeof parsed.collection }> = [];
+    const MAX_SPLIT_LAYERS = 100;
     let globalIdx = 0;
     for (const layer of parsed.layers) {
       const keptFeatures: typeof parsed.collection.features = [];
@@ -1019,12 +1024,47 @@ router.post('/import', sigUploadFields, async (req: Request, res: Response) => {
         });
       }
       if (keptFeatures.length > 0) {
-        layersToInsert.push({
-          layerId: layer.layerId,
-          name: layer.name,
-          format: layer.format,
-          collection: { type: 'FeatureCollection', features: keptFeatures },
-        });
+        if (splitPerFeature && keptFeatures.length <= MAX_SPLIT_LAYERS) {
+          for (let fi = 0; fi < keptFeatures.length; fi++) {
+            const singleFeat = keptFeatures[fi];
+            const fp = singleFeat.properties || {};
+            const inferredName = [
+              fp.nom,
+              fp.name,
+              fp.NOM,
+              fp.NAME,
+              fp.Nom,
+              fp.Name,
+              fp.libelle,
+              fp.LIBELLE,
+              fp.label,
+              fp.title,
+              fp.Points,
+              fp.Point,
+              fp.Matricules,
+              fp.Borne,
+              fp.identifiant,
+              fp.ID,
+              fp.id,
+            ].find((v) => v !== null && v !== undefined && String(v).trim() !== '');
+            const entityLayerName = inferredName
+              ? normalizeOriginalFilename(String(inferredName).trim())
+              : `${normalizeOriginalFilename(layer.name || parsed.baseName)} #${fi + 1}`;
+            layersToInsert.push({
+              layerId: layer.layerId,
+              name: entityLayerName,
+              format: layer.format,
+              collection: { type: 'FeatureCollection', features: [singleFeat] },
+            });
+          }
+        } else {
+          layersToInsert.push({
+            layerId: layer.layerId,
+            name: layer.name,
+            format: layer.format,
+            collection: { type: 'FeatureCollection', features: keptFeatures },
+          });
+        }
       }
     }
 
@@ -1059,9 +1099,11 @@ router.post('/import', sigUploadFields, async (req: Request, res: Response) => {
     for (let i = 0; i < layersToInsert.length; i++) {
       const target = layersToInsert[i];
       const layerName = (
-        layersToInsert.length === 1
-          ? customName || normalizeOriginalFilename(target.name || parsed.baseName)
-          : normalizeOriginalFilename(target.name)
+        splitPerFeature
+          ? normalizeOriginalFilename(target.name || customName || parsed.baseName)
+          : layersToInsert.length === 1
+            ? customName || normalizeOriginalFilename(target.name || parsed.baseName)
+            : normalizeOriginalFilename(target.name)
       ).slice(0, 120);
       const customLayerColor = layerColorsMap[target.layerId];
       const keptCustomColors = Array.from(

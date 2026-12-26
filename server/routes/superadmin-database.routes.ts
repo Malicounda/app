@@ -227,9 +227,10 @@ router.get('/tree', async (_req: Request, res: Response) => {
         pg_size_pretty(pg_total_relation_size(c.oid)) AS total_size_pretty,
         (
           SELECT COUNT(*)::int
-          FROM information_schema.columns cols
-          WHERE cols.table_schema = n.nspname
-            AND cols.table_name = c.relname
+          FROM pg_attribute a
+          WHERE a.attrelid = c.oid
+            AND a.attnum > 0
+            AND NOT a.attisdropped
         ) AS column_count
       FROM pg_class c
       JOIN pg_namespace n ON n.oid = c.relnamespace

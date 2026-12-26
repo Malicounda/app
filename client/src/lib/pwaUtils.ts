@@ -1870,6 +1870,8 @@ export function createOfflineFetch() {
     const isApiRequest = url.includes('/api/');
     const isAuthRequest = /\/api(?:\/v1)?\/auth\//.test(url);
     const isSigWorkbenchRequest = url.includes('/api/sig-workbench/');
+    const isSuperadminRequest = /\/api(?:\/v1)?\/superadmin\//.test(url);
+    const isSuperadminDbRequest = /\/api(?:\/v1)?\/superadmin\/database\//.test(url);
 
     try {
       // Basculer immédiatement en mode hors-ligne sans attendre le timeout réseau si le navigateur/APK signale offline
@@ -1881,12 +1883,17 @@ export function createOfflineFetch() {
         throw new TypeError('Offline circuit open');
       }
 
-      // Timeout adapté : 6s pour GET (réactivité terrain), 30s pour mutations/uploads
+      // Timeout adapté : 6s pour GET (réactivité terrain), 25s pour l'explorateur DB superadmin, 30s pour mutations/uploads
       // Exclure les requêtes d'authentification pour éviter les AbortError lors du réveil du serveur
       let response: Response;
       if (isApiRequest && !init?.signal && !isAuthRequest) {
         const controller = new AbortController();
-        const timeoutMs = method === 'GET' ? API_GET_TIMEOUT_MS : isSigWorkbenchRequest ? 90_000 : API_TIMEOUT_MS;
+        const timeoutMs =
+          method === 'GET'
+            ? (isSuperadminDbRequest ? 25_000 : API_GET_TIMEOUT_MS)
+            : isSigWorkbenchRequest
+              ? 90_000
+              : API_TIMEOUT_MS;
         const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
         try {
@@ -1912,8 +1919,8 @@ export function createOfflineFetch() {
       }
 
       // Cache automatique des réponses GET API réussies dans IndexedDB
-      // SÉCURITÉ : ne JAMAIS mettre en cache /api/auth/* (évite toute bascule parasite vers un ancien compte hors-ligne)
-      if (method === 'GET' && isApiRequest && !isAuthRequest && response.ok) {
+      // SÉCURITÉ : ne JAMAIS mettre en cache /api/auth/* ni /api/superadmin/*
+      if (method === 'GET' && isApiRequest && !isAuthRequest && !isSuperadminRequest && response.ok) {
         const contentType = response.headers.get('content-type') || '';
         if (contentType.includes('application/json')) {
           try {
@@ -1930,11 +1937,12 @@ export function createOfflineFetch() {
       return response;
     } catch (error) {
       // === MODE OFFLINE / TIMEOUT ===
-      // Ouvrir brièvement le coupe-circuit si un GET vient d'échouer sur le réseau (pas déjà déclenché par le coupe-circuit)
+      // Ouvrir brièvement le coupe-circuit si un GET vient d'échouer sur le réseau (pas déjà déclenché par le coupe-circuit ni sur une requête lourde superadmin)
       if (
         isApiRequest &&
         method === 'GET' &&
         !isAuthRequest &&
+        !isSuperadminRequest &&
         (error as Error)?.message !== 'Offline circuit open'
       ) {
         offlineCircuitUntilMs = Date.now() + OFFLINE_CIRCUIT_COOLDOWN_MS;
@@ -1953,6 +1961,23 @@ export function createOfflineFetch() {
             'Content-Type': 'application/json',
             'X-Offline': 'true'
           }
+        });
+      }
+
+      // Les routes /api/superadmin/* attendent des objets JSON structurés (pas un tableau vide []).
+      // Ne jamais retourner un faux 200 [] ni polluer le cache si la requête échoue ou expire.
+      if (isSuperadminRequest && isApiRequest) {
+        return new Response(JSON.stringify({
+          message: 'Serveur temporairement inaccessible. Veuillez réessayer.',
+          offline: true,
+        }), {
+          status: 503,
+          statusText: 'Service Unavailable',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Offline': 'true',
+            'X-Cache-Source': 'no-data-superadmin',
+          },
         });
       }
 

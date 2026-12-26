@@ -507,17 +507,17 @@ export default function ApiCenterPage() {
 
       {/* Onglets modulaires */}
       <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-        <TabsList className="flex flex-wrap h-auto gap-1 justify-start">
-          <TabsTrigger value="overview">Vue générale</TabsTrigger>
-          <TabsTrigger value="endpoints">Catalogue API</TabsTrigger>
-          <TabsTrigger value="versions">Versions et Perf</TabsTrigger>
-          <TabsTrigger value="auth">Auth et Domaines</TabsTrigger>
-          <TabsTrigger value="db-sessions">Sessions et Santé DB</TabsTrigger>
-          <TabsTrigger value="idempotency">Idempotence</TabsTrigger>
-          <TabsTrigger value="conflicts">Conflits 409</TabsTrigger>
-          <TabsTrigger value="sync">Sync offline</TabsTrigger>
-          <TabsTrigger value="events">Journal et OpenAPI</TabsTrigger>
-          <TabsTrigger value="partners">Partenaires et Clés API</TabsTrigger>
+        <TabsList className="flex flex-nowrap overflow-x-auto max-w-full h-auto gap-1 justify-start">
+          <TabsTrigger value="overview" className="whitespace-nowrap px-2.5 text-xs">Vue générale</TabsTrigger>
+          <TabsTrigger value="endpoints" className="whitespace-nowrap px-2.5 text-xs">Catalogue API</TabsTrigger>
+          <TabsTrigger value="versions" className="whitespace-nowrap px-2.5 text-xs">Versions et Perf</TabsTrigger>
+          <TabsTrigger value="auth" className="whitespace-nowrap px-2.5 text-xs">Auth et Domaines</TabsTrigger>
+          <TabsTrigger value="db-sessions" className="whitespace-nowrap px-2.5 text-xs">Sessions et Santé DB</TabsTrigger>
+          <TabsTrigger value="idempotency" className="whitespace-nowrap px-2.5 text-xs">Idempotence</TabsTrigger>
+          <TabsTrigger value="conflicts" className="whitespace-nowrap px-2.5 text-xs">Conflits 409</TabsTrigger>
+          <TabsTrigger value="sync" className="whitespace-nowrap px-2.5 text-xs">Sync offline</TabsTrigger>
+          <TabsTrigger value="events" className="whitespace-nowrap px-2.5 text-xs">Journal et OpenAPI</TabsTrigger>
+          <TabsTrigger value="partners" className="whitespace-nowrap px-2.5 text-xs">Clés API</TabsTrigger>
         </TabsList>
 
         {/* 1. Vue générale */}

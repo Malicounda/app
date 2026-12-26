@@ -11,6 +11,18 @@ import { requireSuperAdmin } from './superadmin-api-center.routes.js';
 import { getSessionSecret } from '../lib/securitySecrets.js';
 import { enqueueSecurityEvent } from '../lib/securityMonitor.js';
 import { extractClientIp } from '../lib/clientIp.js';
+import { repairMojibakeText } from '../../shared/textEncoding.js';
+
+function sanitizeSubscriptionStrings(sub: any): any {
+  if (!sub || typeof sub !== 'object') return sub;
+  return {
+    ...sub,
+    service: typeof sub.service === 'string' ? repairMojibakeText(sub.service) : sub.service,
+    provider: typeof sub.provider === 'string' ? repairMojibakeText(sub.provider) : sub.provider,
+    plan: typeof sub.plan === 'string' ? repairMojibakeText(sub.plan) : sub.plan,
+    notes: typeof sub.notes === 'string' ? repairMojibakeText(sub.notes) : sub.notes,
+  };
+}
 
 const execFileAsync = promisify(execFile);
 const router = Router();
@@ -617,7 +629,8 @@ router.get('/overview', async (_req: Request, res: Response) => {
     const domainProbe = await probeDomainDnsAndSsl(domainName);
 
     const subscriptions = Array.isArray(row.subscriptions) ? row.subscriptions : [];
-    const enrichedSubs = subscriptions.map((s: any) => {
+    const enrichedSubs = subscriptions.map((raw: any) => {
+      const s = sanitizeSubscriptionStrings(raw);
       let daysRemaining: number | null = null;
       if (s?.expiresAt) {
         const ts = new Date(s.expiresAt).getTime();
@@ -683,7 +696,9 @@ router.put('/config', async (req: Request, res: Response) => {
       nextPanelPassEnc = null;
     }
 
-    const subs = Array.isArray(b.subscriptions) ? b.subscriptions.slice(0, 20) : undefined;
+    const subs = Array.isArray(b.subscriptions)
+      ? b.subscriptions.slice(0, 20).map(sanitizeSubscriptionStrings)
+      : undefined;
 
     await pg.query(
       `
@@ -700,11 +715,11 @@ router.put('/config', async (req: Request, res: Response) => {
         panel_url = COALESCE($9, panel_url),
         panel_username = COALESCE($10, panel_username),
         panel_password_enc = $11,
-        allocated_disk_gb = $12,
-        allocated_ram_gb = $13,
+        allocated_disk_gb = CASE WHEN $21::boolean THEN $12 ELSE allocated_disk_gb END,
+        allocated_ram_gb = CASE WHEN $22::boolean THEN $13 ELSE allocated_ram_gb END,
         domain_name = COALESCE($14, domain_name),
         domain_registrar = COALESCE($15, domain_registrar),
-        domain_expires_at = $16,
+        domain_expires_at = CASE WHEN $23::boolean THEN $16 ELSE domain_expires_at END,
         domain_auto_renew = COALESCE($17, domain_auto_renew),
         subscriptions = COALESCE($18::jsonb, subscriptions),
         notes = COALESCE($19, notes),
@@ -739,6 +754,9 @@ router.put('/config', async (req: Request, res: Response) => {
         subs ? JSON.stringify(subs) : null,
         typeof b.notes === 'string' ? b.notes.slice(0, 4000) : null,
         actor?.id ? Number(actor.id) : null,
+        Object.prototype.hasOwnProperty.call(b, 'allocatedDiskGb'),
+        Object.prototype.hasOwnProperty.call(b, 'allocatedRamGb'),
+        Object.prototype.hasOwnProperty.call(b, 'domainExpiresAt'),
       ]
     );
 
