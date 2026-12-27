@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
+import fs from 'node:fs/promises';
 import os from 'node:os';
 import tls from 'node:tls';
 import { execFile } from 'node:child_process';
@@ -607,13 +608,46 @@ const VPS_COMMAND_CATALOG: ConsoleCommandDef[] = [
 
 // ═══════════════ Routes API SuperAdmin VPS ═══════════════
 
+// ═══════════════ Lecture légère du statut des sauvegardes hors-site ═══════════════
+const OFFSITE_STATUS_FILE = '/var/lib/scodi/offsite-backup-status.json';
+const BACKUP_STALE_HOURS = 26;
+
+async function readOffsiteBackupHealth() {
+  if (process.platform !== 'linux') {
+    return { available: false, status: 'unavailable' as const, ageHours: null, isStale: false, repository: 'laye1991/scodi-backups' };
+  }
+  try {
+    const raw = await fs.readFile(OFFSITE_STATUS_FILE, 'utf8');
+    const parsed = JSON.parse(raw);
+    const ts = typeof parsed?.timestamp === 'string' ? new Date(parsed.timestamp).getTime() : NaN;
+    const ageHours = Number.isFinite(ts) ? Math.max(0, Number(((Date.now() - ts) / 3600000).toFixed(1))) : null;
+    const isStale = ageHours === null ? true : ageHours > BACKUP_STALE_HOURS;
+    const rawStatus = parsed?.status === 'ok' ? 'ok' : 'error';
+    return {
+      available: true,
+      status: rawStatus as 'ok' | 'error',
+      code: typeof parsed?.code === 'string' ? parsed.code : null,
+      message: typeof parsed?.message === 'string' ? parsed.message : null,
+      snapshot: typeof parsed?.snapshot === 'string' ? parsed.snapshot : null,
+      commit: typeof parsed?.commit === 'string' ? parsed.commit.slice(0, 12) : null,
+      timestamp: typeof parsed?.timestamp === 'string' ? parsed.timestamp : null,
+      ageHours,
+      isStale,
+      repository: 'laye1991/scodi-backups',
+    };
+  } catch {
+    return { available: false, status: 'unavailable' as const, ageHours: null, isStale: false, repository: 'laye1991/scodi-backups' };
+  }
+}
+
 router.get('/overview', async (_req: Request, res: Response) => {
   try {
     await ensureVpsTables();
-    const [cfgRes, metrics, lastSnapRes] = await Promise.all([
+    const [cfgRes, metrics, lastSnapRes, backupHealth] = await Promise.all([
       pg.query(`SELECT * FROM vps_infra_config WHERE id = 1 LIMIT 1`),
       collectHostMetrics(),
       pg.query(`SELECT captured_at FROM vps_usage_snapshots ORDER BY captured_at DESC LIMIT 1`),
+      readOffsiteBackupHealth(),
     ]);
 
     // Auto-capturer un point si aucun snapshot dans les 3 dernières heures
@@ -666,6 +700,7 @@ router.get('/overview', async (_req: Request, res: Response) => {
       },
       metrics,
       domainProbe,
+      backupHealth,
     });
   } catch (err) {
     console.error('[superadmin-vps] GET /overview error:', err);

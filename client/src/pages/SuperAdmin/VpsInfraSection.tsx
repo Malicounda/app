@@ -192,6 +192,18 @@ interface VpsOverviewResponse {
     };
     checkedAt: string;
   } | null;
+  backupHealth?: {
+    available: boolean;
+    status: "ok" | "error" | "unavailable";
+    code?: string | null;
+    message?: string | null;
+    snapshot?: string | null;
+    commit?: string | null;
+    timestamp?: string | null;
+    ageHours: number | null;
+    isStale: boolean;
+    repository: string;
+  };
 }
 
 interface UsageHistoryResponse {
@@ -422,6 +434,7 @@ export default function VpsInfraSection() {
   const cfg = overviewQuery.data?.config;
   const metrics = overviewQuery.data?.metrics;
   const domainProbe = overviewQuery.data?.domainProbe;
+  const backupHealth = overviewQuery.data?.backupHealth;
   const commands = commandsQuery.data?.commands ?? [];
   const runnableCommands = commands.filter((c) => c.canRunInConsole);
   const filteredGuideCommands =
@@ -744,6 +757,67 @@ export default function VpsInfraSection() {
                       </span>
                     );
                   })}
+                </div>
+              )}
+
+              {/* Santé des sauvegardes hors-site (lecture seule, aucune clé privée sur le serveur) */}
+              {backupHealth && (
+                <div
+                  className={`rounded-lg border p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 ${
+                    !backupHealth.available
+                      ? "bg-muted/30 border-border"
+                      : backupHealth.status === "error"
+                        ? "bg-red-500/10 border-red-500/40"
+                        : backupHealth.isStale
+                          ? "bg-amber-500/10 border-amber-500/40"
+                          : "bg-emerald-500/10 border-emerald-500/30"
+                  }`}
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
+                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                      <span>Sauvegarde hors-site chiffrée (age)</span>
+                      <Badge
+                        variant="outline"
+                        className={`text-[10px] h-5 whitespace-nowrap ${
+                          !backupHealth.available
+                            ? "border-muted-foreground/40 text-muted-foreground"
+                            : backupHealth.status === "error"
+                              ? "border-red-500/50 text-red-700 dark:text-red-300"
+                              : backupHealth.isStale
+                                ? "border-amber-500/50 text-amber-700 dark:text-amber-300"
+                                : "border-emerald-500/50 text-emerald-700 dark:text-emerald-300"
+                        }`}
+                      >
+                        {!backupHealth.available
+                          ? "Indisponible (local)"
+                          : backupHealth.status === "error"
+                            ? `ALERTE : ${backupHealth.code || "Échec"}`
+                            : backupHealth.isStale
+                              ? `Retard (${backupHealth.ageHours ?? "?"} h)`
+                              : `OK (${backupHealth.ageHours ?? 0} h)`}
+                      </Badge>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground truncate">
+                      Dépôt privé : <span className="font-mono">{backupHealth.repository}</span>
+                      {backupHealth.snapshot && (
+                        <> - Snapshot <span className="font-mono">{backupHealth.snapshot}</span></>
+                      )}
+                      {backupHealth.commit && (
+                        <> - Commit <span className="font-mono">{backupHealth.commit}</span></>
+                      )}
+                    </p>
+                    {backupHealth.status === "error" && backupHealth.message && (
+                      <p className="text-[11px] text-red-700 dark:text-red-300 break-words">
+                        {backupHealth.message}
+                      </p>
+                    )}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground shrink-0 sm:text-right">
+                    {backupHealth.timestamp
+                      ? new Date(backupHealth.timestamp).toLocaleString("fr-FR")
+                      : "Aucune donnée"}
+                  </div>
                 </div>
               )}
             </TabsContent>
