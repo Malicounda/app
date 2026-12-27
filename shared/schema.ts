@@ -2639,3 +2639,9 @@ export const apkCrashReports = pgTable("apk_crash_reports", {
 	resolvedAt: timestamp("resolved_at", { withTimezone: true, mode: 'string' }),
 	resolutionNote: text("resolution_note"),
 });
+
+// Modules complementaires generes par introspection lecture seule de scodi_prod (parite 144/144 tables de base)
+export * from "./schema.cites.js";
+export * from "./schema.partner.js";
+export * from "./schema.infra.js";
+export * from "./schema.chasse-extra.js";
