@@ -595,6 +595,27 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
     if (Number.isFinite(code)) pairs.push({ code, val });
   }
 
+  // 0. Extraire éventuellement $INSUNITS depuis HEADER (ex: 4=mm, 5=cm, 6=m)
+  let insUnitsCode: number | null = null;
+  let inHeader = false;
+  let hi = 0;
+  while (hi < pairs.length) {
+    const p = pairs[hi];
+    if (p.code === 2 && p.val.toUpperCase() === 'HEADER') {
+      inHeader = true;
+      hi += 1;
+      continue;
+    }
+    if (inHeader && p.code === 0 && p.val.toUpperCase() === 'ENDSEC') break;
+    if (inHeader && p.code === 9 && p.val.toUpperCase() === '$INSUNITS') {
+      if (hi + 1 < pairs.length && pairs[hi + 1].code === 70) {
+        const u = Number(pairs[hi + 1].val);
+        if (Number.isFinite(u)) insUnitsCode = u;
+      }
+    }
+    hi += 1;
+  }
+
   // 1. Extraire les couleurs des calques depuis TABLES -> LAYER
   const layerColors = new Map<string, string>();
   let inTables = false;
@@ -649,7 +670,9 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
   };
 
   // 2. Extraire les entités 2D fidèlement (courbes, arcs, cercles, ellipses, splines, polylignes)
-  const features: ParsedSigFeatureCollection['features'] = [];
+  // Séparer Model Space (67=0) et Paper Space (67=1) afin d'ignorer les cartouches/cadres de mise en page si Model Space existe
+  const modelFeatures: ParsedSigFeatureCollection['features'] = [];
+  const paperFeatures: ParsedSigFeatureCollection['features'] = [];
   let inEntities = false;
   let i = 0;
   let idx = 0;
@@ -674,51 +697,57 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
       label: string,
       layer: string,
       entAci: number | null,
-      entTrueColor: number | null
+      entTrueColor: number | null,
+      isPaperSpace = false
     ) => {
       idx += 1;
       const cadColor = resolveEntityColor(layer, entAci, entTrueColor);
       const props: Record<string, any> = { nom: label, calque: layer };
       if (cadColor) props.__cadColor = cadColor;
-      features.push({ type: 'Feature', geometry, properties: props });
+      if (insUnitsCode !== null) props.__insUnits = insUnitsCode;
+      const feat = { type: 'Feature' as const, geometry, properties: props };
+      if (isPaperSpace) paperFeatures.push(feat);
+      else modelFeatures.push(feat);
     };
 
     if (entity === 'POINT') {
       let x = NaN, y = NaN, layer = '0';
-      let aci: number | null = null, tc: number | null = null;
+      let aci: number | null = null, tc: number | null = null, isPaper = false;
       i += 1;
       while (i < pairs.length && pairs[i].code !== 0) {
         const c = pairs[i].code, v = pairs[i].val;
         if (c === 8) layer = v;
         else if (c === 62) aci = Number(v);
         else if (c === 420) tc = Number(v);
+        else if (c === 67) isPaper = Number(v) === 1;
         else if (c === 10) x = Number(v);
         else if (c === 20) y = Number(v);
         i += 1;
       }
       if (Number.isFinite(x) && Number.isFinite(y)) {
-        pushFeature({ type: 'Point', coordinates: [x, y] }, `Point DXF ${idx + 1}`, layer, aci, tc);
+        pushFeature({ type: 'Point', coordinates: [x, y] }, `Point DXF ${idx + 1}`, layer, aci, tc, isPaper);
       }
       continue;
     }
 
     if (entity === 'LINE') {
       let x1 = NaN, y1 = NaN, x2 = NaN, y2 = NaN, layer = '0';
-      let aci: number | null = null, tc: number | null = null;
+      let aci: number | null = null, tc: number | null = null, isPaper = false;
       i += 1;
       while (i < pairs.length && pairs[i].code !== 0) {
         const c = pairs[i].code, v = pairs[i].val;
         if (c === 8) layer = v;
         else if (c === 62) aci = Number(v);
         else if (c === 420) tc = Number(v);
+        else if (c === 67) isPaper = Number(v) === 1;
         else if (c === 10) x1 = Number(v);
         else if (c === 20) y1 = Number(v);
         else if (c === 11) x2 = Number(v);
         else if (c === 21) y2 = Number(v);
         i += 1;
       }
-      if ([x1, y1, x2, y2].every(Number.isFinite)) {
-        pushFeature({ type: 'LineString', coordinates: [[x1, y1], [x2, y2]] }, `Ligne ${idx + 1}`, layer, aci, tc);
+      if ([x1, y1, x2, y2].every(Number.isFinite) && (Math.abs(x1 - x2) > 1e-9 || Math.abs(y1 - y2) > 1e-9)) {
+        pushFeature({ type: 'LineString', coordinates: [[x1, y1], [x2, y2]] }, `Ligne ${idx + 1}`, layer, aci, tc, isPaper);
       }
       continue;
     }
@@ -726,7 +755,7 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
     if (entity === 'LWPOLYLINE') {
       let layer = '0';
       let closed = false;
-      let aci: number | null = null, tc: number | null = null;
+      let aci: number | null = null, tc: number | null = null, isPaper = false;
       const verts: Array<{ x: number; y: number; bulge: number }> = [];
       let cur: { x: number; y: number; bulge: number } | null = null;
       i += 1;
@@ -735,6 +764,7 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
         if (c === 8) layer = v;
         else if (c === 62) aci = Number(v);
         else if (c === 420) tc = Number(v);
+        else if (c === 67) isPaper = Number(v) === 1;
         else if (c === 70) closed = (Number(v) & 1) === 1;
         else if (c === 10) {
           if (cur && Number.isFinite(cur.x) && Number.isFinite(cur.y)) verts.push(cur);
@@ -757,9 +787,9 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
           pts.push(...tessellateBulgeSegment([a.x, a.y], [b.x, b.y], a.bulge));
         }
         if (closed && verts.length >= 3) {
-          pushFeature({ type: 'Polygon', coordinates: [ensureClosedRing(pts)] }, `Contour ${idx + 1}`, layer, aci, tc);
+          pushFeature({ type: 'Polygon', coordinates: [ensureClosedRing(pts)] }, `Contour ${idx + 1}`, layer, aci, tc, isPaper);
         } else {
-          pushFeature({ type: 'LineString', coordinates: pts }, `Polyligne ${idx + 1}`, layer, aci, tc);
+          pushFeature({ type: 'LineString', coordinates: pts }, `Polyligne ${idx + 1}`, layer, aci, tc, isPaper);
         }
       }
       continue;
@@ -768,7 +798,7 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
     if (entity === 'POLYLINE') {
       let layer = '0';
       let closed = false;
-      let aci: number | null = null, tc: number | null = null;
+      let aci: number | null = null, tc: number | null = null, isPaper = false;
       const verts: Array<{ x: number; y: number; bulge: number }> = [];
       i += 1;
       while (i < pairs.length && pairs[i].code !== 0) {
@@ -776,6 +806,7 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
         if (c === 8) layer = v;
         else if (c === 62) aci = Number(v);
         else if (c === 420) tc = Number(v);
+        else if (c === 67) isPaper = Number(v) === 1;
         else if (c === 70) closed = (Number(v) & 1) === 1;
         i += 1;
       }
@@ -812,9 +843,9 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
           pts.push(...tessellateBulgeSegment([a.x, a.y], [b.x, b.y], a.bulge));
         }
         if (closed && verts.length >= 3) {
-          pushFeature({ type: 'Polygon', coordinates: [ensureClosedRing(pts)] }, `Contour ${idx + 1}`, layer, aci, tc);
+          pushFeature({ type: 'Polygon', coordinates: [ensureClosedRing(pts)] }, `Contour ${idx + 1}`, layer, aci, tc, isPaper);
         } else {
-          pushFeature({ type: 'LineString', coordinates: pts }, `Polyligne ${idx + 1}`, layer, aci, tc);
+          pushFeature({ type: 'LineString', coordinates: pts }, `Polyligne ${idx + 1}`, layer, aci, tc, isPaper);
         }
       }
       continue;
@@ -822,13 +853,14 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
 
     if (entity === 'CIRCLE') {
       let cx = NaN, cy = NaN, r = NaN, layer = '0';
-      let aci: number | null = null, tc: number | null = null;
+      let aci: number | null = null, tc: number | null = null, isPaper = false;
       i += 1;
       while (i < pairs.length && pairs[i].code !== 0) {
         const c = pairs[i].code, v = pairs[i].val;
         if (c === 8) layer = v;
         else if (c === 62) aci = Number(v);
         else if (c === 420) tc = Number(v);
+        else if (c === 67) isPaper = Number(v) === 1;
         else if (c === 10) cx = Number(v);
         else if (c === 20) cy = Number(v);
         else if (c === 40) r = Number(v);
@@ -837,7 +869,7 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
       if ([cx, cy, r].every(Number.isFinite) && r > 0) {
         const pts = sampleArcPoints(cx, cy, r, 0, 360, 36);
         if (pts.length >= 4) {
-          pushFeature({ type: 'LineString', coordinates: pts }, `Cercle ${idx + 1}`, layer, aci, tc);
+          pushFeature({ type: 'LineString', coordinates: pts }, `Cercle ${idx + 1}`, layer, aci, tc, isPaper);
         }
       }
       continue;
@@ -845,13 +877,14 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
 
     if (entity === 'ARC') {
       let cx = NaN, cy = NaN, r = NaN, startDeg = 0, endDeg = 360, layer = '0';
-      let aci: number | null = null, tc: number | null = null;
+      let aci: number | null = null, tc: number | null = null, isPaper = false;
       i += 1;
       while (i < pairs.length && pairs[i].code !== 0) {
         const c = pairs[i].code, v = pairs[i].val;
         if (c === 8) layer = v;
         else if (c === 62) aci = Number(v);
         else if (c === 420) tc = Number(v);
+        else if (c === 67) isPaper = Number(v) === 1;
         else if (c === 10) cx = Number(v);
         else if (c === 20) cy = Number(v);
         else if (c === 40) r = Number(v);
@@ -862,7 +895,7 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
       if ([cx, cy, r, startDeg, endDeg].every(Number.isFinite) && r > 0) {
         const pts = sampleArcPoints(cx, cy, r, startDeg, endDeg, 32);
         if (pts.length >= 2) {
-          pushFeature({ type: 'LineString', coordinates: pts }, `Arc ${idx + 1}`, layer, aci, tc);
+          pushFeature({ type: 'LineString', coordinates: pts }, `Arc ${idx + 1}`, layer, aci, tc, isPaper);
         }
       }
       continue;
@@ -870,13 +903,14 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
 
     if (entity === 'ELLIPSE') {
       let cx = NaN, cy = NaN, mx = NaN, my = NaN, ratio = 1, p0 = 0, p1 = Math.PI * 2, layer = '0';
-      let aci: number | null = null, tc: number | null = null;
+      let aci: number | null = null, tc: number | null = null, isPaper = false;
       i += 1;
       while (i < pairs.length && pairs[i].code !== 0) {
         const c = pairs[i].code, v = pairs[i].val;
         if (c === 8) layer = v;
         else if (c === 62) aci = Number(v);
         else if (c === 420) tc = Number(v);
+        else if (c === 67) isPaper = Number(v) === 1;
         else if (c === 10) cx = Number(v);
         else if (c === 20) cy = Number(v);
         else if (c === 11) mx = Number(v);
@@ -898,7 +932,7 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
           pts.push([cx + mx * Math.cos(t) + minX * Math.sin(t), cy + my * Math.cos(t) + minY * Math.sin(t)]);
         }
         if (pts.length >= 2) {
-          pushFeature({ type: 'LineString', coordinates: pts }, `Ellipse ${idx + 1}`, layer, aci, tc);
+          pushFeature({ type: 'LineString', coordinates: pts }, `Ellipse ${idx + 1}`, layer, aci, tc, isPaper);
         }
       }
       continue;
@@ -906,7 +940,7 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
 
     if (entity === 'SPLINE') {
       let layer = '0';
-      let aci: number | null = null, tc: number | null = null;
+      let aci: number | null = null, tc: number | null = null, isPaper = false;
       const fitPts: number[][] = [];
       const ctrlPts: number[][] = [];
       let fx = NaN, cx = NaN;
@@ -916,6 +950,7 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
         if (c === 8) layer = v;
         else if (c === 62) aci = Number(v);
         else if (c === 420) tc = Number(v);
+        else if (c === 67) isPaper = Number(v) === 1;
         else if (c === 11) fx = Number(v);
         else if (c === 21 && Number.isFinite(fx)) {
           const fy = Number(v);
@@ -931,14 +966,14 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
       }
       const pts = fitPts.length >= 2 ? fitPts : ctrlPts;
       if (pts.length >= 2) {
-        pushFeature({ type: 'LineString', coordinates: pts }, `Spline ${idx + 1}`, layer, aci, tc);
+        pushFeature({ type: 'LineString', coordinates: pts }, `Spline ${idx + 1}`, layer, aci, tc, isPaper);
       }
       continue;
     }
 
     if (entity === 'SOLID' || entity === 'TRACE' || entity === '3DFACE') {
       let layer = '0';
-      let aci: number | null = null, tc: number | null = null;
+      let aci: number | null = null, tc: number | null = null, isPaper = false;
       const coords: Array<[number, number]> = [
         [NaN, NaN],
         [NaN, NaN],
@@ -951,6 +986,7 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
         if (c === 8) layer = v;
         else if (c === 62) aci = Number(v);
         else if (c === 420) tc = Number(v);
+        else if (c === 67) isPaper = Number(v) === 1;
         else if (c === 10) coords[0][0] = Number(v);
         else if (c === 20) coords[0][1] = Number(v);
         else if (c === 11) coords[1][0] = Number(v);
@@ -963,13 +999,14 @@ function parseDxfText(dxfText: string): ParsedSigFeatureCollection {
       }
       const valid = coords.filter((pt) => Number.isFinite(pt[0]) && Number.isFinite(pt[1]));
       if (valid.length >= 3) {
-        pushFeature({ type: 'LineString', coordinates: ensureClosedRing(valid) }, `Face ${idx + 1}`, layer, aci, tc);
+        pushFeature({ type: 'LineString', coordinates: ensureClosedRing(valid) }, `Face ${idx + 1}`, layer, aci, tc, isPaper);
       }
       continue;
     }
 
     i += 1;
   }
+  const features = modelFeatures.length > 0 ? modelFeatures : paperFeatures;
   return { type: 'FeatureCollection', features };
 }
 
@@ -1677,10 +1714,29 @@ function applyCrsAndSenegalChecks(
     nativeCrs || (tabularHints?.detectedCoordFormat === 'UTM29N' ? 'EPSG:32629' : 'EPSG:4326');
   let crsSource: SigImportMeta['crsSource'] = nativeCrs ? 'native' : 'auto-detected';
   let swappedAxes = false;
+  let cadUnitScale = 1;
+  let cadUnitNote: string | null = null;
   let axisSwapSuggested = false;
   let axisSwapReason: string | null = null;
   let useCustomWkt: string | null = null;
   const isTabular = Boolean(tabularHints?.isTabular);
+  const isCadFormat = format === 'DWG' || format === 'DXF';
+
+  // Échantillonner jusqu'à 250 entités pour ne pas dépendre uniquement de features[0] (ex: bordure ou point à 0,0)
+  const sampleCoords: Array<[number, number]> = [];
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  const step = Math.max(1, Math.floor(rawCollection.features.length / 250));
+  for (let s = 0; s < rawCollection.features.length; s += step) {
+    const pt = getFirstCoord(rawCollection.features[s]?.geometry);
+    if (pt && Number.isFinite(pt[0]) && Number.isFinite(pt[1])) {
+      sampleCoords.push([pt[0], pt[1]]);
+      if (pt[0] < minX) minX = pt[0];
+      if (pt[0] > maxX) maxX = pt[0];
+      if (pt[1] < minY) minY = pt[1];
+      if (pt[1] > maxY) maxY = pt[1];
+    }
+  }
+  const hasRawBounds = Number.isFinite(minX) && Number.isFinite(maxX) && Number.isFinite(minY) && Number.isFinite(maxY);
 
   const isImpossibleDegrees = Boolean(first && (Math.abs(first[0]) > 180 || Math.abs(first[1]) > 90));
 
@@ -1705,7 +1761,53 @@ function applyCrsAndSenegalChecks(
       }
     }
 
-    if (!useCustomWkt) {
+    if (!useCustomWkt && isCadFormat && crsChoice === 'auto' && sampleCoords.length > 0) {
+      // Tester toutes les projections courantes du Sénégal (et échelles mm/cm courantes sur AutoCAD)
+      const cadCandidates: Array<{ crs: SigKnownCrs; swap: boolean; scale: number; label: string }> = [
+        { crs: 'EPSG:32628', swap: false, scale: 1, label: 'UTM 28N (m)' },
+        { crs: 'EPSG:32629', swap: false, scale: 1, label: 'UTM 29N (m)' },
+        { crs: 'EPSG:4326', swap: false, scale: 1, label: 'WGS 84' },
+        { crs: 'EPSG:3857', swap: false, scale: 1, label: 'Web Mercator' },
+        { crs: 'EPSG:32628', swap: true, scale: 1, label: 'UTM 28N inversé' },
+        { crs: 'EPSG:32629', swap: true, scale: 1, label: 'UTM 29N inversé' },
+        { crs: 'EPSG:4326', swap: true, scale: 1, label: 'WGS 84 inversé' },
+        { crs: 'EPSG:32628', swap: false, scale: 0.001, label: 'UTM 28N (millimètres convertis en mètres)' },
+        { crs: 'EPSG:32629', swap: false, scale: 0.001, label: 'UTM 29N (millimètres convertis en mètres)' },
+        { crs: 'EPSG:32628', swap: false, scale: 0.01, label: 'UTM 28N (centimètres convertis en mètres)' },
+        { crs: 'EPSG:32629', swap: false, scale: 0.01, label: 'UTM 29N (centimètres convertis en mètres)' },
+      ];
+      let bestMatch: { crs: SigKnownCrs; swap: boolean; scale: number; label: string; hits: number } | null = null;
+      for (const cand of cadCandidates) {
+        let hits = 0;
+        for (const [sx, sy] of sampleCoords) {
+          const px = (cand.swap ? sy : sx) * cand.scale;
+          const py = (cand.swap ? sx : sy) * cand.scale;
+          if (cand.crs === 'EPSG:4326') {
+            if (isInsideSenegal(px, py)) hits += 1;
+          } else {
+            const reproj = reprojectGeometry({ type: 'Point', coordinates: [px, py] }, cand.crs, 'EPSG:4326');
+            const c = reproj?.coordinates;
+            if (Array.isArray(c) && isInsideSenegal(c[0], c[1])) hits += 1;
+          }
+        }
+        if (hits > 0 && (!bestMatch || hits > bestMatch.hits)) {
+          bestMatch = { ...cand, hits };
+        }
+      }
+      if (bestMatch) {
+        detectedCrs = bestMatch.crs;
+        crsSource = 'auto-detected';
+        swappedAxes = bestMatch.swap && !manualSwapAxes;
+        cadUnitScale = bestMatch.scale;
+        if (bestMatch.scale !== 1) {
+          cadUnitNote = `Unités AutoCAD détectées et converties automatiquement : ${bestMatch.label}.`;
+        }
+      } else {
+        // Aucun SCR ne tombe au Sénégal : plan CAD local / non géoréférencé
+        detectedCrs = isImpossibleDegrees ? 'EPSG:32628' : 'EPSG:4326';
+        crsSource = 'auto-detected';
+      }
+    } else if (!useCustomWkt) {
       if (isWebMercatorSenegal) {
         detectedCrs = 'EPSG:3857';
         crsSource = 'auto-detected';
@@ -1787,6 +1889,9 @@ function applyCrsAndSenegalChecks(
         : 'Inversion automatique Latitude/Longitude détectée et corrigée (format Google Maps converti en [Lon, Lat]).'
     );
   }
+  if (cadUnitNote) {
+    warnings.push(cadUnitNote);
+  }
 
   const sourceProjForReproj = useCustomWkt || appliedCrs;
 
@@ -1794,6 +1899,9 @@ function applyCrsAndSenegalChecks(
     let geom = stripZCoords(f.geometry);
     if (swappedAxes) {
       geom = mapCoords(geom, (pt) => [pt[1], pt[0]]);
+    }
+    if (cadUnitScale !== 1) {
+      geom = mapCoords(geom, (pt) => [pt[0] * cadUnitScale, pt[1] * cadUnitScale]);
     }
     if (sourceProjForReproj !== 'EPSG:4326') {
       geom = reprojectGeometry(geom, sourceProjForReproj, 'EPSG:4326');
@@ -1817,8 +1925,14 @@ function applyCrsAndSenegalChecks(
   }
   const outsideSenegal = outOfBoundsCount > 0;
   if (outsideSenegal && !axisSwapSuggested) {
+    const rawRangeHint =
+      isCadFormat && hasRawBounds
+        ? ` (coordonnées brutes du fichier : X de ${Math.round(minX)} à ${Math.round(maxX)}, Y de ${Math.round(minY)} à ${Math.round(maxY)})`
+        : '';
     warnings.push(
-      `${outOfBoundsCount} entité(s) sur ${transformedFeatures.length} hors emprise du Sénégal (Lon -17.6 à -11.3, Lat 12.3 à 16.7). Vérifiez le système de coordonnées ou l'ordre des colonnes.`
+      isCadFormat
+        ? `${outOfBoundsCount} entité(s) sur ${transformedFeatures.length} hors emprise du Sénégal${rawRangeHint}. Ce plan DWG/DXF n'est pas géoréférencé en UTM 28N/29N du Sénégal (coordonnées locales).`
+        : `${outOfBoundsCount} entité(s) sur ${transformedFeatures.length} hors emprise du Sénégal (Lon -17.6 à -11.3, Lat 12.3 à 16.7). Vérifiez le système de coordonnées ou l'ordre des colonnes.`
     );
   }
 
@@ -2685,9 +2799,14 @@ export async function parseSigUpload(
 
   if (totalOutOfBounds > 0 && !primaryMeta?.axisSwapSuggested) {
     const isCad = processedLayers.some((l) => l.format === 'DXF' || l.format === 'DWG');
+    const cadRawWarning = isCad
+      ? processedLayers.flatMap((l) => l.warnings).find((w) => w.includes('coordonnées brutes du fichier'))
+      : null;
     allWarnings.unshift(
       isCad
-        ? `${totalOutOfBounds} entité(s) sur ${allFeatures.length} hors emprise du Sénégal (plan CAD en coordonnées locales ou SCR non géoréférencé - affiché en mode contour fidèle).`
+        ? cadRawWarning
+          ? `${totalOutOfBounds} entité(s) sur ${allFeatures.length} hors emprise du Sénégal - ${cadRawWarning.replace(/^.*?hors emprise du Sénégal\s*/i, '')}`
+          : `${totalOutOfBounds} entité(s) sur ${allFeatures.length} hors emprise du Sénégal (plan CAD en coordonnées locales ou SCR non géoréférencé - affiché en mode contour fidèle).`
         : `${totalOutOfBounds} entité(s) sur ${allFeatures.length} hors emprise du Sénégal (Lon -17.6 à -11.3, Lat 12.3 à 16.7). Vérifiez le système de coordonnées ou l'ordre des colonnes.`
     );
   }
