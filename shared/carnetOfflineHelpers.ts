@@ -195,22 +195,128 @@ export interface ActivityCursorPage<T> {
   totalCount: number;
 }
 
-export function encodeActivityCursor(timestampMs: number, id: number): string {
+export function getCarnetActivityKey(row: Record<string, any> | null | undefined): string {
+  const src = String(row?.source_type || row?.sourceType || row?.recordSource || 'item');
+  const id = row?.id ?? row?.source_id ?? row?.sourceId ?? '';
+  return `${src}:${id}`;
+}
+
+export function parseCarnetTimestampMs(raw: unknown): number {
+  if (raw == null || raw === '') return 0;
+  if (raw instanceof Date) {
+    const ms = raw.getTime();
+    return Number.isFinite(ms) ? ms : 0;
+  }
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? raw : 0;
+  }
+  const str = String(raw).trim();
+  if (!str) return 0;
+  const ms = new Date(str).getTime();
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+/**
+ * Horodatage chronologique canonique d'un prélèvement :
+ * privilégie toujours la date réelle du prélèvement (`hunting_date` / `huntingDate` / `date`),
+ * avec repli sur `created_at` / `createdAt`.
+ */
+export function getCarnetCanonicalTimestampMs(row: Record<string, any> | null | undefined): number {
+  const primary = parseCarnetTimestampMs(
+    row?.hunting_date ?? row?.huntingDate ?? row?.date
+  );
+  if (primary > 0) return primary;
+  return parseCarnetTimestampMs(row?.created_at ?? row?.createdAt);
+}
+
+/**
+ * Horodatage secondaire déterministe (création) pour départager deux prélèvements
+ * portant exactement la même date de chasse.
+ */
+export function getCarnetSecondaryTimestampMs(row: Record<string, any> | null | undefined): number {
+  const created = parseCarnetTimestampMs(row?.created_at ?? row?.createdAt);
+  if (created > 0) return created;
+  return getCarnetCanonicalTimestampMs(row);
+}
+
+export function getCarnetNumericId(row: Record<string, any> | null | undefined): number {
+  const raw = row?.numericId ?? row?.id ?? row?.source_id ?? row?.sourceId ?? 0;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : 0;
+}
+
+/**
+ * Comparateur canonique unique (Web, Desktop, APK, API Carnet, Tableau Admin) :
+ * 1. Date réelle du prélèvement (`hunting_date` / `date`) décroissante
+ * 2. Date de création (`created_at`) décroissante
+ * 3. Identifiant numérique (`id`) décroissant
+ * 4. Type de source décroissant (ordre total garanti)
+ */
+export function compareCarnetActivitiesDesc(
+  a: Record<string, any> | null | undefined,
+  b: Record<string, any> | null | undefined
+): number {
+  const diffPrimary = getCarnetCanonicalTimestampMs(b) - getCarnetCanonicalTimestampMs(a);
+  if (diffPrimary !== 0) return diffPrimary;
+
+  const diffSecondary = getCarnetSecondaryTimestampMs(b) - getCarnetSecondaryTimestampMs(a);
+  if (diffSecondary !== 0) return diffSecondary;
+
+  const diffId = getCarnetNumericId(b) - getCarnetNumericId(a);
+  if (diffId !== 0) return diffId;
+
+  const srcA = String(a?.source_type || a?.sourceType || a?.recordSource || '');
+  const srcB = String(b?.source_type || b?.sourceType || b?.recordSource || '');
+  if (srcA === srcB) return 0;
+  return srcB > srcA ? 1 : -1;
+}
+
+/**
+ * Trie canoniquement les prélèvements et attribue une numérotation dense sans trou ni doublon :
+ * `1` = plus ancien prélèvement, `N` = plus récent prélèvement.
+ */
+export function assignDenseSequenceNumbers<T extends Record<string, any>>(
+  rawItems: T[]
+): T[] {
+  const sorted = [...(Array.isArray(rawItems) ? rawItems : [])].sort(compareCarnetActivitiesDesc);
+  const totalCount = sorted.length;
+  return sorted.map((row, idx) => ({
+    ...row,
+    sequence_number: totalCount - idx,
+  })) as T[];
+}
+
+export function encodeActivityCursor(
+  timestampMs: number,
+  id: number,
+  secondaryTsMs?: number
+): string {
+  if (typeof secondaryTsMs === 'number' && Number.isFinite(secondaryTsMs)) {
+    return `${timestampMs}|${id}|${secondaryTsMs}`;
+  }
   return `${timestampMs}|${id}`;
 }
 
-export function parseActivityCursor(cursor?: string | null): { timestampMs: number; id: number } | null {
+export function parseActivityCursor(
+  cursor?: string | null
+): { timestampMs: number; id: number; secondaryTsMs?: number } | null {
   if (!cursor || typeof cursor !== 'string') return null;
   const parts = cursor.trim().split('|');
-  if (parts.length !== 2) return null;
+  if (parts.length !== 2 && parts.length !== 3) return null;
   const ts = Number(parts[0]);
   const id = Number(parts[1]);
   if (!Number.isFinite(ts) || !Number.isFinite(id)) return null;
+  if (parts.length === 3) {
+    const sec = Number(parts[2]);
+    if (!Number.isFinite(sec)) return null;
+    return { timestampMs: ts, id, secondaryTsMs: sec };
+  }
   return { timestampMs: ts, id };
 }
 
 /**
- * Trie par date décroissante puis id décroissant et applique une pagination par curseur stable.
+ * Trie canoniquement (hunting_date DESC, created_at DESC, id DESC) et applique une pagination par curseur stable
+ * avec numérotation dense 1..N sans trou.
  */
 export function applyCursorPagination<T extends Record<string, any>>(
   rawItems: T[],
@@ -218,64 +324,69 @@ export function applyCursorPagination<T extends Record<string, any>>(
   cursor?: string | null
 ): ActivityCursorPage<T> {
   const safeLimit = Math.max(1, Math.min(100, Math.floor(limit || 20)));
-  const getTs = (row: T) => {
-    const raw = row?.created_at ?? row?.createdAt ?? row?.hunting_date ?? row?.huntingDate ?? 0;
-    const ms = new Date(raw).getTime();
-    return Number.isFinite(ms) ? ms : 0;
-  };
-  const getId = (row: T) => {
-    const n = Number(row?.id);
-    return Number.isFinite(n) ? n : 0;
-  };
-
-  const sorted = [...(Array.isArray(rawItems) ? rawItems : [])].sort((a, b) => {
-    const diffTs = getTs(b) - getTs(a);
-    if (diffTs !== 0) return diffTs;
-    return getId(b) - getId(a);
-  });
-
-  const totalCount = sorted.length;
-  // Attribuer à chaque prélèvement son numéro chronologique réel et immuable (1 = tout premier abattage)
-  const numbered = sorted.map((row, idx) => ({
-    ...row,
-    sequence_number: totalCount - idx,
-  })) as T[];
+  const numbered = assignDenseSequenceNumbers(rawItems);
+  const totalCount = numbered.length;
 
   const parsedCursor = parseActivityCursor(cursor);
   const afterCursor = parsedCursor
     ? numbered.filter((row) => {
-        const ts = getTs(row);
-        const id = getId(row);
-        return ts < parsedCursor.timestampMs || (ts === parsedCursor.timestampMs && id < parsedCursor.id);
+        const ts = getCarnetCanonicalTimestampMs(row);
+        const id = getCarnetNumericId(row);
+        if (ts !== parsedCursor.timestampMs) return ts < parsedCursor.timestampMs;
+        if (parsedCursor.secondaryTsMs !== undefined) {
+          const sec = getCarnetSecondaryTimestampMs(row);
+          if (sec !== parsedCursor.secondaryTsMs) return sec < parsedCursor.secondaryTsMs;
+        }
+        return id < parsedCursor.id;
       })
     : numbered;
 
   const hasMore = afterCursor.length > safeLimit;
   const items = afterCursor.slice(0, safeLimit);
   const last = items.length > 0 ? items[items.length - 1] : null;
-  const nextCursor = hasMore && last ? encodeActivityCursor(getTs(last), getId(last)) : null;
+  const nextCursor =
+    hasMore && last
+      ? encodeActivityCursor(
+          getCarnetCanonicalTimestampMs(last),
+          getCarnetNumericId(last),
+          getCarnetSecondaryTimestampMs(last)
+        )
+      : null;
 
   return { items, nextCursor, hasMore, totalCount };
 }
 
+export interface MergeDeltaActivityOptions {
+  /** Clés actives renvoyées par le serveur (`${source_type}:${id}`) : toute clé absente est purgée. */
+  liveKeys?: string[] | null;
+  /** Table d'override des `sequence_number` denses (1..N) calculés côté serveur. */
+  sequenceOverrides?: Record<string, number> | null;
+  /** Si true (liste complète chargée sans pagination restante), réattribue une numérotation dense 1..N. */
+  renumberAll?: boolean;
+}
+
 /**
- * Fusionne une liste d'activités existante avec des deltas ou une nouvelle page curseur, sans doublon.
+ * Fusionne une liste d'activités existante avec des deltas ou une nouvelle page curseur,
+ * sans doublon, en purgeant les entrées supprimées/converties et en préservant une numérotation continue.
  */
 export function mergeDeltaActivityLists<T extends Record<string, any>>(
   existing: T[],
-  incoming: T[]
+  incoming: T[],
+  options?: MergeDeltaActivityOptions
 ): T[] {
   const byKey = new Map<string, T>();
-  const makeKey = (row: T) => {
-    const src = String(row?.source_type || row?.sourceType || 'item');
-    const id = row?.id ?? row?.source_id ?? '';
-    return `${src}:${id}`;
-  };
+  const liveSet =
+    Array.isArray(options?.liveKeys) ? new Set(options.liveKeys) : null;
+  const overrides = options?.sequenceOverrides || null;
+
   for (const item of existing || []) {
-    byKey.set(makeKey(item), item);
+    const key = getCarnetActivityKey(item);
+    if (liveSet && !liveSet.has(key)) continue;
+    byKey.set(key, item);
   }
   for (const item of incoming || []) {
-    const key = makeKey(item);
+    const key = getCarnetActivityKey(item);
+    if (liveSet && !liveSet.has(key)) continue;
     const prev = byKey.get(key);
     if (prev && item && prev.sequence_number != null && item.sequence_number == null) {
       byKey.set(key, { ...item, sequence_number: prev.sequence_number });
@@ -283,12 +394,29 @@ export function mergeDeltaActivityLists<T extends Record<string, any>>(
       byKey.set(key, item);
     }
   }
-  return Array.from(byKey.values()).sort((a, b) => {
-    const ta = new Date(a?.created_at ?? a?.createdAt ?? a?.hunting_date ?? 0).getTime() || 0;
-    const tb = new Date(b?.created_at ?? b?.createdAt ?? b?.hunting_date ?? 0).getTime() || 0;
-    if (tb !== ta) return tb - ta;
-    return (Number(b?.id) || 0) - (Number(a?.id) || 0);
-  });
+
+  const merged = Array.from(byKey.values()).sort(compareCarnetActivitiesDesc);
+
+  if (options?.renumberAll) {
+    const total = merged.length;
+    return merged.map((item, idx) => ({
+      ...item,
+      sequence_number: total - idx,
+    })) as T[];
+  }
+
+  if (overrides) {
+    return merged.map((item) => {
+      const key = getCarnetActivityKey(item);
+      const nextSeq = overrides[key];
+      if (typeof nextSeq === 'number' && nextSeq > 0) {
+        return { ...item, sequence_number: nextSeq };
+      }
+      return item;
+    }) as T[];
+  }
+
+  return merged;
 }
 
 /**

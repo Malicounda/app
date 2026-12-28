@@ -295,7 +295,7 @@ router.post('/:declarationId/review', async (req, res) => {
             ${declaration.sexe}, ${declaration.quantity || 1}, ${declaration.location},
             ${declaration.lat}, ${declaration.lon}, ${declaration.created_at},
             ${declaration.photo_data}, ${declaration.photo_mime}, ${declaration.photo_name},
-            'guide_declaration', ${declarationId}, NOW()
+            'guide_declaration', ${declarationId}, COALESCE(${declaration.created_at}, NOW())
           )
         `);
 

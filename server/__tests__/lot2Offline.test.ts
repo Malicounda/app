@@ -64,6 +64,9 @@ const {
   selectLruEvictions,
   mergeActivitiesWithOutbox,
   applyCursorPagination,
+  assignDenseSequenceNumbers,
+  compareCarnetActivitiesDesc,
+  getCarnetActivityKey,
   mergeDeltaActivityLists,
   resolveHarvestQuantity,
 } = await import('../../shared/carnetOfflineHelpers.js');
@@ -356,6 +359,45 @@ describe('Lot 2 - Étape 3 : Ouverture instantanée, bootstrap/sync ETag 304, cu
     ]);
     expect(merged).toHaveLength(3);
     expect(merged.find((m) => m.id === 2)?.status).toBe('approved');
+  });
+
+  test('Numérotation continue sans trou après suppression, modification de date ou validation tardive d’une déclaration rejetée', () => {
+    // Cas réel : déclaration du 24/12/2026 rejetée puis validée plus tard le 28/12/2026 (created_at > hunting_date)
+    const initial = [
+      { id: 101, source_type: 'guide_declaration', hunting_date: '2026-12-23T09:00:00Z', created_at: '2026-12-23T09:00:00Z' },
+      { id: 102, source_type: 'guide_declaration', hunting_date: '2026-12-24T08:00:00Z', created_at: '2026-12-24T08:00:00Z' },
+      { id: 103, source_type: 'guide_declaration', hunting_date: '2026-12-24T10:00:00Z', created_at: '2026-12-28T15:00:00Z' }, // validée tardivement
+      { id: 104, source_type: 'guide_declaration', hunting_date: '2026-12-24T14:00:00Z', created_at: '2026-12-24T14:00:00Z' },
+      { id: 105, source_type: 'direct_declaration', hunting_date: '2026-12-25T11:00:00Z', created_at: '2026-12-25T11:00:00Z' },
+    ];
+
+    const ordered = assignDenseSequenceNumbers(initial);
+    // L'ordre doit suivre strictement hunting_date DESC (et non sauter à 5 pour l'item 103 validé le 28/12)
+    expect(ordered.map((r) => r.id)).toEqual([105, 104, 103, 102, 101]);
+    expect(ordered.map((r) => r.sequence_number)).toEqual([5, 4, 3, 2, 1]);
+
+    // Parité stricte entre tableau Admin (compareCarnetActivitiesDesc) et Carnet mobile (applyCursorPagination)
+    const adminSorted = [...initial].sort(compareCarnetActivitiesDesc);
+    const carnetPage = applyCursorPagination(initial, 20, null);
+    expect(adminSorted.map((r) => r.id)).toEqual(carnetPage.items.map((r) => r.id));
+
+    // Suppression de la déclaration #3 (id 103) -> réorganisation dense 4..1 sans trou
+    const afterDelete = initial.filter((r) => r.id !== 103);
+    const reordered = assignDenseSequenceNumbers(afterDelete);
+    expect(reordered.map((r) => r.id)).toEqual([105, 104, 102, 101]);
+    expect(reordered.map((r) => r.sequence_number)).toEqual([4, 3, 2, 1]);
+
+    // Fusion delta avec liveKeys + sequenceOverrides : purge la ligne supprimée (103) et réaligne les numéros en cache
+    const overrides: Record<string, number> = {};
+    for (const row of reordered) {
+      overrides[getCarnetActivityKey(row)] = row.sequence_number;
+    }
+    const syncedCache = mergeDeltaActivityLists(ordered, [], {
+      liveKeys: reordered.map((r) => getCarnetActivityKey(r)),
+      sequenceOverrides: overrides,
+    });
+    expect(syncedCache.map((r) => r.id)).toEqual([105, 104, 102, 101]);
+    expect(syncedCache.map((r) => r.sequence_number)).toEqual([4, 3, 2, 1]);
   });
 
   test('GET /api/carnet/bootstrap renvoie un payload léger + ETag et supporte 304 Not Modified', async () => {

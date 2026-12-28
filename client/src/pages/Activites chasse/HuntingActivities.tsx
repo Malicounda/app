@@ -14,7 +14,11 @@ import { AuthenticatedImage } from '@/components/carnet/AuthenticatedImage';
 import { CarnetHarvestStatusBadge, CarnetSyncBanner } from '@/components/carnet/CarnetSyncBanner';
 import CitesMobileScrollArea from '@/pages/Cites/CitesMobileScrollArea';
 import { apiRequest } from '@/lib/api';
-import { mergeActivitiesWithOutbox, mergeDeltaActivityLists } from '../../../../shared/carnetOfflineHelpers';
+import {
+  assignDenseSequenceNumbers,
+  compareCarnetActivitiesDesc,
+  mergeActivitiesWithOutbox,
+} from '../../../../shared/carnetOfflineHelpers';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { format, isValid, parseISO } from 'date-fns';
 import { Camera, Eye, Feather, FileText, X, ZoomIn } from 'lucide-react';
@@ -290,7 +294,7 @@ export default function HuntingActivities() {
     return '';
   };
 
-  // Récupérer les activités de chasse unifiées (lecture instantanée depuis snapshot local + delta / fallback)
+  // Récupérer les activités de chasse unifiées (secours uniquement tant que le snapshot local n'est pas hydraté)
   const { data: unifiedActivities = [] } = useQuery({
     queryKey: ['/api/hunting-activities', endpointPath, queryId],
     queryFn: async () => {
@@ -299,25 +303,30 @@ export default function HuntingActivities() {
       const data = Array.isArray(response) ? response : (response as any)?.data || [];
       return data as UnifiedActivity[];
     },
-    enabled: !!queryId,
+    enabled: !!queryId && !carnetOffline.snapshot,
     // Lecture locale instantanée via IndexedDB (carnetOffline) ; éviter un refetch bloquant à chaque ouverture d'onglet
     refetchOnMount: false,
     refetchOnWindowFocus: false,
     refetchOnReconnect: true,
     staleTime: 120_000,
     // Événementiel via Socket.IO ('carnet:updated') ; fallback lent 120s uniquement si WebSocket coupée
-    refetchInterval: !!queryId && !socketConnected ? SLOW_POLLING_FALLBACK_MS : false,
+    refetchInterval: !!queryId && !carnetOffline.snapshot && !socketConnected ? SLOW_POLLING_FALLBACK_MS : false,
     refetchIntervalInBackground: false,
   });
 
-  // Fusion instantanée sans spinner : snapshot carnet_cache + delta query + outbox locale
+  // Source de vérité unique sans résurrection d'éléments supprimés : snapshot carnet_cache (ou secours) + outbox locale
   const consolidatedRawActivities = useMemo(() => {
-    const serverActivitiesMerged = mergeDeltaActivityLists(
-      (carnetOffline.snapshot?.activities as UnifiedActivity[]) || [],
-      Array.isArray(unifiedActivities) ? unifiedActivities : []
-    );
-    return mergeActivitiesWithOutbox(serverActivitiesMerged, carnetOffline.outboxItems);
-  }, [carnetOffline.snapshot?.activities, unifiedActivities, carnetOffline.outboxItems]);
+    const rawServer =
+      carnetOffline.snapshot && Array.isArray(carnetOffline.snapshot.activities)
+        ? (carnetOffline.snapshot.activities as UnifiedActivity[])
+        : Array.isArray(unifiedActivities)
+          ? unifiedActivities
+          : [];
+    const normalizedServer = carnetOffline.hasMore
+      ? [...rawServer].sort(compareCarnetActivitiesDesc)
+      : assignDenseSequenceNumbers(rawServer);
+    return mergeActivitiesWithOutbox(normalizedServer, carnetOffline.outboxItems);
+  }, [carnetOffline.snapshot, carnetOffline.hasMore, unifiedActivities, carnetOffline.outboxItems]);
 
   // Convertir les activités unifiées au format attendu par l'interface
   const activities: HuntingActivity[] = useMemo(() => consolidatedRawActivities.map((activity: any) => {
@@ -366,7 +375,10 @@ export default function HuntingActivities() {
 
     return {
       id: `${activity.source_type}-${activity.id}`,
+      numericId: Number(activity.id) || 0,
       date: activity.hunting_date || activity.created_at,
+      hunting_date: activity.hunting_date || activity.created_at || null,
+      createdAt: activity.created_at || activity.createdAt || activity.hunting_date || null,
       zone: zoneDisplay,
       region: cleanRegion,
       departement: cleanDepartement,
@@ -428,15 +440,7 @@ export default function HuntingActivities() {
     }));
   };
 
-  // Utils de date sûrs
-  const safeParse = (dateStr: string) => {
-    const d = parseISO(dateStr);
-    return isValid(d) ? d : new Date(NaN);
-  };
-  const safeTime = (dateStr: string) => {
-    const d = parseISO(dateStr);
-    return isValid(d) ? d.getTime() : 0;
-  };
+  // Utilitaire de formatage de date sûr
   const safeFormatDate = (dateStr: string, fmt = 'dd/MM/yyyy') => {
     const d = parseISO(dateStr);
     return isValid(d) ? format(d, fmt) : '-';
@@ -458,27 +462,37 @@ export default function HuntingActivities() {
         const aOpt = a.isOptimistic ? 1 : 0;
         const bOpt = b.isOptimistic ? 1 : 0;
         if (aOpt !== bOpt) return bOpt - aOpt;
-        const tb = safeTime(b.date) || new Date(b.date).getTime() || 0;
-        const ta = safeTime(a.date) || new Date(a.date).getTime() || 0;
-        return tb - ta;
+        return compareCarnetActivitiesDesc(a, b);
       });
   }, [filteredActivities]);
 
-  // Nombre total chronologique réel (serveur + prélèvements locaux en attente) pour conserver l'ordre d'abattage même avec la pagination curseur
-  const totalChronoHarvestCount = useMemo(() => {
-    const optimisticCount = sortedActivities.filter((a: any) => a?.isOptimistic).length;
-    const serverTotal = Math.max(
-      carnetOffline.totalActivitiesCount || 0,
-      activities.filter((a: any) => !a?.isOptimistic).length
-    );
-    return Math.max(sortedActivities.length, serverTotal + optimisticCount);
-  }, [sortedActivities, activities, carnetOffline.totalActivitiesCount]);
+  // Nombre total chronologique réel (serveur + prélèvements locaux en attente) pour conserver une numérotation continue 1..N sans trou
+  const serverChronoCount = useMemo(() => {
+    const serverLoaded = activities.filter((a: any) => !a?.isOptimistic).length;
+    return carnetOffline.hasMore
+      ? Math.max(carnetOffline.totalActivitiesCount || 0, serverLoaded)
+      : serverLoaded;
+  }, [activities, carnetOffline.hasMore, carnetOffline.totalActivitiesCount]);
+
+  const optimisticVisibleCount = useMemo(
+    () => sortedActivities.filter((a: any) => a?.isOptimistic).length,
+    [sortedActivities]
+  );
+
+  const totalChronoHarvestCount = Math.max(
+    sortedActivities.length,
+    serverChronoCount + optimisticVisibleCount
+  );
 
   const getActivityChronoNumber = (activity: any, index: number): number => {
+    if (activity?.isOptimistic) {
+      return Math.max(1, serverChronoCount + (optimisticVisibleCount - index));
+    }
     if (typeof activity?.sequenceNumber === 'number' && activity.sequenceNumber > 0) {
       return activity.sequenceNumber;
     }
-    return Math.max(1, totalChronoHarvestCount - index);
+    const serverIndex = Math.max(0, index - optimisticVisibleCount);
+    return Math.max(1, serverChronoCount - serverIndex);
   };
 
   // Fonction pour réinitialiser les filtres

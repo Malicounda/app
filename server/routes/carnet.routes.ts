@@ -4,7 +4,12 @@ import { db } from '../db.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { checkDomain } from './middlewares/domain.middleware.js';
 import { sendCachedJson } from '../lib/httpMediaCache.js';
-import { applyCursorPagination } from '../../shared/carnetOfflineHelpers.js';
+import {
+  applyCursorPagination,
+  assignDenseSequenceNumbers,
+  getCarnetActivityKey,
+  parseCarnetTimestampMs,
+} from '../../shared/carnetOfflineHelpers.js';
 
 const router = Router();
 router.use(isAuthenticated, checkDomain('CHASSE'));
@@ -498,7 +503,11 @@ router.get('/bootstrap', async (req, res) => {
       taxes,
       speciesVersion: speciesResult.version,
       permitCategoriesCount: permitCategories.length,
-      activities: page.items.map((a) => `${a.source_type}-${a.id}:${a.status}:${a.activity_number || ''}`),
+      totalActivitiesCount: page.totalCount,
+      activities: page.items.map(
+        (a) =>
+          `${a.source_type}-${a.id}:${a.status}:${a.hunting_date || ''}:${a.species_name || ''}:${a.quantity || 1}:${a.photo_version || ''}:${a.sequence_number || 0}:${a.activity_number || ''}`
+      ),
       nextCursor: page.nextCursor,
     });
 
@@ -568,7 +577,12 @@ router.get('/sync', async (req, res) => {
         },
         {
           etagPrefix: `carnet-page-${ctx.userId}`,
-          seed: JSON.stringify(page.items.map((a) => `${a.id}:${a.status}`)),
+          seed: JSON.stringify(
+            page.items.map(
+              (a) =>
+                `${a.source_type}-${a.id}:${a.status}:${a.sequence_number || 0}:${a.hunting_date || ''}:${a.photo_version || ''}`
+            )
+          ),
         }
       );
     }
@@ -592,11 +606,11 @@ router.get('/sync', async (req, res) => {
         ? Number(rawKnownCount.trim())
         : null;
 
-    const [deltaRaw, deltaTaxes, speciesMetaRows, permitMetaRows, liveCountRows] = await Promise.all([
+    const [allActivitiesRaw, deltaTaxes, speciesMetaRows, permitMetaRows] = await Promise.all([
       ctx.role === 'hunting-guide' && ctx.guideId
-        ? loadGuideActivitiesRaw(ctx.guideId, ctx.userId, sinceDate)
+        ? loadGuideActivitiesRaw(ctx.guideId, ctx.userId)
         : ctx.hunterId
-        ? loadHunterActivitiesRaw(ctx.hunterId, sinceDate)
+        ? loadHunterActivitiesRaw(ctx.hunterId)
         : Promise.resolve([]),
       loadTaxesForHunters(targetHunterIds, sinceDate),
       db.execute(sql`SELECT MAX(updated_at) AS max_ts, COUNT(*) FILTER (WHERE chassable = true)::int AS cnt FROM especes`),
@@ -606,24 +620,10 @@ router.get('/sync', async (req, res) => {
             FROM permits WHERE hunter_id IN (${sql.join(targetHunterIds.map((id) => sql`${id}`), sql`, `)})
           `)
         : Promise.resolve([]),
-      ctx.role === 'hunting-guide' && ctx.guideId
-        ? db.execute(sql`
-            SELECT COUNT(*)::int AS cnt
-            FROM declaration_especes de
-            WHERE de.guide_id = ${ctx.guideId}
-               OR (de.guide_id IS NOT NULL AND de.user_id = ${ctx.userId})
-          `)
-        : ctx.hunterId
-        ? db.execute(sql`
-            SELECT (
-              (SELECT COUNT(*)::int FROM hunting_activities WHERE hunter_id = ${ctx.hunterId}) +
-              (SELECT COUNT(*)::int FROM declaration_especes WHERE hunter_id = ${ctx.hunterId} AND (status IS NULL OR status = 'pending'))
-            ) AS cnt
-          `)
-        : Promise.resolve([{ cnt: 0 }]),
     ]);
 
-    const liveActivitiesCount = Number(extractRows(liveCountRows)[0]?.cnt ?? 0);
+    const fullOrdered = assignDenseSequenceNumbers(allActivitiesRaw);
+    const liveActivitiesCount = fullOrdered.length;
     if (knownCount !== null && liveActivitiesCount !== knownCount) {
       return sendCachedJson(
         req,
@@ -652,16 +652,40 @@ router.get('/sync', async (req, res) => {
     const permitsChanged =
       !sinceDate || (permitMeta.max_ts && new Date(permitMeta.max_ts).getTime() > sinceDate.getTime());
 
-    const changed = deltaRaw.length > 0 || deltaTaxes.length > 0 || Boolean(speciesChanged) || Boolean(permitsChanged);
+    const page = applyCursorPagination(allActivitiesRaw, limit, null);
+    const liveActivityKeys = fullOrdered.map((a) => getCarnetActivityKey(a));
+    const sequenceOverrides: Record<string, number> = {};
+    for (const item of fullOrdered) {
+      if (typeof item.sequence_number === 'number' && item.sequence_number > 0) {
+        sequenceOverrides[getCarnetActivityKey(item)] = item.sequence_number;
+      }
+    }
 
     const seed = JSON.stringify({
-      since: sinceDate ? sinceDate.toISOString() : null,
       cnt: liveActivitiesCount,
-      actIds: deltaRaw.map((a) => `${a.source_type}-${a.id}:${a.status}:${a.activity_number || ''}`),
+      actState: fullOrdered.map(
+        (a) =>
+          `${a.source_type}-${a.id}:${a.status}:${a.hunting_date || ''}:${a.species_name || ''}:${a.quantity || 1}:${a.photo_version || ''}:${a.sequence_number || 0}:${a.activity_number || ''}`
+      ),
       taxIds: deltaTaxes.map((t) => t.id),
       sp: `${speciesMeta.max_ts || ''}:${speciesMeta.cnt || 0}`,
       pm: `${permitMeta.max_ts || ''}:${permitMeta.cnt || 0}`,
     });
+
+    const hasIfNoneMatch = Boolean(req.headers['if-none-match']);
+    const hasRecentActivity =
+      !sinceDate ||
+      fullOrdered.some(
+        (a) =>
+          parseCarnetTimestampMs(a.created_at) > sinceDate.getTime() ||
+          parseCarnetTimestampMs(a.hunting_date) > sinceDate.getTime()
+      );
+    const changed =
+      hasIfNoneMatch ||
+      hasRecentActivity ||
+      deltaTaxes.length > 0 ||
+      Boolean(speciesChanged) ||
+      Boolean(permitsChanged);
 
     if (!changed) {
       return sendCachedJson(
@@ -671,7 +695,10 @@ router.get('/sync', async (req, res) => {
           changed: false,
           serverTime: new Date().toISOString(),
           activitiesCount: liveActivitiesCount,
+          totalActivitiesCount: liveActivitiesCount,
           deltaActivities: [],
+          liveActivityKeys,
+          sequenceOverrides,
           hasMore: false,
           nextCursor: null,
         },
@@ -679,7 +706,6 @@ router.get('/sync', async (req, res) => {
       );
     }
 
-    const page = applyCursorPagination(deltaRaw, limit, null);
     const [permits, speciesRes] = await Promise.all([
       permitsChanged ? loadPermitsForHunters(targetHunterIds) : Promise.resolve(undefined),
       speciesChanged ? loadLiteSpecies() : Promise.resolve(undefined),
@@ -692,7 +718,10 @@ router.get('/sync', async (req, res) => {
         changed: true,
         serverTime: new Date().toISOString(),
         activitiesCount: liveActivitiesCount,
+        totalActivitiesCount: liveActivitiesCount,
         deltaActivities: page.items,
+        liveActivityKeys,
+        sequenceOverrides,
         nextCursor: page.nextCursor,
         hasMore: page.hasMore,
         ...(deltaTaxes.length > 0 ? { deltaTaxes } : {}),

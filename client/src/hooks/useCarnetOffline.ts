@@ -12,6 +12,7 @@ import {
 } from '@/lib/carnetOfflineDb';
 import {
   CARNET_OFFLINE_TTL_MS,
+  assignDenseSequenceNumbers,
   mergeActivitiesWithOutbox,
   mergeDeltaActivityLists,
   type HarvestOutboxItem,
@@ -131,17 +132,41 @@ export function useCarnetOffline() {
             setSnapshot(refreshed);
             return;
           } else if (res.data && res.data.changed) {
+            const liveKeys = Array.isArray(res.data.liveActivityKeys)
+              ? res.data.liveActivityKeys
+              : null;
+            const sequenceOverrides =
+              res.data.sequenceOverrides && typeof res.data.sequenceOverrides === 'object'
+                ? res.data.sequenceOverrides
+                : null;
+            const serverTotal =
+              typeof res.data.totalActivitiesCount === 'number'
+                ? res.data.totalActivitiesCount
+                : typeof res.data.activitiesCount === 'number'
+                  ? res.data.activitiesCount
+                  : currentSnap.totalActivitiesCount;
             const mergedActivities = mergeDeltaActivityLists(
               currentSnap.activities || [],
-              Array.isArray(res.data.deltaActivities) ? res.data.deltaActivities : []
+              Array.isArray(res.data.deltaActivities) ? res.data.deltaActivities : [],
+              {
+                liveKeys,
+                sequenceOverrides,
+                renumberAll:
+                  typeof serverTotal === 'number' &&
+                  serverTotal > 0 &&
+                  !Boolean(res.data.hasMore) &&
+                  (!liveKeys || liveKeys.length <= Math.max(20, (currentSnap.activities || []).length)),
+              }
             );
+            const nextTotal =
+              typeof serverTotal === 'number' ? serverTotal : mergedActivities.length;
+            const nextHasMore = mergedActivities.length < nextTotal;
             const updatedSnap = await saveCarnetSnapshot({
               ...currentSnap,
               activities: mergedActivities,
-              totalActivitiesCount:
-                typeof res.data.activitiesCount === 'number'
-                  ? res.data.activitiesCount
-                  : currentSnap.totalActivitiesCount,
+              totalActivitiesCount: nextTotal,
+              hasMore: nextHasMore,
+              nextCursor: nextHasMore ? (currentSnap.nextCursor ?? res.data.nextCursor ?? null) : null,
               permits: Array.isArray(res.data.permits) ? res.data.permits : currentSnap.permits,
               species: Array.isArray(res.data.species) ? res.data.species : currentSnap.species,
               speciesVersion: res.data.speciesVersion || currentSnap.speciesVersion,
@@ -224,7 +249,8 @@ export function useCarnetOffline() {
       if (res.data) {
         const merged = mergeDeltaActivityLists(
           snapshot.activities || [],
-          Array.isArray(res.data.deltaActivities) ? res.data.deltaActivities : []
+          Array.isArray(res.data.deltaActivities) ? res.data.deltaActivities : [],
+          { renumberAll: !Boolean(res.data.hasMore) }
         );
         const updated = await saveCarnetSnapshot({
           ...snapshot,
@@ -274,7 +300,8 @@ export function useCarnetOffline() {
       const forceFull =
         detail?.action === 'deleted' ||
         detail?.action === 'updated' ||
-        detail?.action === 'approved';
+        detail?.action === 'approved' ||
+        detail?.action === 'rejected';
       void refreshCarnet(forceFull);
     };
     const onManualRefresh = () => {
@@ -294,10 +321,13 @@ export function useCarnetOffline() {
     };
   }, [userId, isCarnetRole, reloadLocalState, refreshCarnet]);
 
-  const mergedActivities = useMemo(
-    () => mergeActivitiesWithOutbox(snapshot?.activities || [], outboxItems),
-    [snapshot?.activities, outboxItems]
-  );
+  const mergedActivities = useMemo(() => {
+    const rawServer = snapshot?.activities || [];
+    const normalized = snapshot?.hasMore
+      ? rawServer
+      : assignDenseSequenceNumbers(rawServer);
+    return mergeActivitiesWithOutbox(normalized, outboxItems);
+  }, [snapshot?.activities, snapshot?.hasMore, outboxItems]);
 
   const pendingItems = useMemo(
     () => outboxItems.filter((i) => i.status !== 'synced'),

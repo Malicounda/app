@@ -176,7 +176,7 @@ export async function autoApproveExpiredGuideDeclarations(app?: any): Promise<nu
           ${decl.lat}, ${decl.lon},
           ${decl.region ?? null}, ${decl.departement ?? null}, ${decl.arrondissement ?? null}, ${decl.commune ?? null},
           ${decl.created_at}, ${decl.photo_data}, ${decl.photo_mime}, ${decl.photo_name},
-          'guide_declaration', ${declId}, ${decl.domain_id ?? null}, NOW()
+          'guide_declaration', ${declId}, ${decl.domain_id ?? null}, COALESCE(${decl.created_at}, NOW())
         )
       `);
     }

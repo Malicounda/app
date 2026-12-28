@@ -10,7 +10,11 @@ import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
 import { emitCarnetUpdated } from '../lib/socketEvents.js';
 import { generateUniqueActivityNumber } from '../lib/activityNumber.js';
-import { applyCursorPagination } from '../../shared/carnetOfflineHelpers.js';
+import {
+  applyCursorPagination,
+  assignDenseSequenceNumbers,
+  compareCarnetActivitiesDesc,
+} from '../../shared/carnetOfflineHelpers.js';
 import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
 
 const router = Router();
@@ -529,20 +533,10 @@ router.get('/admin/prelevements', async (req, res) => {
           amodieeZoneName: row.amodiee_zone_name || null,
         };
       })
-      .sort((a, b) => new Date(b.huntingDate || 0).getTime() - new Date(a.huntingDate || 0).getTime());
+      .sort(compareCarnetActivitiesDesc);
 
-    // Calcul des numéros chronologiques exacts (1 = plus ancien prélèvement),
-    // alignés sur applyCursorPagination (created_at DESC, id DESC) côté mobile Chasseur et Guide
-    const getSortTs = (item: any) => {
-      const ms = new Date(item.createdAt || item.huntingDate || 0).getTime();
-      return Number.isFinite(ms) ? ms : 0;
-    };
-    const sortDesc = (a: any, b: any) => {
-      const diffTs = getSortTs(b) - getSortTs(a);
-      if (diffTs !== 0) return diffTs;
-      return Number(b.id || 0) - Number(a.id || 0);
-    };
-
+    // Calcul des numéros chronologiques exacts et denses (1 = plus ancien prélèvement, sans trou),
+    // alignés sur le comparateur canonique partagé (hunting_date DESC, created_at DESC, id DESC)
     const hunterSeqMap = new Map<string, number>();
     const itemsByHunter = new Map<number, typeof merged>();
     for (const item of merged) {
@@ -552,7 +546,7 @@ router.get('/admin/prelevements', async (req, res) => {
       itemsByHunter.set(item.hunterId, list);
     }
     itemsByHunter.forEach((list) => {
-      const sorted = [...list].sort(sortDesc);
+      const sorted = [...list].sort(compareCarnetActivitiesDesc);
       const total = sorted.length;
       sorted.forEach((item, idx) => {
         hunterSeqMap.set(`${item.recordSource}-${item.id}`, total - idx);
@@ -568,7 +562,7 @@ router.get('/admin/prelevements', async (req, res) => {
       itemsByGuide.set(item.guideId, list);
     }
     itemsByGuide.forEach((list) => {
-      const sorted = [...list].sort(sortDesc);
+      const sorted = [...list].sort(compareCarnetActivitiesDesc);
       const total = sorted.length;
       sorted.forEach((item, idx) => {
         guideSeqMap.set(`${item.recordSource}-${item.id}`, total - idx);
@@ -914,7 +908,7 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
                 ${decl.lat}, ${decl.lon},
                 ${decl.region || null}, ${decl.departement || null}, ${decl.arrondissement || null}, ${decl.commune || null},
                 ${decl.created_at}, ${decl.photo_data}, ${decl.photo_mime}, ${decl.photo_name},
-                'guide_declaration', ${recordId}, NOW()
+                'guide_declaration', ${recordId}, COALESCE(${decl.created_at}, NOW())
               )
             `);
           }
@@ -1020,7 +1014,7 @@ router.post('/admin/prelevements/declaration/:id/validate', async (req, res) => 
         ${decl.lat}, ${decl.lon},
         ${decl.region || null}, ${decl.departement || null}, ${decl.arrondissement || null}, ${decl.commune || null},
         ${decl.created_at}, ${decl.photo_data}, ${decl.photo_mime}, ${decl.photo_name},
-        'guide_declaration', ${declarationId}, NOW()
+        'guide_declaration', ${declarationId}, COALESCE(${decl.created_at}, NOW())
       )
       RETURNING id
     `)) as any[];
@@ -1371,11 +1365,8 @@ router.get('/hunter/:hunterId', async (req, res) => {
       guide_name: row.guide_name || null,
     }));
 
-    // Fusionner validées + en attente
-    const allActivities = [...validatedActivities, ...pendingActivities];
-
-    // Trier par date (plus récent en premier)
-    allActivities.sort((a, b) => new Date(b.created_at || b.hunting_date).getTime() - new Date(a.created_at || a.hunting_date).getTime());
+    // Fusionner validées + en attente avec tri canonique et numérotation dense 1..N
+    const allActivities = assignDenseSequenceNumbers([...validatedActivities, ...pendingActivities]);
 
     const rawLimit = req.query.limit ? Number(req.query.limit) : null;
     const rawCursor = typeof req.query.cursor === 'string' ? req.query.cursor : null;
@@ -1563,22 +1554,22 @@ router.get('/guide/:guideId', async (req, res) => {
       };
     });
 
-    // Trier par date
-    activities.sort((a, b) => new Date(b.created_at || new Date()).getTime() - new Date(a.created_at || new Date()).getTime());
+    // Tri canonique et numérotation dense 1..N
+    const orderedActivities = assignDenseSequenceNumbers(activities);
 
     const rawLimit = req.query.limit ? Number(req.query.limit) : null;
     const rawCursor = typeof req.query.cursor === 'string' ? req.query.cursor : null;
     const paginatedFlag = String(req.query.paginated || '').toLowerCase() === 'true';
 
     if ((rawLimit && Number.isFinite(rawLimit)) || rawCursor || paginatedFlag) {
-      const page = applyCursorPagination(activities, rawLimit || 20, rawCursor);
+      const page = applyCursorPagination(orderedActivities, rawLimit || 20, rawCursor);
       res.setHeader('X-Next-Cursor', page.nextCursor || '');
       res.setHeader('X-Has-More', page.hasMore ? 'true' : 'false');
       return res.json(paginatedFlag ? page : page.items);
     }
 
-    console.log(`✅ Retour de ${activities.length} activités pour le guide ${resolvedGuideId}`);
-    res.json(activities);
+    console.log(`✅ Retour de ${orderedActivities.length} activités pour le guide ${resolvedGuideId}`);
+    res.json(orderedActivities);
   } catch (error: any) {
     console.error('❌ Erreur lors de la récupération des activités du guide:', error);
     res.status(500).json({ 
