@@ -2,7 +2,8 @@ import base64
 import io
 import os
 import time
-from typing import List, Optional, Tuple
+from contextlib import asynccontextmanager
+from typing import Dict, List, Optional, Tuple
 
 import torch
 import open_clip
@@ -14,12 +15,12 @@ BIOCLIP_MODEL_ID = os.environ.get("BIOCLIP_MODEL", "hf-hub:imageomics/bioclip")
 GATEKEEPER_MODEL_NAME = os.environ.get("GATEKEEPER_MODEL", "ViT-B-32")
 GATEKEEPER_PRETRAINED = os.environ.get("GATEKEEPER_PRETRAINED", "laion2b_s34b_b79k")
 INTERNAL_TOKEN = os.environ.get("BIOCLIP_INTERNAL_TOKEN", "").strip()
-
-app = FastAPI(title="SCODI BioCLIP + Gatekeeper Local Service", version="2.0.0")
+EAGER_PRELOAD = os.environ.get("BIOCLIP_EAGER_PRELOAD", "1").strip() != "0"
 
 _bioclip_model = None
 _bioclip_preprocess = None
 _bioclip_tokenizer = None
+_bioclip_text_cache: Dict[Tuple[str, ...], torch.Tensor] = {}
 
 _gate_model = None
 _gate_preprocess = None
@@ -115,6 +116,40 @@ def load_bioclip():
 def preload_all():
     load_gatekeeper()
     load_bioclip()
+
+
+def get_bioclip_text_features(prompts: List[str]) -> torch.Tensor:
+    key = tuple(prompts)
+    cached = _bioclip_text_cache.get(key)
+    if cached is not None:
+        return cached
+    model, _, tokenizer = load_bioclip()
+    with torch.no_grad():
+        txt_tokens = tokenizer(prompts)
+        txt_feat = model.encode_text(txt_tokens)
+        txt_feat = txt_feat / txt_feat.norm(dim=-1, keepdim=True)
+    # Garder au max 16 jeux de prompts en cache RAM (négligeable : ~50 Ko)
+    if len(_bioclip_text_cache) >= 16:
+        _bioclip_text_cache.clear()
+    _bioclip_text_cache[key] = txt_feat
+    return txt_feat
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    if EAGER_PRELOAD:
+        try:
+            preload_all()
+        except Exception as exc:
+            print(f"[BioCLIP] Eager preload warning: {exc}", flush=True)
+    yield
+
+
+app = FastAPI(
+    title="SCODI BioCLIP + Gatekeeper Local Service",
+    version="2.1.0",
+    lifespan=lifespan,
+)
 
 
 def run_gatekeeper_check(image: Image.Image) -> dict:
@@ -244,9 +279,7 @@ def classify(
     with torch.no_grad():
         img_feat = model.encode_image(image_tensor)
         img_feat = img_feat / img_feat.norm(dim=-1, keepdim=True)
-        txt_tokens = tokenizer(prompts)
-        txt_feat = model.encode_text(txt_tokens)
-        txt_feat = txt_feat / txt_feat.norm(dim=-1, keepdim=True)
+        txt_feat = get_bioclip_text_features(prompts)
         raw_sims = (img_feat @ txt_feat.T).squeeze(0)
         logits = 100.0 * raw_sims
         probs = logits.softmax(dim=-1).tolist()
