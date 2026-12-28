@@ -870,6 +870,8 @@ function finalizeClassification(
   inCatalog: boolean;
   confidencePct: number;
   matchStatus: AiMatchStatus;
+  invalidCategory: string | null;
+  invalidLabelFr: string | null;
   top3: AiSpeciesCandidatePrediction[];
   reasoningFr: string;
 } {
