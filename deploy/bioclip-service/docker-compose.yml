@@ -1,0 +1,21 @@
+services:
+  scodi-bioclip:
+    build: .
+    container_name: scodi-bioclip
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8091:8091"
+    environment:
+      - BIOCLIP_MODEL=hf-hub:imageomics/bioclip
+      - BIOCLIP_THREADS=4
+      - BIOCLIP_INTERNAL_TOKEN=${BIOCLIP_INTERNAL_TOKEN:-}
+    volumes:
+      - bioclip_hf_cache:/app/hf-cache
+    deploy:
+      resources:
+        limits:
+          cpus: "3.0"
+          memory: 3G
+
+volumes:
+  bioclip_hf_cache:

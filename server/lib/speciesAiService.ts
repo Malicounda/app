@@ -1,0 +1,1522 @@
+import crypto from 'node:crypto';
+import { pg } from '../db.js';
+import { getSessionSecret } from './securitySecrets.js';
+import { resolveStoredBinary } from './objectStorage.js';
+
+export type AiSpeciesMode = 'vision_api' | 'bioclip_local' | 'hybrid';
+export type AiVisionProvider = 'gemini' | 'openai' | 'openai_compatible';
+export type AiMatchStatus =
+  | 'match'
+  | 'mismatch'
+  | 'unknown_identified'
+  | 'inconclusive'
+  | 'no_animal'
+  | 'error';
+
+export interface AiSpeciesCandidatePrediction {
+  speciesFr: string;
+  scientificName: string;
+  confidencePct: number;
+  matchedEspeceId: number | null;
+  matchedEspeceNom: string | null;
+  inCatalog: boolean;
+}
+
+export interface AiSpeciesConfigRow {
+  id: number;
+  enabled: boolean;
+  mode: AiSpeciesMode;
+  visionProvider: AiVisionProvider;
+  visionModel: string;
+  visionBaseUrl: string;
+  hasVisionApiKey: boolean;
+  maskedVisionApiKey: string | null;
+  bioclipUrl: string;
+  autoAnalyzeOnSubmit: boolean;
+  autoAnalyzeUnknownOnly: boolean;
+  minConfidencePct: number;
+  hybridEscalationPct: number;
+  dailyQuotaLimit: number;
+  updatedAt: string | null;
+  updatedByName: string | null;
+}
+
+export interface PrelevementAiAnalysisRecord {
+  id: number;
+  recordSource: 'activity' | 'declaration';
+  recordId: number;
+  status: 'completed' | 'failed';
+  providerUsed: string;
+  modelUsed: string;
+  declaredSpeciesName: string | null;
+  isUnknownDeclared: boolean;
+  primarySpeciesFr: string | null;
+  primaryScientificName: string | null;
+  matchedEspeceId: number | null;
+  matchedEspeceNom: string | null;
+  inCatalog: boolean;
+  confidencePct: number;
+  matchStatus: AiMatchStatus;
+  top3: AiSpeciesCandidatePrediction[];
+  reasoningFr: string | null;
+  durationMs: number;
+  errorMessage: string | null;
+  analyzedAt: string;
+}
+
+export interface PrelevementCorrectionLogInput {
+  recordSource: 'activity' | 'declaration';
+  recordId: number;
+  hunterId?: number | null;
+  hunterName?: string | null;
+  guideId?: number | null;
+  guideName?: string | null;
+  permitNumber?: string | null;
+  photoName?: string | null;
+  originalSpeciesName?: string | null;
+  originalScientificName?: string | null;
+  originalQuantity?: number | null;
+  originalSex?: string | null;
+  originalHuntingDate?: string | null;
+  correctedSpeciesName?: string | null;
+  correctedScientificName?: string | null;
+  correctedQuantity?: number | null;
+  correctedSex?: string | null;
+  correctedHuntingDate?: string | null;
+  aiSuggestedSpeciesFr?: string | null;
+  aiSuggestedScientificName?: string | null;
+  aiConfidencePct?: number | null;
+  aiMatchStatus?: string | null;
+  appliedAiSuggestion?: boolean;
+  correctionNote?: string | null;
+  correctedByUserId?: number | null;
+  correctedByName?: string | null;
+  correctedByRole?: string | null;
+}
+
+interface CatalogSpeciesEntry {
+  id: number | null;
+  nom: string;
+  scientificName: string;
+  groupe: string;
+  chassable: boolean;
+  inCatalog: boolean;
+}
+
+// Référentiel faune Sénégal (gibier d'eau, petite chasse, grande chasse et espèces protégées)
+// fusionné dynamiquement avec la table `especes` pour BioCLIP et l'aide au rapprochement taxonomique.
+const SENEGAL_REFERENCE_FAUNA: Array<{
+  nom: string;
+  scientificName: string;
+  groupe: string;
+  chassable: boolean;
+}> = [
+  { nom: 'Phacochère', scientificName: 'Phacochoerus africanus', groupe: 'petite-chasse', chassable: true },
+  { nom: 'Guib harnaché', scientificName: 'Tragelaphus scriptus', groupe: 'grande-chasse', chassable: true },
+  { nom: 'Céphalophe à flancs roux', scientificName: 'Cephalophus rufilatus', groupe: 'grande-chasse', chassable: true },
+  { nom: 'Céphalophe de Grimm', scientificName: 'Sylvicapra grimmia', groupe: 'grande-chasse', chassable: true },
+  { nom: 'Gazelle à front roux', scientificName: 'Eudorcas rufifrons', groupe: 'grande-chasse', chassable: true },
+  { nom: 'Ourébi', scientificName: 'Ourebia ourebi', groupe: 'grande-chasse', chassable: true },
+  { nom: 'Hippotrague rouan', scientificName: 'Hippotragus equinus', groupe: 'grande-chasse', chassable: true },
+  { nom: 'Cobe de Buffon', scientificName: 'Kobus kob', groupe: 'grande-chasse', chassable: true },
+  { nom: 'Cobe defassa', scientificName: 'Kobus ellipsiprymnus', groupe: 'grande-chasse', chassable: false },
+  { nom: 'Buffle d Afrique', scientificName: 'Syncerus caffer', groupe: 'grande-chasse', chassable: false },
+  { nom: 'Lièvre des savanes', scientificName: 'Lepus victoriae', groupe: 'petite-chasse', chassable: true },
+  { nom: 'Francolin à double éperon', scientificName: 'Pternistis bicalcaratus', groupe: 'petite-chasse', chassable: true },
+  { nom: 'Pintade de Numidie', scientificName: 'Numida meleagris', groupe: 'petite-chasse', chassable: true },
+  { nom: 'Ganga quadribande', scientificName: 'Pterocles quadricinctus', groupe: 'petite-chasse', chassable: true },
+  { nom: 'Poule de roche', scientificName: 'Ptilopachus petrosus', groupe: 'petite-chasse', chassable: true },
+  { nom: 'Tourterelle maillée', scientificName: 'Spilopelia senegalensis', groupe: 'petite-chasse', chassable: true },
+  { nom: 'Tourterelle pleureuse', scientificName: 'Streptopelia decipiens', groupe: 'petite-chasse', chassable: true },
+  { nom: 'Tourterelle vineuse', scientificName: 'Streptopelia vinacea', groupe: 'petite-chasse', chassable: true },
+  { nom: 'Pigeon de Guinée', scientificName: 'Columba guinea', groupe: 'petite-chasse', chassable: true },
+  { nom: 'Canard casqué', scientificName: 'Sarkidiornis melanotos', groupe: 'gibier-eau', chassable: true },
+  { nom: 'Oie de Gambie', scientificName: 'Plectropterus gambensis', groupe: 'gibier-eau', chassable: true },
+  { nom: "Oie d'Égypte", scientificName: 'Alopochen aegyptiaca', groupe: 'gibier-eau', chassable: true },
+  { nom: 'Dendrocygne fauve', scientificName: 'Dendrocygna bicolor', groupe: 'gibier-eau', chassable: true },
+  { nom: 'Dendrocygne veuf', scientificName: 'Dendrocygna viduata', groupe: 'gibier-eau', chassable: true },
+  { nom: "Sarcelle d'été", scientificName: 'Spatula querquedula', groupe: 'gibier-eau', chassable: true },
+  { nom: 'Canard pilet', scientificName: 'Anas acuta', groupe: 'gibier-eau', chassable: true },
+  { nom: 'Barge à queue noire', scientificName: 'Limosa limosa', groupe: 'gibier-eau', chassable: true },
+  { nom: 'Combattant varié', scientificName: 'Calidris pugnax', groupe: 'gibier-eau', chassable: true },
+  { nom: 'Bécassine des marais', scientificName: 'Gallinago gallinago', groupe: 'gibier-eau', chassable: true },
+  { nom: 'Outarde de Savile', scientificName: 'Lophotis savilei', groupe: 'protegee', chassable: false },
+  { nom: 'Grue couronnée', scientificName: 'Balearica pavonina', groupe: 'protegee', chassable: false },
+  { nom: 'Pélican blanc', scientificName: 'Pelecanus onocrotalus', groupe: 'protegee', chassable: false },
+  { nom: 'Flamant rose', scientificName: 'Phoenicopterus roseus', groupe: 'protegee', chassable: false },
+  { nom: 'Singe patas', scientificName: 'Erythrocebus patas', groupe: 'protegee', chassable: false },
+  { nom: 'Singe vert', scientificName: 'Chlorocebus sabaeus', groupe: 'protegee', chassable: false },
+  { nom: 'Chacal doré', scientificName: 'Canis lupaster', groupe: 'protegee', chassable: false },
+];
+
+let aiTablesReady = false;
+let aiTablesInitPromise: Promise<void> | null = null;
+const activeJobs = new Set<string>();
+
+function deriveAiVaultKey(): Buffer {
+  return crypto.scryptSync(getSessionSecret(), 'scodi-ai-species-vault-v1', 32);
+}
+
+export function encryptAiSecret(plaintext: string): string {
+  const key = deriveAiVaultKey();
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const enc = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const tag = cipher.getAuthTag();
+  return `${iv.toString('base64')}:${tag.toString('base64')}:${enc.toString('base64')}`;
+}
+
+export function decryptAiSecret(encoded: string | null | undefined): string | null {
+  if (!encoded || typeof encoded !== 'string') return null;
+  const parts = encoded.split(':');
+  if (parts.length !== 3) return null;
+  try {
+    const key = deriveAiVaultKey();
+    const iv = Buffer.from(parts[0], 'base64');
+    const tag = Buffer.from(parts[1], 'base64');
+    const data = Buffer.from(parts[2], 'base64');
+    const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+    decipher.setAuthTag(tag);
+    return Buffer.concat([decipher.update(data), decipher.final()]).toString('utf8');
+  } catch {
+    return null;
+  }
+}
+
+function maskSecret(raw: string | null | undefined): string | null {
+  if (!raw || raw.length < 8) return raw ? '••••••••' : null;
+  return `${raw.slice(0, 4)}••••${raw.slice(-4)}`;
+}
+
+export function normalizeTaxonString(value: unknown): string {
+  return String(value || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/['’`\-_]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function isUnknownSpeciesName(name: unknown): boolean {
+  const norm = normalizeTaxonString(name);
+  if (!norm) return true;
+  if (
+    norm === 'inconnue' ||
+    norm === 'inconnu' ||
+    norm === 'espece inconnue' ||
+    norm === 'espece declaree' ||
+    norm === 'espece non precisee' ||
+    norm === 'non precisee' ||
+    norm === 'non renseignee' ||
+    norm === 'autre' ||
+    norm === 'custom' ||
+    norm === 'unknown' ||
+    norm === 'n a' ||
+    norm === 'na' ||
+    norm === 'null'
+  ) {
+    return true;
+  }
+  return norm.includes('inconnue') || norm.includes('inconnu');
+}
+
+export function speciesNamesMatch(declared: unknown, detectedFr: unknown, detectedSci: unknown): boolean {
+  const d = normalizeTaxonString(declared);
+  if (!d) return false;
+  const fr = normalizeTaxonString(detectedFr);
+  const sci = normalizeTaxonString(detectedSci);
+  if (d === fr || d === sci) return true;
+  if (fr && (d.includes(fr) || fr.includes(d))) return true;
+  if (sci && (d.includes(sci) || sci.includes(d))) return true;
+  // Rapprochement par mot-clé principal significatif (>= 5 caractères, ex. "francolin", "tourterelle", "phacochere", "canard casque")
+  const dTokens = d.split(' ').filter((t) => t.length >= 5);
+  const fTokens = new Set([...fr.split(' '), ...sci.split(' ')].filter((t) => t.length >= 5));
+  if (dTokens.length > 0 && dTokens.some((t) => fTokens.has(t))) return true;
+  return false;
+}
+
+export async function ensureAiSpeciesTables(): Promise<void> {
+  if (aiTablesReady) return;
+  if (aiTablesInitPromise) return aiTablesInitPromise;
+
+  aiTablesInitPromise = (async () => {
+    try {
+      await pg.query(`
+        DO $$
+        BEGIN
+          PERFORM pg_advisory_xact_lock(73491234);
+          CREATE TABLE IF NOT EXISTS ai_species_config (
+            id INTEGER PRIMARY KEY DEFAULT 1,
+            enabled BOOLEAN NOT NULL DEFAULT false,
+            mode VARCHAR(32) NOT NULL DEFAULT 'vision_api',
+            vision_provider VARCHAR(32) NOT NULL DEFAULT 'gemini',
+            vision_model VARCHAR(120) NOT NULL DEFAULT 'gemini-2.5-flash',
+            vision_base_url TEXT NOT NULL DEFAULT '',
+            vision_api_key_enc TEXT,
+            bioclip_url TEXT NOT NULL DEFAULT 'http://127.0.0.1:8091',
+            auto_analyze_on_submit BOOLEAN NOT NULL DEFAULT true,
+            auto_analyze_unknown_only BOOLEAN NOT NULL DEFAULT false,
+            min_confidence_pct INTEGER NOT NULL DEFAULT 60,
+            hybrid_escalation_pct INTEGER NOT NULL DEFAULT 75,
+            daily_quota_limit INTEGER NOT NULL DEFAULT 500,
+            updated_by_user_id INTEGER,
+            updated_by_name VARCHAR(150),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            CONSTRAINT ai_species_config_singleton CHECK (id = 1)
+          );
+          INSERT INTO ai_species_config (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
+
+          CREATE TABLE IF NOT EXISTS prelevement_ai_analyses (
+            id SERIAL PRIMARY KEY,
+            record_source VARCHAR(20) NOT NULL,
+            record_id INTEGER NOT NULL,
+            status VARCHAR(20) NOT NULL DEFAULT 'completed',
+            provider_used VARCHAR(60) NOT NULL DEFAULT '',
+            model_used VARCHAR(120) NOT NULL DEFAULT '',
+            declared_species_name VARCHAR(200),
+            is_unknown_declared BOOLEAN NOT NULL DEFAULT false,
+            primary_species_fr VARCHAR(200),
+            primary_scientific_name VARCHAR(200),
+            matched_espece_id INTEGER,
+            matched_espece_nom VARCHAR(200),
+            in_catalog BOOLEAN NOT NULL DEFAULT false,
+            confidence_pct INTEGER NOT NULL DEFAULT 0,
+            match_status VARCHAR(32) NOT NULL DEFAULT 'inconclusive',
+            top3_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+            reasoning_fr TEXT,
+            duration_ms INTEGER NOT NULL DEFAULT 0,
+            error_message TEXT,
+            triggered_by_user_id INTEGER,
+            analyzed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            UNIQUE (record_source, record_id)
+          );
+          CREATE INDEX IF NOT EXISTS idx_prelevement_ai_analyses_status ON prelevement_ai_analyses (match_status, analyzed_at DESC);
+          CREATE INDEX IF NOT EXISTS idx_prelevement_ai_analyses_analyzed_at ON prelevement_ai_analyses (analyzed_at DESC);
+
+          CREATE TABLE IF NOT EXISTS prelevement_correction_logs (
+            id SERIAL PRIMARY KEY,
+            record_source VARCHAR(20) NOT NULL,
+            record_id INTEGER NOT NULL,
+            hunter_id INTEGER,
+            hunter_name VARCHAR(200),
+            guide_id INTEGER,
+            guide_name VARCHAR(200),
+            permit_number VARCHAR(100),
+            photo_name VARCHAR(255),
+            original_species_name VARCHAR(200),
+            original_scientific_name VARCHAR(200),
+            original_quantity INTEGER,
+            original_sex VARCHAR(40),
+            original_hunting_date TIMESTAMPTZ,
+            corrected_species_name VARCHAR(200),
+            corrected_scientific_name VARCHAR(200),
+            corrected_quantity INTEGER,
+            corrected_sex VARCHAR(40),
+            corrected_hunting_date TIMESTAMPTZ,
+            ai_suggested_species_fr VARCHAR(200),
+            ai_suggested_scientific_name VARCHAR(200),
+            ai_confidence_pct INTEGER,
+            ai_match_status VARCHAR(32),
+            applied_ai_suggestion BOOLEAN NOT NULL DEFAULT false,
+            correction_note TEXT,
+            corrected_by_user_id INTEGER,
+            corrected_by_name VARCHAR(180),
+            corrected_by_role VARCHAR(60),
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          );
+          CREATE INDEX IF NOT EXISTS idx_prelevement_correction_logs_created ON prelevement_correction_logs (created_at DESC);
+          CREATE INDEX IF NOT EXISTS idx_prelevement_correction_logs_record ON prelevement_correction_logs (record_source, record_id);
+        END $$;
+      `);
+      aiTablesReady = true;
+    } catch (err: any) {
+      // Filet de sécurité supplémentaire si un autre nœud a créé les types simultanément
+      if (err?.code === '23505' && String(err?.constraint_name || '').includes('pg_type_typname_nsp_index')) {
+        aiTablesReady = true;
+        return;
+      }
+      throw err;
+    } finally {
+      aiTablesInitPromise = null;
+    }
+  })();
+
+  return aiTablesInitPromise;
+}
+
+interface InternalAiConfig {
+  enabled: boolean;
+  mode: AiSpeciesMode;
+  visionProvider: AiVisionProvider;
+  visionModel: string;
+  visionBaseUrl: string;
+  visionApiKey: string | null;
+  bioclipUrl: string;
+  autoAnalyzeOnSubmit: boolean;
+  autoAnalyzeUnknownOnly: boolean;
+  minConfidencePct: number;
+  hybridEscalationPct: number;
+  dailyQuotaLimit: number;
+  updatedAt: string | null;
+  updatedByName: string | null;
+}
+
+async function getInternalAiConfig(): Promise<InternalAiConfig> {
+  await ensureAiSpeciesTables();
+  const res = await pg.query(`SELECT * FROM ai_species_config WHERE id = 1 LIMIT 1`);
+  const r = res.rows?.[0] || {};
+  const decryptedKey = decryptAiSecret(r.vision_api_key_enc);
+  return {
+    enabled: Boolean(r.enabled),
+    mode: (['vision_api', 'bioclip_local', 'hybrid'].includes(String(r.mode))
+      ? String(r.mode)
+      : 'vision_api') as AiSpeciesMode,
+    visionProvider: (['gemini', 'openai', 'openai_compatible'].includes(String(r.vision_provider))
+      ? String(r.vision_provider)
+      : 'gemini') as AiVisionProvider,
+    visionModel: String(r.vision_model || 'gemini-2.5-flash'),
+    visionBaseUrl: String(r.vision_base_url || ''),
+    visionApiKey: decryptedKey,
+    bioclipUrl: String(r.bioclip_url || 'http://127.0.0.1:8091').replace(/\/+$/, ''),
+    autoAnalyzeOnSubmit: r.auto_analyze_on_submit !== false,
+    autoAnalyzeUnknownOnly: Boolean(r.auto_analyze_unknown_only),
+    minConfidencePct: Math.max(10, Math.min(99, Number(r.min_confidence_pct) || 60)),
+    hybridEscalationPct: Math.max(30, Math.min(99, Number(r.hybrid_escalation_pct) || 75)),
+    dailyQuotaLimit: Math.max(1, Math.min(50_000, Number(r.daily_quota_limit) || 500)),
+    updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : null,
+    updatedByName: r.updated_by_name ? String(r.updated_by_name) : null,
+  };
+}
+
+export async function getAiSpeciesConfigPublic(): Promise<AiSpeciesConfigRow> {
+  const cfg = await getInternalAiConfig();
+  return {
+    id: 1,
+    enabled: cfg.enabled,
+    mode: cfg.mode,
+    visionProvider: cfg.visionProvider,
+    visionModel: cfg.visionModel,
+    visionBaseUrl: cfg.visionBaseUrl,
+    hasVisionApiKey: Boolean(cfg.visionApiKey),
+    maskedVisionApiKey: maskSecret(cfg.visionApiKey),
+    bioclipUrl: cfg.bioclipUrl,
+    autoAnalyzeOnSubmit: cfg.autoAnalyzeOnSubmit,
+    autoAnalyzeUnknownOnly: cfg.autoAnalyzeUnknownOnly,
+    minConfidencePct: cfg.minConfidencePct,
+    hybridEscalationPct: cfg.hybridEscalationPct,
+    dailyQuotaLimit: cfg.dailyQuotaLimit,
+    updatedAt: cfg.updatedAt,
+    updatedByName: cfg.updatedByName,
+  };
+}
+
+export async function updateAiSpeciesConfig(
+  patch: Partial<{
+    enabled: boolean;
+    mode: AiSpeciesMode;
+    visionProvider: AiVisionProvider;
+    visionModel: string;
+    visionBaseUrl: string;
+    visionApiKey: string;
+    clearVisionApiKey: boolean;
+    bioclipUrl: string;
+    autoAnalyzeOnSubmit: boolean;
+    autoAnalyzeUnknownOnly: boolean;
+    minConfidencePct: number;
+    hybridEscalationPct: number;
+    dailyQuotaLimit: number;
+  }>,
+  actor?: { id?: number | null; name?: string | null }
+): Promise<AiSpeciesConfigRow> {
+  const current = await getInternalAiConfig();
+  const nextEnabled = patch.enabled !== undefined ? Boolean(patch.enabled) : current.enabled;
+  const nextMode: AiSpeciesMode =
+    patch.mode && ['vision_api', 'bioclip_local', 'hybrid'].includes(patch.mode)
+      ? patch.mode
+      : current.mode;
+  const nextProvider: AiVisionProvider =
+    patch.visionProvider && ['gemini', 'openai', 'openai_compatible'].includes(patch.visionProvider)
+      ? patch.visionProvider
+      : current.visionProvider;
+  const nextModel =
+    typeof patch.visionModel === 'string' && patch.visionModel.trim()
+      ? patch.visionModel.trim().slice(0, 120)
+      : current.visionModel;
+  const nextBaseUrl =
+    typeof patch.visionBaseUrl === 'string' ? patch.visionBaseUrl.trim().slice(0, 400) : current.visionBaseUrl;
+  const nextBioclipUrl =
+    typeof patch.bioclipUrl === 'string' && patch.bioclipUrl.trim()
+      ? patch.bioclipUrl.trim().replace(/\/+$/, '').slice(0, 400)
+      : current.bioclipUrl;
+  const nextAutoSubmit =
+    patch.autoAnalyzeOnSubmit !== undefined ? Boolean(patch.autoAnalyzeOnSubmit) : current.autoAnalyzeOnSubmit;
+  const nextUnknownOnly =
+    patch.autoAnalyzeUnknownOnly !== undefined ? Boolean(patch.autoAnalyzeUnknownOnly) : current.autoAnalyzeUnknownOnly;
+  const nextMinConf =
+    patch.minConfidencePct !== undefined && Number.isFinite(Number(patch.minConfidencePct))
+      ? Math.max(10, Math.min(99, Math.round(Number(patch.minConfidencePct))))
+      : current.minConfidencePct;
+  const nextHybridEsc =
+    patch.hybridEscalationPct !== undefined && Number.isFinite(Number(patch.hybridEscalationPct))
+      ? Math.max(30, Math.min(99, Math.round(Number(patch.hybridEscalationPct))))
+      : current.hybridEscalationPct;
+  const nextQuota =
+    patch.dailyQuotaLimit !== undefined && Number.isFinite(Number(patch.dailyQuotaLimit))
+      ? Math.max(1, Math.min(50_000, Math.round(Number(patch.dailyQuotaLimit))))
+      : current.dailyQuotaLimit;
+
+  let encKeyUpdateSql = '';
+  const params: any[] = [
+    nextEnabled,
+    nextMode,
+    nextProvider,
+    nextModel,
+    nextBaseUrl,
+    nextBioclipUrl,
+    nextAutoSubmit,
+    nextUnknownOnly,
+    nextMinConf,
+    nextHybridEsc,
+    nextQuota,
+    actor?.id ?? null,
+    actor?.name ?? null,
+  ];
+
+  if (patch.clearVisionApiKey) {
+    encKeyUpdateSql = ', vision_api_key_enc = NULL';
+  } else if (typeof patch.visionApiKey === 'string' && patch.visionApiKey.trim().length > 0) {
+    params.push(encryptAiSecret(patch.visionApiKey.trim()));
+    encKeyUpdateSql = `, vision_api_key_enc = $${params.length}`;
+  }
+
+  await pg.query(
+    `
+      UPDATE ai_species_config
+      SET
+        enabled = $1,
+        mode = $2,
+        vision_provider = $3,
+        vision_model = $4,
+        vision_base_url = $5,
+        bioclip_url = $6,
+        auto_analyze_on_submit = $7,
+        auto_analyze_unknown_only = $8,
+        min_confidence_pct = $9,
+        hybrid_escalation_pct = $10,
+        daily_quota_limit = $11,
+        updated_by_user_id = $12,
+        updated_by_name = $13,
+        updated_at = NOW()
+        ${encKeyUpdateSql}
+      WHERE id = 1
+    `,
+    params
+  );
+
+  return getAiSpeciesConfigPublic();
+}
+
+async function loadMergedSpeciesCatalog(): Promise<CatalogSpeciesEntry[]> {
+  let dbRows: any[] = [];
+  try {
+    const res = await pg.query(
+      `SELECT id, nom, nom_scientifique, groupe, chassable FROM especes ORDER BY id ASC`
+    );
+    dbRows = res.rows || [];
+  } catch {
+    dbRows = [];
+  }
+
+  const merged: CatalogSpeciesEntry[] = [];
+  const seenSci = new Set<string>();
+  const seenNom = new Set<string>();
+
+  for (const r of dbRows) {
+    const nom = String(r.nom || '').trim();
+    const sci = String(r.nom_scientifique || '').trim();
+    if (!nom) continue;
+    merged.push({
+      id: Number(r.id),
+      nom,
+      scientificName: sci,
+      groupe: String(r.groupe || 'chasse'),
+      chassable: r.chassable !== false,
+      inCatalog: true,
+    });
+    if (sci) seenSci.add(normalizeTaxonString(sci));
+    seenNom.add(normalizeTaxonString(nom));
+  }
+
+  for (const ref of SENEGAL_REFERENCE_FAUNA) {
+    const normSci = normalizeTaxonString(ref.scientificName);
+    const normNom = normalizeTaxonString(ref.nom);
+    if (seenSci.has(normSci) || seenNom.has(normNom)) continue;
+    merged.push({
+      id: null,
+      nom: ref.nom,
+      scientificName: ref.scientificName,
+      groupe: ref.groupe,
+      chassable: ref.chassable,
+      inCatalog: false,
+    });
+  }
+
+  return merged;
+}
+
+function matchCatalogSpecies(
+  speciesFr: string,
+  scientificName: string,
+  catalog: CatalogSpeciesEntry[]
+): CatalogSpeciesEntry | null {
+  const normSci = normalizeTaxonString(scientificName);
+  const normFr = normalizeTaxonString(speciesFr);
+  const dbOnly = catalog.filter((c) => c.inCatalog && c.id != null);
+
+  if (normSci) {
+    const exactSci = dbOnly.find((c) => c.scientificName && normalizeTaxonString(c.scientificName) === normSci);
+    if (exactSci) return exactSci;
+  }
+  if (normFr) {
+    const exactFr = dbOnly.find((c) => normalizeTaxonString(c.nom) === normFr);
+    if (exactFr) return exactFr;
+    const partialFr = dbOnly.find((c) => {
+      const cn = normalizeTaxonString(c.nom);
+      return cn.length >= 4 && (normFr.includes(cn) || cn.includes(normFr));
+    });
+    if (partialFr) return partialFr;
+  }
+  return null;
+}
+
+interface RawAiClassification {
+  providerUsed: string;
+  modelUsed: string;
+  hasAnimal: boolean;
+  isFraudOrScreen?: boolean;
+  primarySpeciesFr: string;
+  primaryScientificName: string;
+  confidencePct: number;
+  reasoningFr: string;
+  top3: Array<{ speciesFr: string; scientificName: string; confidencePct: number }>;
+}
+
+function buildVisionPrompt(catalog: CatalogSpeciesEntry[], declaredSpeciesName: string | null): string {
+  const catalogList = catalog
+    .filter((c) => c.inCatalog)
+    .map((c) => `- ${c.nom}${c.scientificName ? ` (${c.scientificName})` : ''} [${c.groupe}]`)
+    .join('\n');
+
+  return [
+    "Tu es un expert ornithologue et mammalogiste spécialisé en faune sauvage du Sénégal et d'Afrique de l'Ouest pour l'administration des Eaux et Forêts (SCODI).",
+    'Analyse la photo jointe et identifie avec précision l espèce animale visible.',
+    declaredSpeciesName && !isUnknownSpeciesName(declaredSpeciesName)
+      ? `Espèce déclarée par le déclarant (à vérifier objectivement sans biais) : "${declaredSpeciesName}".`
+      : 'Le déclarant a indiqué "Espèce inconnue" : propose directement l espèce exacte observée.',
+    'Catalogue officiel des espèces chassables enregistrées dans SCODI :',
+    catalogList || '(catalogue non renseigné)',
+    'Règles strictes :',
+    '1. Si l espèce réelle sur la photo correspond à une espèce du catalogue ci-dessus, utilise son nom français exact et son nom scientifique latin exact.',
+    '2. Si l espèce réelle n est PAS dans le catalogue (ex. espèce protégée ou autre gibier du Sénégal), identifie quand même la vraie espèce biologique (nom français officiel et nom scientifique latin exact).',
+    '3. Si la photo ne montre aucun animal (paysage vide, document, objet, photo totalement floue/noire) ou est une photo d écran/capture suspecte, mets has_animal = false.',
+    '4. Réponds UNIQUEMENT en JSON valide (sans markdown, sans tiret long) avec exactement ce format :',
+    '{"has_animal": true, "is_fraud_or_screen": false, "primary_species_fr": "Nom français", "primary_scientific_name": "Genus species", "confidence_pct": 88, "reasoning_fr": "Justification visuelle concise en 1 phrase en français.", "top3": [{"species_fr": "Nom 1", "scientific_name": "Genus species", "confidence_pct": 88}, {"species_fr": "Nom 2", "scientific_name": "Genus species", "confidence_pct": 8}, {"species_fr": "Nom 3", "scientific_name": "Genus species", "confidence_pct": 4}]}',
+  ].join('\n');
+}
+
+function extractJsonObjectFromText(rawText: string): any {
+  const trimmed = String(rawText || '').trim();
+  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
+  const start = candidate.indexOf('{');
+  const end = candidate.lastIndexOf('}');
+  if (start === -1 || end <= start) {
+    throw new Error('Réponse IA non structurée (JSON introuvable).');
+  }
+  return JSON.parse(candidate.slice(start, end + 1));
+}
+
+function normalizeRawJsonResult(
+  parsed: any,
+  providerUsed: string,
+  modelUsed: string
+): RawAiClassification {
+  const hasAnimal = parsed?.has_animal !== false;
+  const isFraudOrScreen = Boolean(parsed?.is_fraud_or_screen);
+  const rawTop3 = Array.isArray(parsed?.top3) ? parsed.top3 : [];
+  const top3 = rawTop3
+    .slice(0, 3)
+    .map((item: any) => ({
+      speciesFr: String(item?.species_fr || item?.speciesFr || '').trim(),
+      scientificName: String(item?.scientific_name || item?.scientificName || '').trim(),
+      confidencePct: Math.max(0, Math.min(100, Math.round(Number(item?.confidence_pct ?? item?.confidencePct ?? 0)))),
+    }))
+    .filter((item: any) => item.speciesFr || item.scientificName);
+
+  const primarySpeciesFr = String(
+    parsed?.primary_species_fr || parsed?.primarySpeciesFr || top3[0]?.speciesFr || ''
+  ).trim();
+  const primaryScientificName = String(
+    parsed?.primary_scientific_name || parsed?.primaryScientificName || top3[0]?.scientificName || ''
+  ).trim();
+  const confidencePct = Math.max(
+    0,
+    Math.min(100, Math.round(Number(parsed?.confidence_pct ?? parsed?.confidencePct ?? top3[0]?.confidencePct ?? 0)))
+  );
+  const reasoningFr = String(parsed?.reasoning_fr || parsed?.reasoningFr || '').trim();
+
+  if (top3.length === 0 && (primarySpeciesFr || primaryScientificName)) {
+    top3.push({ speciesFr: primarySpeciesFr, scientificName: primaryScientificName, confidencePct });
+  }
+
+  return {
+    providerUsed,
+    modelUsed,
+    hasAnimal,
+    isFraudOrScreen,
+    primarySpeciesFr,
+    primaryScientificName,
+    confidencePct,
+    reasoningFr,
+    top3,
+  };
+}
+
+function formatFetchError(err: any, targetLabel: string, targetUrl: string): string {
+  if (err?.name === 'AbortError') {
+    return `${targetLabel} : délai dépassé (timeout) sur ${targetUrl}.`;
+  }
+  const causeCode = err?.cause?.code || err?.code || '';
+  const causeMsg = err?.cause?.message || err?.message || 'Erreur réseau';
+  if (causeCode === 'ECONNREFUSED') {
+    return `${targetLabel} injoignable sur ${targetUrl} (service non démarré - ECONNREFUSED).`;
+  }
+  return `${targetLabel} inaccessible sur ${targetUrl} (${causeCode || causeMsg}).`;
+}
+
+async function runVisionApiClassification(
+  cfg: InternalAiConfig,
+  imageBuffer: Buffer,
+  imageMime: string,
+  catalog: CatalogSpeciesEntry[],
+  declaredSpeciesName: string | null
+): Promise<RawAiClassification> {
+  const apiKey = cfg.visionApiKey;
+  if (!apiKey && cfg.visionProvider !== 'openai_compatible') {
+    throw new Error('Clé API Vision non configurée dans le SuperAdmin.');
+  }
+  const prompt = buildVisionPrompt(catalog, declaredSpeciesName);
+  const b64 = imageBuffer.toString('base64');
+  const safeMime = /^image\/[a-z0-9.+-]+$/i.test(imageMime) ? imageMime : 'image/webp';
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30_000);
+  try {
+    if (cfg.visionProvider === 'gemini') {
+      const model = cfg.visionModel || 'gemini-2.5-flash';
+      const baseUrl = (cfg.visionBaseUrl || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
+      const url = `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey || '')}`;
+      let resp: globalThis.Response;
+      try {
+        resp = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  { text: prompt },
+                  { inline_data: { mime_type: safeMime, data: b64 } },
+                ],
+              },
+            ],
+            generationConfig: {
+              temperature: 0.1,
+              responseMimeType: 'application/json',
+            },
+          }),
+          signal: controller.signal,
+        });
+      } catch (err: any) {
+        throw new Error(formatFetchError(err, 'API Gemini Vision', baseUrl));
+      }
+      if (!resp.ok) {
+        const errTxt = await resp.text().catch(() => '');
+        throw new Error(`Gemini HTTP ${resp.status}: ${errTxt.slice(0, 220)}`);
+      }
+      const data: any = await resp.json();
+      const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      const parsed = extractJsonObjectFromText(text);
+      return normalizeRawJsonResult(parsed, 'gemini', model);
+    }
+
+    // OpenAI ou fournisseur compatible OpenAI (OpenRouter, Groq, Ollama /v1/chat/completions)
+    const model = cfg.visionModel || 'gpt-4o-mini';
+    const baseUrl = (
+      cfg.visionBaseUrl ||
+      (cfg.visionProvider === 'openai' ? 'https://api.openai.com/v1' : 'http://127.0.0.1:11434/v1')
+    ).replace(/\/+$/, '');
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+    let resp: globalThis.Response;
+    try {
+      resp = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model,
+          temperature: 0.1,
+          response_format: { type: 'json_object' },
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: prompt },
+                { type: 'image_url', image_url: { url: `data:${safeMime};base64,${b64}` } },
+              ],
+            },
+          ],
+        }),
+        signal: controller.signal,
+      });
+    } catch (err: any) {
+      throw new Error(formatFetchError(err, `API Vision (${cfg.visionProvider})`, baseUrl));
+    }
+    if (!resp.ok) {
+      const errTxt = await resp.text().catch(() => '');
+      throw new Error(`Vision API HTTP ${resp.status}: ${errTxt.slice(0, 220)}`);
+    }
+    const data: any = await resp.json();
+    const content = data?.choices?.[0]?.message?.content || '';
+    const parsed = extractJsonObjectFromText(content);
+    return normalizeRawJsonResult(parsed, cfg.visionProvider, model);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function runBioclipLocalClassification(
+  cfg: InternalAiConfig,
+  imageBuffer: Buffer,
+  imageMime: string,
+  catalog: CatalogSpeciesEntry[]
+): Promise<RawAiClassification> {
+  const endpoint = `${cfg.bioclipUrl.replace(/\/+$/, '')}/classify`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20_000);
+  try {
+    let resp: globalThis.Response;
+    try {
+      resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(process.env.BIOCLIP_INTERNAL_TOKEN
+            ? { 'X-Scodi-Internal-Key': process.env.BIOCLIP_INTERNAL_TOKEN }
+            : {}),
+        },
+        body: JSON.stringify({
+          image_base64: imageBuffer.toString('base64'),
+          image_mime: imageMime,
+          include_negative_classes: true,
+          candidates: catalog.map((c) => ({
+            espece_id: c.id,
+            species_fr: c.nom,
+            scientific_name: c.scientificName || c.nom,
+            groupe: c.groupe,
+          })),
+        }),
+        signal: controller.signal,
+      });
+    } catch (err: any) {
+      throw new Error(
+        `${formatFetchError(err, 'Service BioCLIP local', cfg.bioclipUrl)} Démarrez deploy/bioclip-service ou basculez sur API Vision (Gemini / OpenAI).`
+      );
+    }
+    if (!resp.ok) {
+      const errTxt = await resp.text().catch(() => '');
+      throw new Error(`BioCLIP HTTP ${resp.status}: ${errTxt.slice(0, 200)}`);
+    }
+    const data: any = await resp.json();
+    return normalizeRawJsonResult(data, 'bioclip_local', String(data?.model || 'bioclip-vit-b16'));
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function finalizeClassification(
+  raw: RawAiClassification,
+  catalog: CatalogSpeciesEntry[],
+  declaredSpeciesName: string | null,
+  minConfidencePct: number
+): {
+  providerUsed: string;
+  modelUsed: string;
+  isUnknownDeclared: boolean;
+  primarySpeciesFr: string | null;
+  primaryScientificName: string | null;
+  matchedEspeceId: number | null;
+  matchedEspeceNom: string | null;
+  inCatalog: boolean;
+  confidencePct: number;
+  matchStatus: AiMatchStatus;
+  top3: AiSpeciesCandidatePrediction[];
+  reasoningFr: string;
+} {
+  const isUnknownDeclared = isUnknownSpeciesName(declaredSpeciesName);
+  const top3: AiSpeciesCandidatePrediction[] = raw.top3.map((item) => {
+    const matched = matchCatalogSpecies(item.speciesFr, item.scientificName, catalog);
+    return {
+      speciesFr: item.speciesFr || matched?.nom || 'Espèce non identifiée',
+      scientificName: item.scientificName || matched?.scientificName || '',
+      confidencePct: item.confidencePct,
+      matchedEspeceId: matched?.id ?? null,
+      matchedEspeceNom: matched?.nom ?? null,
+      inCatalog: Boolean(matched?.inCatalog),
+    };
+  });
+
+  const primaryMatched = matchCatalogSpecies(raw.primarySpeciesFr, raw.primaryScientificName, catalog);
+  const primarySpeciesFr = raw.primarySpeciesFr || primaryMatched?.nom || null;
+  const primaryScientificName = raw.primaryScientificName || primaryMatched?.scientificName || null;
+
+  let matchStatus: AiMatchStatus = 'inconclusive';
+  if (!raw.hasAnimal || raw.isFraudOrScreen) {
+    matchStatus = 'no_animal';
+  } else if (raw.confidencePct < minConfidencePct || !primarySpeciesFr) {
+    matchStatus = 'inconclusive';
+  } else if (isUnknownDeclared) {
+    matchStatus = 'unknown_identified';
+  } else if (
+    speciesNamesMatch(declaredSpeciesName, primarySpeciesFr, primaryScientificName) ||
+    (primaryMatched && speciesNamesMatch(declaredSpeciesName, primaryMatched.nom, primaryMatched.scientificName))
+  ) {
+    matchStatus = 'match';
+  } else {
+    matchStatus = 'mismatch';
+  }
+
+  let reasoningFr = raw.reasoningFr;
+  if (!reasoningFr) {
+    if (matchStatus === 'no_animal') {
+      reasoningFr = 'Aucun animal clairement identifiable sur la photo (ou capture suspecte).';
+    } else if (matchStatus === 'unknown_identified') {
+      reasoningFr = `Espèce déclarée comme inconnue : proposition ${primarySpeciesFr} (${primaryScientificName || 'taxon identifié'}) à ${raw.confidencePct} %.`;
+    } else if (matchStatus === 'match') {
+      reasoningFr = `Concordance visuelle confirmée avec la déclaration (${raw.confidencePct} %).`;
+    } else if (matchStatus === 'mismatch') {
+      reasoningFr = `Écart détecté : la photo correspond plutôt à ${primarySpeciesFr} (${raw.confidencePct} %).`;
+    } else {
+      reasoningFr = `Certitude insuffisante (${raw.confidencePct} % < seuil ${minConfidencePct} %) : vérification humaine requise.`;
+    }
+  }
+
+  return {
+    providerUsed: raw.providerUsed,
+    modelUsed: raw.modelUsed,
+    isUnknownDeclared,
+    primarySpeciesFr,
+    primaryScientificName,
+    matchedEspeceId: primaryMatched?.id ?? null,
+    matchedEspeceNom: primaryMatched?.nom ?? null,
+    inCatalog: Boolean(primaryMatched?.inCatalog),
+    confidencePct: raw.confidencePct,
+    matchStatus,
+    top3,
+    reasoningFr,
+  };
+}
+
+export async function analyzePhotoBufferWithAi(
+  imageBuffer: Buffer,
+  imageMime: string,
+  declaredSpeciesName: string | null,
+  overrideCfg?: Partial<InternalAiConfig>
+) {
+  const baseCfg = await getInternalAiConfig();
+  const cfg: InternalAiConfig = { ...baseCfg, ...(overrideCfg || {}) };
+  const catalog = await loadMergedSpeciesCatalog();
+  const t0 = Date.now();
+
+  let raw: RawAiClassification;
+  if (cfg.mode === 'bioclip_local') {
+    raw = await runBioclipLocalClassification(cfg, imageBuffer, imageMime, catalog);
+  } else if (cfg.mode === 'hybrid') {
+    let bioclipRaw: RawAiClassification | null = null;
+    try {
+      bioclipRaw = await runBioclipLocalClassification(cfg, imageBuffer, imageMime, catalog);
+    } catch {
+      bioclipRaw = null;
+    }
+    const prelim = bioclipRaw
+      ? finalizeClassification(bioclipRaw, catalog, declaredSpeciesName, cfg.minConfidencePct)
+      : null;
+    const bioclipSufficient =
+      bioclipRaw &&
+      prelim &&
+      bioclipRaw.confidencePct >= cfg.hybridEscalationPct &&
+      (prelim.matchStatus === 'match' || prelim.matchStatus === 'unknown_identified');
+
+    if (bioclipSufficient && bioclipRaw) {
+      raw = bioclipRaw;
+    } else if (cfg.visionApiKey || cfg.visionProvider === 'openai_compatible') {
+      raw = await runVisionApiClassification(cfg, imageBuffer, imageMime, catalog, declaredSpeciesName);
+      raw.providerUsed = bioclipRaw ? `hybrid:${raw.providerUsed}` : raw.providerUsed;
+    } else if (bioclipRaw) {
+      raw = bioclipRaw;
+    } else {
+      throw new Error('Ni BioCLIP local ni API Vision ne sont disponibles pour cette analyse.');
+    }
+  } else {
+    raw = await runVisionApiClassification(cfg, imageBuffer, imageMime, catalog, declaredSpeciesName);
+  }
+
+  const finalized = finalizeClassification(raw, catalog, declaredSpeciesName, cfg.minConfidencePct);
+  return {
+    ...finalized,
+    durationMs: Date.now() - t0,
+  };
+}
+
+export async function testAiSpeciesConnection(override?: {
+  mode?: AiSpeciesMode;
+  visionProvider?: AiVisionProvider;
+  visionModel?: string;
+  visionBaseUrl?: string;
+  visionApiKey?: string;
+  bioclipUrl?: string;
+}): Promise<{ ok: boolean; details: string; latencyMs: number; bioclipStatus?: string; visionStatus?: string }> {
+  const baseCfg = await getInternalAiConfig();
+  const cfg: InternalAiConfig = {
+    ...baseCfg,
+    mode: override?.mode || baseCfg.mode,
+    visionProvider: override?.visionProvider || baseCfg.visionProvider,
+    visionModel: override?.visionModel?.trim() || baseCfg.visionModel,
+    visionBaseUrl: override?.visionBaseUrl !== undefined ? override.visionBaseUrl.trim() : baseCfg.visionBaseUrl,
+    visionApiKey: override?.visionApiKey?.trim() ? override.visionApiKey.trim() : baseCfg.visionApiKey,
+    bioclipUrl: override?.bioclipUrl?.trim() ? override.bioclipUrl.trim().replace(/\/+$/, '') : baseCfg.bioclipUrl,
+  };
+
+  const t0 = Date.now();
+  let bioclipStatus: string | undefined;
+  let visionStatus: string | undefined;
+
+  if (cfg.mode === 'bioclip_local' || cfg.mode === 'hybrid') {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const resp = await fetch(`${cfg.bioclipUrl}/health`, { signal: controller.signal });
+      if (resp.ok) {
+        const j: any = await resp.json().catch(() => ({}));
+        bioclipStatus = `OK (${j?.model || 'BioCLIP'})`;
+      } else {
+        bioclipStatus = `Erreur HTTP ${resp.status}`;
+      }
+    } catch (err: any) {
+      bioclipStatus = `Injoignable (${err?.message || 'timeout'})`;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  if (cfg.mode === 'vision_api' || cfg.mode === 'hybrid') {
+    if (!cfg.visionApiKey && cfg.visionProvider !== 'openai_compatible') {
+      visionStatus = 'Clé API manquante';
+    } else {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+      try {
+        if (cfg.visionProvider === 'gemini') {
+          const baseUrl = (cfg.visionBaseUrl || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
+          const model = cfg.visionModel || 'gemini-2.5-flash';
+          const resp = await fetch(
+            `${baseUrl}/v1beta/models/${encodeURIComponent(model)}?key=${encodeURIComponent(cfg.visionApiKey || '')}`,
+            { signal: controller.signal }
+          );
+          if (resp.ok) {
+            visionStatus = `OK (Gemini ${model})`;
+          } else {
+            const txt = await resp.text().catch(() => '');
+            visionStatus = `Erreur HTTP ${resp.status} ${txt.slice(0, 120)}`;
+          }
+        } else {
+          const baseUrl = (
+            cfg.visionBaseUrl ||
+            (cfg.visionProvider === 'openai' ? 'https://api.openai.com/v1' : 'http://127.0.0.1:11434/v1')
+          ).replace(/\/+$/, '');
+          const resp = await fetch(`${baseUrl}/models`, {
+            headers: cfg.visionApiKey ? { Authorization: `Bearer ${cfg.visionApiKey}` } : {},
+            signal: controller.signal,
+          });
+          if (resp.ok) {
+            visionStatus = `OK (${cfg.visionProvider} / ${cfg.visionModel})`;
+          } else {
+            const txt = await resp.text().catch(() => '');
+            visionStatus = `Erreur HTTP ${resp.status} ${txt.slice(0, 120)}`;
+          }
+        }
+      } catch (err: any) {
+        visionStatus = `Injoignable (${err?.message || 'timeout'})`;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+  }
+
+  const latencyMs = Date.now() - t0;
+  const bioclipOk = bioclipStatus?.startsWith('OK');
+  const visionOk = visionStatus?.startsWith('OK');
+  const ok =
+    cfg.mode === 'bioclip_local'
+      ? Boolean(bioclipOk)
+      : cfg.mode === 'vision_api'
+        ? Boolean(visionOk)
+        : Boolean(bioclipOk || visionOk);
+
+  const parts: string[] = [];
+  if (bioclipStatus) parts.push(`BioCLIP local : ${bioclipStatus}`);
+  if (visionStatus) parts.push(`API Vision : ${visionStatus}`);
+  return {
+    ok,
+    details: parts.join(' | ') || 'Aucune cible configurée',
+    latencyMs,
+    bioclipStatus,
+    visionStatus,
+  };
+}
+
+async function isDailyQuotaExceeded(limit: number): Promise<boolean> {
+  const res = await pg.query(
+    `SELECT COUNT(*)::int AS cnt FROM prelevement_ai_analyses WHERE analyzed_at >= CURRENT_DATE`
+  );
+  return Number(res.rows?.[0]?.cnt || 0) >= limit;
+}
+
+function mapAnalysisDbRow(r: any): PrelevementAiAnalysisRecord {
+  let top3: AiSpeciesCandidatePrediction[] = [];
+  try {
+    const raw = typeof r.top3_json === 'string' ? JSON.parse(r.top3_json) : r.top3_json;
+    if (Array.isArray(raw)) top3 = raw;
+  } catch {
+    top3 = [];
+  }
+  return {
+    id: Number(r.id),
+    recordSource: r.record_source === 'declaration' ? 'declaration' : 'activity',
+    recordId: Number(r.record_id),
+    status: r.status === 'failed' ? 'failed' : 'completed',
+    providerUsed: String(r.provider_used || ''),
+    modelUsed: String(r.model_used || ''),
+    declaredSpeciesName: r.declared_species_name ?? null,
+    isUnknownDeclared: Boolean(r.is_unknown_declared),
+    primarySpeciesFr: r.primary_species_fr ?? null,
+    primaryScientificName: r.primary_scientific_name ?? null,
+    matchedEspeceId: r.matched_espece_id != null ? Number(r.matched_espece_id) : null,
+    matchedEspeceNom: r.matched_espece_nom ?? null,
+    inCatalog: Boolean(r.in_catalog),
+    confidencePct: Number(r.confidence_pct || 0),
+    matchStatus: (r.match_status || 'inconclusive') as AiMatchStatus,
+    top3,
+    reasoningFr: r.reasoning_fr ?? null,
+    durationMs: Number(r.duration_ms || 0),
+    errorMessage: r.error_message ?? null,
+    analyzedAt: r.analyzed_at ? new Date(r.analyzed_at).toISOString() : new Date().toISOString(),
+  };
+}
+
+export async function analyzePrelevementById(
+  recordSource: 'activity' | 'declaration',
+  recordId: number,
+  opts?: { force?: boolean; triggeredByUserId?: number | null }
+): Promise<PrelevementAiAnalysisRecord> {
+  await ensureAiSpeciesTables();
+  const cfg = await getInternalAiConfig();
+  if (!cfg.enabled && !opts?.force) {
+    throw new Error('Le module IA de vérification des espèces est désactivé dans le SuperAdmin.');
+  }
+  if (!opts?.force && (await isDailyQuotaExceeded(cfg.dailyQuotaLimit))) {
+    throw new Error(`Quota journalier IA atteint (${cfg.dailyQuotaLimit} analyses/jour).`);
+  }
+
+  const rowRes =
+    recordSource === 'activity'
+      ? await pg.query(
+          `SELECT id, species_name AS declared_name, photo_data, photo_mime FROM hunting_activities WHERE id = $1 LIMIT 1`,
+          [recordId]
+        )
+      : await pg.query(
+          `SELECT id, nom_espece AS declared_name, photo_data, photo_mime FROM declaration_especes WHERE id = $1 LIMIT 1`,
+          [recordId]
+        );
+  const row = rowRes.rows?.[0];
+  if (!row) {
+    throw new Error('Prélèvement introuvable pour analyse IA.');
+  }
+  if (!row.photo_data) {
+    throw new Error('Aucune photo personnalisée disponible sur ce prélèvement.');
+  }
+
+  const binary = await resolveStoredBinary(row.photo_data);
+  if (!binary || binary.length === 0) {
+    throw new Error('Impossible de lire la photo du prélèvement pour analyse IA.');
+  }
+
+  const declaredName = row.declared_name ? String(row.declared_name).trim() : null;
+  const imageMime = String(row.photo_mime || 'image/webp');
+
+  try {
+    const result = await analyzePhotoBufferWithAi(binary, imageMime, declaredName);
+    const upserted = await pg.query(
+      `
+        INSERT INTO prelevement_ai_analyses (
+          record_source, record_id, status, provider_used, model_used,
+          declared_species_name, is_unknown_declared,
+          primary_species_fr, primary_scientific_name,
+          matched_espece_id, matched_espece_nom, in_catalog,
+          confidence_pct, match_status, top3_json, reasoning_fr,
+          duration_ms, error_message, triggered_by_user_id, analyzed_at
+        ) VALUES (
+          $1, $2, 'completed', $3, $4,
+          $5, $6,
+          $7, $8,
+          $9, $10, $11,
+          $12, $13, $14::jsonb, $15,
+          $16, NULL, $17, NOW()
+        )
+        ON CONFLICT (record_source, record_id)
+        DO UPDATE SET
+          status = 'completed',
+          provider_used = EXCLUDED.provider_used,
+          model_used = EXCLUDED.model_used,
+          declared_species_name = EXCLUDED.declared_species_name,
+          is_unknown_declared = EXCLUDED.is_unknown_declared,
+          primary_species_fr = EXCLUDED.primary_species_fr,
+          primary_scientific_name = EXCLUDED.primary_scientific_name,
+          matched_espece_id = EXCLUDED.matched_espece_id,
+          matched_espece_nom = EXCLUDED.matched_espece_nom,
+          in_catalog = EXCLUDED.in_catalog,
+          confidence_pct = EXCLUDED.confidence_pct,
+          match_status = EXCLUDED.match_status,
+          top3_json = EXCLUDED.top3_json,
+          reasoning_fr = EXCLUDED.reasoning_fr,
+          duration_ms = EXCLUDED.duration_ms,
+          error_message = NULL,
+          triggered_by_user_id = EXCLUDED.triggered_by_user_id,
+          analyzed_at = NOW()
+        RETURNING *
+      `,
+      [
+        recordSource,
+        recordId,
+        result.providerUsed,
+        result.modelUsed,
+        declaredName,
+        result.isUnknownDeclared,
+        result.primarySpeciesFr,
+        result.primaryScientificName,
+        result.matchedEspeceId,
+        result.matchedEspeceNom,
+        result.inCatalog,
+        result.confidencePct,
+        result.matchStatus,
+        JSON.stringify(result.top3),
+        result.reasoningFr,
+        result.durationMs,
+        opts?.triggeredByUserId ?? null,
+      ]
+    );
+    return mapAnalysisDbRow(upserted.rows[0]);
+  } catch (err: any) {
+    const errMsg = String(err?.message || 'Erreur analyse IA').slice(0, 500);
+    await pg.query(
+      `
+        INSERT INTO prelevement_ai_analyses (
+          record_source, record_id, status, provider_used, model_used,
+          declared_species_name, is_unknown_declared,
+          confidence_pct, match_status, error_message, triggered_by_user_id, analyzed_at
+        ) VALUES (
+          $1, $2, 'failed', $3, $4, $5, $6, 0, 'error', $7, $8, NOW()
+        )
+        ON CONFLICT (record_source, record_id)
+        DO UPDATE SET
+          status = 'failed',
+          provider_used = EXCLUDED.provider_used,
+          model_used = EXCLUDED.model_used,
+          match_status = 'error',
+          error_message = EXCLUDED.error_message,
+          triggered_by_user_id = EXCLUDED.triggered_by_user_id,
+          analyzed_at = NOW()
+      `,
+      [
+        recordSource,
+        recordId,
+        cfg.mode,
+        cfg.visionModel,
+        declaredName,
+        isUnknownSpeciesName(declaredName),
+        errMsg,
+        opts?.triggeredByUserId ?? null,
+      ]
+    );
+    throw err;
+  }
+}
+
+/**
+ * Déclenchement asynchrone non bloquant après une soumission de prélèvement sur le terrain.
+ * Ne ralentit jamais la réponse HTTP ni l'outbox APK.
+ */
+export function enqueuePrelevementAiAnalysis(
+  recordSource: 'activity' | 'declaration',
+  recordId: number | null | undefined,
+  declaredSpeciesName?: string | null
+): void {
+  const id = Number(recordId);
+  if (!Number.isInteger(id) || id <= 0) return;
+  const key = `${recordSource}:${id}`;
+  if (activeJobs.has(key)) return;
+  activeJobs.add(key);
+
+  setImmediate(() => {
+    void (async () => {
+      try {
+        const cfg = await getInternalAiConfig();
+        if (!cfg.enabled || !cfg.autoAnalyzeOnSubmit) return;
+        const unknown = isUnknownSpeciesName(declaredSpeciesName);
+        if (cfg.autoAnalyzeUnknownOnly && !unknown) return;
+        if (await isDailyQuotaExceeded(cfg.dailyQuotaLimit)) return;
+        await analyzePrelevementById(recordSource, id, { force: false });
+      } catch (err: any) {
+        console.warn(`[speciesAiService] Analyse asynchrone ignorée (${key}):`, err?.message || err);
+      } finally {
+        activeJobs.delete(key);
+      }
+    })();
+  });
+}
+
+export async function loadAiAnalysesMapForRecords(
+  records: Array<{ recordSource: 'activity' | 'declaration'; id: number }>
+): Promise<Map<string, PrelevementAiAnalysisRecord>> {
+  const map = new Map<string, PrelevementAiAnalysisRecord>();
+  if (records.length === 0) return map;
+  try {
+    await ensureAiSpeciesTables();
+    const actIds = records.filter((r) => r.recordSource === 'activity').map((r) => r.id);
+    const declIds = records.filter((r) => r.recordSource === 'declaration').map((r) => r.id);
+    const clauses: string[] = [];
+    const params: any[] = [];
+    if (actIds.length > 0) {
+      params.push(actIds);
+      clauses.push(`(record_source = 'activity' AND record_id = ANY($${params.length}::int[]))`);
+    }
+    if (declIds.length > 0) {
+      params.push(declIds);
+      clauses.push(`(record_source = 'declaration' AND record_id = ANY($${params.length}::int[]))`);
+    }
+    if (clauses.length === 0) return map;
+    const res = await pg.query(
+      `SELECT * FROM prelevement_ai_analyses WHERE ${clauses.join(' OR ')}`,
+      params
+    );
+    for (const row of res.rows || []) {
+      const mapped = mapAnalysisDbRow(row);
+      map.set(`${mapped.recordSource}-${mapped.recordId}`, mapped);
+    }
+  } catch (err: any) {
+    console.warn('[speciesAiService] Lecture batch analyses IA ignorée:', err?.message || err);
+  }
+  return map;
+}
+
+export async function recordPrelevementCorrectionLog(
+  input: PrelevementCorrectionLogInput
+): Promise<number | null> {
+  try {
+    await ensureAiSpeciesTables();
+    // Récupérer la dernière analyse IA associée si non fournie explicitement
+    let aiFr = input.aiSuggestedSpeciesFr ?? null;
+    let aiSci = input.aiSuggestedScientificName ?? null;
+    let aiConf = input.aiConfidencePct ?? null;
+    let aiStatus = input.aiMatchStatus ?? null;
+    if (!aiFr) {
+      const aiRes = await pg.query(
+        `SELECT primary_species_fr, primary_scientific_name, confidence_pct, match_status
+         FROM prelevement_ai_analyses
+         WHERE record_source = $1 AND record_id = $2
+         LIMIT 1`,
+        [input.recordSource, input.recordId]
+      );
+      const aiRow = aiRes.rows?.[0];
+      if (aiRow) {
+        aiFr = aiRow.primary_species_fr ?? null;
+        aiSci = aiRow.primary_scientific_name ?? null;
+        aiConf = aiRow.confidence_pct != null ? Number(aiRow.confidence_pct) : null;
+        aiStatus = aiRow.match_status ?? null;
+      }
+    }
+
+    const res = await pg.query(
+      `
+        INSERT INTO prelevement_correction_logs (
+          record_source, record_id, hunter_id, hunter_name, guide_id, guide_name,
+          permit_number, photo_name,
+          original_species_name, original_scientific_name, original_quantity, original_sex, original_hunting_date,
+          corrected_species_name, corrected_scientific_name, corrected_quantity, corrected_sex, corrected_hunting_date,
+          ai_suggested_species_fr, ai_suggested_scientific_name, ai_confidence_pct, ai_match_status,
+          applied_ai_suggestion, correction_note,
+          corrected_by_user_id, corrected_by_name, corrected_by_role
+        ) VALUES (
+          $1, $2, $3, $4, $5, $6,
+          $7, $8,
+          $9, $10, $11, $12, $13,
+          $14, $15, $16, $17, $18,
+          $19, $20, $21, $22,
+          $23, $24,
+          $25, $26, $27
+        )
+        RETURNING id
+      `,
+      [
+        input.recordSource,
+        input.recordId,
+        input.hunterId ?? null,
+        input.hunterName ?? null,
+        input.guideId ?? null,
+        input.guideName ?? null,
+        input.permitNumber ?? null,
+        input.photoName ?? null,
+        input.originalSpeciesName ?? null,
+        input.originalScientificName ?? null,
+        input.originalQuantity ?? null,
+        input.originalSex ?? null,
+        input.originalHuntingDate ?? null,
+        input.correctedSpeciesName ?? null,
+        input.correctedScientificName ?? null,
+        input.correctedQuantity ?? null,
+        input.correctedSex ?? null,
+        input.correctedHuntingDate ?? null,
+        aiFr,
+        aiSci,
+        aiConf,
+        aiStatus,
+        Boolean(input.appliedAiSuggestion),
+        input.correctionNote ?? null,
+        input.correctedByUserId ?? null,
+        input.correctedByName ?? null,
+        input.correctedByRole ?? null,
+      ]
+    );
+    return res.rows?.[0]?.id != null ? Number(res.rows[0].id) : null;
+  } catch (err: any) {
+    console.warn('[speciesAiService] Journalisation correction ignorée:', err?.message || err);
+    return null;
+  }
+}
+
+export async function listPrelevementCorrectionLogs(filters?: {
+  limit?: number;
+  search?: string;
+  onlyAiAssisted?: boolean;
+}) {
+  await ensureAiSpeciesTables();
+  const safeLimit = Math.max(1, Math.min(500, Number(filters?.limit) || 200));
+  const clauses: string[] = [];
+  const params: any[] = [];
+
+  if (filters?.onlyAiAssisted) {
+    clauses.push('applied_ai_suggestion = true');
+  }
+  if (filters?.search && filters.search.trim()) {
+    params.push(`%${filters.search.trim().toLowerCase()}%`);
+    const p = `$${params.length}`;
+    clauses.push(
+      `(LOWER(COALESCE(hunter_name, '')) LIKE ${p}
+        OR LOWER(COALESCE(permit_number, '')) LIKE ${p}
+        OR LOWER(COALESCE(original_species_name, '')) LIKE ${p}
+        OR LOWER(COALESCE(corrected_species_name, '')) LIKE ${p}
+        OR LOWER(COALESCE(ai_suggested_species_fr, '')) LIKE ${p}
+        OR LOWER(COALESCE(corrected_by_name, '')) LIKE ${p})`
+    );
+  }
+
+  params.push(safeLimit);
+  const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
+  const res = await pg.query(
+    `SELECT * FROM prelevement_correction_logs ${whereSql} ORDER BY created_at DESC LIMIT $${params.length}`,
+    params
+  );
+
+  return (res.rows || []).map((r: any) => ({
+    id: Number(r.id),
+    recordSource: r.record_source,
+    recordId: Number(r.record_id),
+    hunterId: r.hunter_id != null ? Number(r.hunter_id) : null,
+    hunterName: r.hunter_name || null,
+    guideId: r.guide_id != null ? Number(r.guide_id) : null,
+    guideName: r.guide_name || null,
+    permitNumber: r.permit_number || null,
+    photoName: r.photo_name || null,
+    originalSpeciesName: r.original_species_name || null,
+    originalScientificName: r.original_scientific_name || null,
+    originalQuantity: r.original_quantity != null ? Number(r.original_quantity) : null,
+    originalSex: r.original_sex || null,
+    originalHuntingDate: r.original_hunting_date ? new Date(r.original_hunting_date).toISOString() : null,
+    correctedSpeciesName: r.corrected_species_name || null,
+    correctedScientificName: r.corrected_scientific_name || null,
+    correctedQuantity: r.corrected_quantity != null ? Number(r.corrected_quantity) : null,
+    correctedSex: r.corrected_sex || null,
+    correctedHuntingDate: r.corrected_hunting_date ? new Date(r.corrected_hunting_date).toISOString() : null,
+    aiSuggestedSpeciesFr: r.ai_suggested_species_fr || null,
+    aiSuggestedScientificName: r.ai_suggested_scientific_name || null,
+    aiConfidencePct: r.ai_confidence_pct != null ? Number(r.ai_confidence_pct) : null,
+    aiMatchStatus: r.ai_match_status || null,
+    appliedAiSuggestion: Boolean(r.applied_ai_suggestion),
+    correctionNote: r.correction_note || null,
+    correctedByUserId: r.corrected_by_user_id != null ? Number(r.corrected_by_user_id) : null,
+    correctedByName: r.corrected_by_name || null,
+    correctedByRole: r.corrected_by_role || null,
+    createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+  }));
+}
+
+export async function getAiSpeciesDashboardStats() {
+  await ensureAiSpeciesTables();
+  const [aiRes, corrRes] = await Promise.all([
+    pg.query(`
+      SELECT
+        COUNT(*)::int AS total_analyses,
+        COUNT(*) FILTER (WHERE analyzed_at >= CURRENT_DATE)::int AS today_analyses,
+        COUNT(*) FILTER (WHERE match_status = 'match')::int AS match_count,
+        COUNT(*) FILTER (WHERE match_status = 'mismatch')::int AS mismatch_count,
+        COUNT(*) FILTER (WHERE match_status = 'unknown_identified')::int AS unknown_identified_count,
+        COUNT(*) FILTER (WHERE match_status IN ('inconclusive', 'no_animal'))::int AS inconclusive_count,
+        COALESCE(ROUND(AVG(confidence_pct) FILTER (WHERE status = 'completed')), 0)::int AS avg_confidence_pct
+      FROM prelevement_ai_analyses
+    `),
+    pg.query(`
+      SELECT
+        COUNT(*)::int AS total_corrections,
+        COUNT(*) FILTER (WHERE applied_ai_suggestion = true)::int AS ai_assisted_corrections,
+        COUNT(*) FILTER (WHERE created_at >= CURRENT_DATE)::int AS today_corrections
+      FROM prelevement_correction_logs
+    `),
+  ]);
+
+  const a = aiRes.rows?.[0] || {};
+  const c = corrRes.rows?.[0] || {};
+  return {
+    totalAnalyses: Number(a.total_analyses || 0),
+    todayAnalyses: Number(a.today_analyses || 0),
+    matchCount: Number(a.match_count || 0),
+    mismatchCount: Number(a.mismatch_count || 0),
+    unknownIdentifiedCount: Number(a.unknown_identified_count || 0),
+    inconclusiveCount: Number(a.inconclusive_count || 0),
+    avgConfidencePct: Number(a.avg_confidence_pct || 0),
+    totalCorrections: Number(c.total_corrections || 0),
+    aiAssistedCorrections: Number(c.ai_assisted_corrections || 0),
+    todayCorrections: Number(c.today_corrections || 0),
+  };
+}

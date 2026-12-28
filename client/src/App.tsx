@@ -128,6 +128,7 @@ const SectorRequests = lazy(() => import("@/pages/Secteur/SectorRequests"));
 const SousSecteurDashboard = lazy(() => import("@/pages/sous-secteur/SousSecteurDashboard"));
 const AffectationsPage = lazy(() => import("@/pages/SuperAdmin/AffectationsPage"));
 const SuperAdminAgentsPage = lazy(() => import("@/pages/SuperAdmin/AgentsPage"));
+const AiSpeciesPage = lazy(() => import("@/pages/SuperAdmin/AiSpeciesPage"));
 const DomainesPage = lazy(() => import("@/pages/SuperAdmin/DomainesPage"));
 const RolesMetierPage = lazy(() => import("@/pages/SuperAdmin/RolesMetierPage"));
 const ThemePage = lazy(() => import("@/pages/SuperAdmin/ThemePage"));
@@ -976,6 +977,13 @@ function Router() {
           <ChasseRoute>
             <ProtectedRoute adminOnly superAdminOnly>
               <DevicesPage />
+            </ProtectedRoute>
+          </ChasseRoute>
+        </Route>
+        <Route path="/superadmin/ia-especes">
+          <ChasseRoute>
+            <ProtectedRoute adminOnly superAdminOnly>
+              <AiSpeciesPage />
             </ProtectedRoute>
           </ChasseRoute>
         </Route>

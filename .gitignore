@@ -74,6 +74,9 @@ scratch/
 # Python cache
 __pycache__/
 *.pyc
+.venv/
+deploy/bioclip-service/.venv/
+deploy/bioclip-service/hf-cache/
 
 # Tauri large binaries
 client/src-tauri/node-minimal/node.exe

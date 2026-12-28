@@ -51,6 +51,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ClipboardList,
   Download,
   Edit,
   FileSpreadsheet,
@@ -63,12 +64,42 @@ import {
   MoreVertical,
   Search,
   Send,
+  Sparkles,
   Table2,
   Trash2,
   Upload,
   X,
 } from "lucide-react";
 import { type CSSProperties, useEffect, useLayoutEffect, useMemo, useState } from "react";
+
+export interface PrelevementAiCandidate {
+  speciesFr: string;
+  scientificName: string;
+  confidencePct: number;
+  matchedEspeceId: number | null;
+  matchedEspeceNom: string | null;
+  inCatalog: boolean;
+}
+
+export interface PrelevementAiAnalysis {
+  id: number;
+  status: "completed" | "failed";
+  providerUsed: string;
+  modelUsed: string;
+  declaredSpeciesName: string | null;
+  isUnknownDeclared: boolean;
+  primarySpeciesFr: string | null;
+  primaryScientificName: string | null;
+  matchedEspeceId: number | null;
+  matchedEspeceNom: string | null;
+  inCatalog: boolean;
+  confidencePct: number;
+  matchStatus: "match" | "mismatch" | "unknown_identified" | "inconclusive" | "no_animal" | "error";
+  top3: PrelevementAiCandidate[];
+  reasoningFr: string | null;
+  errorMessage: string | null;
+  analyzedAt: string;
+}
 
 export interface PrelevementRecord {
   id: number;
@@ -109,6 +140,7 @@ export interface PrelevementRecord {
   isInAmodieeZone: boolean;
   amodieeZoneId?: number | null;
   amodieeZoneName?: string | null;
+  aiAnalysis?: PrelevementAiAnalysis | null;
 }
 
 interface SpeciesOption {
@@ -165,6 +197,7 @@ export default function HuntersPrelevementsModal({
   const [failedThumbKeys, setFailedThumbKeys] = useState<Record<string, boolean>>({});
   const [editingItem, setEditingItem] = useState<PrelevementRecord | null>(null);
   const [editForm, setEditForm] = useState({
+    speciesId: "",
     speciesName: "",
     scientificName: "",
     quantity: "1",
@@ -177,7 +210,12 @@ export default function HuntersPrelevementsModal({
     photoMime: "",
     photoName: "",
     validateAfterSave: false,
+    appliedAiSuggestion: false,
+    correctionNote: "",
   });
+  const [journalOpen, setJournalOpen] = useState(false);
+  const [journalSearch, setJournalSearch] = useState("");
+  const [verifyingKey, setVerifyingKey] = useState<string | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [deletingItem, setDeletingItem] = useState<PrelevementRecord | null>(null);
   const [validatingItem, setValidatingItem] = useState<PrelevementRecord | null>(null);
@@ -429,6 +467,7 @@ export default function HuntersPrelevementsModal({
   const openEditDialog = (item: PrelevementRecord) => {
     setEditingItem(item);
     setEditForm({
+      speciesId: item.speciesId != null ? String(item.speciesId) : "",
       speciesName: item.speciesName || "",
       scientificName: item.scientificName || "",
       quantity: String(item.quantity || 1),
@@ -441,7 +480,71 @@ export default function HuntersPrelevementsModal({
       photoMime: "",
       photoName: "",
       validateAfterSave: false,
+      appliedAiSuggestion: false,
+      correctionNote: "",
     });
+  };
+
+  const { data: correctionLogsData, isLoading: correctionLogsLoading } = useQuery<{ items: any[] }>({
+    queryKey: ["/api/hunting-activities/admin/prelevements/correction-logs", journalSearch],
+    queryFn: async () => {
+      const qs = journalSearch.trim()
+        ? `?limit=250&search=${encodeURIComponent(journalSearch.trim())}`
+        : "?limit=250";
+      return apiRequest({
+        url: `/api/hunting-activities/admin/prelevements/correction-logs${qs}`,
+        method: "GET",
+      });
+    },
+    enabled: open && journalOpen,
+  });
+
+  const handleRunAiVerify = async (item: PrelevementRecord) => {
+    const key = `${item.recordSource}-${item.id}`;
+    setVerifyingKey(key);
+    try {
+      const res: any = await apiRequest({
+        url: `/api/hunting-activities/admin/prelevements/${item.recordSource}/${item.id}/ai-verify`,
+        method: "POST",
+      });
+      const analysis: PrelevementAiAnalysis | null = res?.analysis || null;
+      if (analysis && editingItem && editingItem.recordSource === item.recordSource && editingItem.id === item.id) {
+        setEditingItem({ ...editingItem, aiAnalysis: analysis });
+      }
+      await queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements"] });
+      toast({
+        title: "Analyse IA terminée",
+        description: analysis?.primarySpeciesFr
+          ? `${analysis.primarySpeciesFr} (${analysis.confidencePct} %)`
+          : "Vérification IA enregistrée.",
+      });
+    } catch (err: any) {
+      toast({
+        title: "Analyse IA impossible",
+        description: err?.message || "Vérifiez la configuration IA dans le SuperAdmin.",
+        variant: "destructive",
+      });
+    } finally {
+      setVerifyingKey(null);
+    }
+  };
+
+  const applyAiCandidateToEditForm = (cand: {
+    speciesFr?: string | null;
+    scientificName?: string | null;
+    matchedEspeceId?: number | null;
+    matchedEspeceNom?: string | null;
+  }) => {
+    const nextName = String(cand.matchedEspeceNom || cand.speciesFr || "").trim();
+    const nextSci = String(cand.scientificName || "").trim();
+    if (!nextName) return;
+    setEditForm((prev) => ({
+      ...prev,
+      speciesId: cand.matchedEspeceId != null ? String(cand.matchedEspeceId) : prev.speciesId,
+      speciesName: nextName,
+      scientificName: nextSci || prev.scientificName,
+      appliedAiSuggestion: true,
+    }));
   };
 
   const buildPrelevementMessageDraft = (
@@ -535,6 +638,7 @@ export default function HuntersPrelevementsModal({
         url: `/api/hunting-activities/admin/prelevements/${editingItem.recordSource}/${editingItem.id}`,
         method: "PATCH",
         data: {
+          ...(editForm.speciesId ? { speciesId: Number(editForm.speciesId) || undefined } : {}),
           speciesName: editForm.speciesName.trim(),
           scientificName: editForm.scientificName.trim() || null,
           quantity: Number(editForm.quantity) || 1,
@@ -543,6 +647,8 @@ export default function HuntersPrelevementsModal({
           lon: editForm.lon.trim() === "" ? null : Number(editForm.lon.replace(",", ".")),
           location: editForm.location.trim() || null,
           huntingDate: editForm.huntingDate ? new Date(editForm.huntingDate).toISOString() : undefined,
+          appliedAiSuggestion: Boolean(editForm.appliedAiSuggestion),
+          ...(editForm.correctionNote.trim() ? { correctionNote: editForm.correctionNote.trim() } : {}),
           ...(editForm.photoDataUrl
             ? {
                 photoDataUrl: editForm.photoDataUrl,
@@ -568,6 +674,7 @@ export default function HuntersPrelevementsModal({
       setEditingItem(null);
       setFailedThumbKeys({});
       queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements/correction-logs"] });
       queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
       if (hId) {
@@ -674,6 +781,7 @@ export default function HuntersPrelevementsModal({
       });
       setDeletingItem(null);
       queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements/correction-logs"] });
       queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities"] });
       queryClient.invalidateQueries({ queryKey: ["/api/taxes"] });
       queryClient.invalidateQueries({ queryKey: ["/api/taxes/by-permit"] });
@@ -784,6 +892,17 @@ export default function HuntersPrelevementsModal({
                   <AlertTriangle className="h-3 w-3 shrink-0" />
                   <span>{totalRejectedCount} rejet(s)</span>
                 </button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setJournalOpen(true)}
+                  className="h-7 px-2.5 text-xs gap-1 whitespace-nowrap shrink-0 border-emerald-300 text-emerald-800 hover:bg-emerald-50"
+                  title="Ouvrir le journal explicite des corrections (déclaré, proposition IA, corrigé)"
+                >
+                  <ClipboardList className="h-3.5 w-3.5 shrink-0" />
+                  <span>Journal corrections</span>
+                </Button>
                 <Button
                   type="button"
                   variant="outline"
@@ -1058,6 +1177,32 @@ export default function HuntersPrelevementsModal({
                                     {row.scientificName && (
                                       <div className="text-[10px] italic text-slate-500">{row.scientificName}</div>
                                     )}
+                                    {row.aiAnalysis && row.aiAnalysis.status === "completed" && (
+                                      <div
+                                        className={`mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium border max-w-[200px] ${
+                                          row.aiAnalysis.matchStatus === "match"
+                                            ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                            : row.aiAnalysis.matchStatus === "unknown_identified"
+                                              ? "bg-sky-50 text-sky-800 border-sky-200"
+                                              : row.aiAnalysis.matchStatus === "mismatch"
+                                                ? "bg-amber-50 text-amber-900 border-amber-300"
+                                                : row.aiAnalysis.matchStatus === "no_animal"
+                                                  ? "bg-red-50 text-red-800 border-red-200"
+                                                  : "bg-slate-50 text-slate-700 border-slate-200"
+                                        }`}
+                                        title={
+                                          row.aiAnalysis.reasoningFr ||
+                                          `IA : ${row.aiAnalysis.primarySpeciesFr || "-"} (${row.aiAnalysis.confidencePct} %)`
+                                        }
+                                      >
+                                        <Sparkles className="h-2.5 w-2.5 shrink-0" />
+                                        <span className="truncate">
+                                          {row.aiAnalysis.matchStatus === "no_animal"
+                                            ? "IA : Aucun animal"
+                                            : `${row.aiAnalysis.primarySpeciesFr || "Incertain"} (${row.aiAnalysis.confidencePct} %)`}
+                                        </span>
+                                      </div>
+                                    )}
                                   </td>
                                   <td className="py-2 px-2 border-r border-slate-100 text-center align-middle">
                                     <span className="font-bold text-slate-900 tabular-nums">{row.quantity}</span>
@@ -1211,6 +1356,20 @@ export default function HuntersPrelevementsModal({
                                             <Edit className="h-3.5 w-3.5 text-slate-600" />
                                             <span>Modifier</span>
                                           </DropdownMenuItem>
+                                          {row.hasPhoto && (
+                                            <DropdownMenuItem
+                                              disabled={verifyingKey === rowKey}
+                                              onClick={() => void handleRunAiVerify(row)}
+                                              className="gap-2 text-xs text-emerald-700 focus:text-emerald-800 focus:bg-emerald-50 cursor-pointer"
+                                            >
+                                              {verifyingKey === rowKey ? (
+                                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                              ) : (
+                                                <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
+                                              )}
+                                              <span>Vérifier par IA</span>
+                                            </DropdownMenuItem>
+                                          )}
                                           <DropdownMenuSeparator />
                                           <DropdownMenuItem
                                             onClick={() => setDeletingItem(row)}
@@ -1394,6 +1553,95 @@ export default function HuntersPrelevementsModal({
               );
             })()}
 
+            {/* Assistant IA de vérification de l'espèce (visible uniquement côté Agent/Admin) */}
+            {editingItem && (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-950">
+                    <Sparkles className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                    <span>Vérification IA de la photo</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {editingItem.aiAnalysis?.primarySpeciesFr && editingItem.aiAnalysis.status === "completed" && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="h-7 px-2.5 text-[11px] bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap shrink-0"
+                        onClick={() =>
+                          applyAiCandidateToEditForm({
+                            speciesFr: editingItem.aiAnalysis?.primarySpeciesFr,
+                            scientificName: editingItem.aiAnalysis?.primaryScientificName,
+                            matchedEspeceId: editingItem.aiAnalysis?.matchedEspeceId,
+                            matchedEspeceNom: editingItem.aiAnalysis?.matchedEspeceNom,
+                          })
+                        }
+                      >
+                        Appliquer IA
+                      </Button>
+                    )}
+                    {editingItem.hasPhoto && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={verifyingKey === `${editingItem.recordSource}-${editingItem.id}`}
+                        onClick={() => void handleRunAiVerify(editingItem)}
+                        className="h-7 px-2.5 text-[11px] bg-white whitespace-nowrap shrink-0"
+                      >
+                        {verifyingKey === `${editingItem.recordSource}-${editingItem.id}` ? (
+                          <Loader2 className="h-3 w-3 mr-1 animate-spin" />
+                        ) : (
+                          <Sparkles className="h-3 w-3 mr-1" />
+                        )}
+                        {editingItem.aiAnalysis ? "Relancer IA" : "Analyser IA"}
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {editingItem.aiAnalysis && editingItem.aiAnalysis.status === "completed" ? (
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                      <Badge className="bg-emerald-700 text-white text-[11px]">
+                        {editingItem.aiAnalysis.primarySpeciesFr || "Non concluant"} -{" "}
+                        {editingItem.aiAnalysis.confidencePct} %
+                      </Badge>
+                      {editingItem.aiAnalysis.primaryScientificName && (
+                        <span className="italic text-slate-600 text-[11px]">
+                          {editingItem.aiAnalysis.primaryScientificName}
+                        </span>
+                      )}
+                      <Badge variant="outline" className="text-[10px] bg-white">
+                        {editingItem.aiAnalysis.inCatalog ? "Catalogue SCODI" : "Hors catalogue"}
+                      </Badge>
+                    </div>
+                    {editingItem.aiAnalysis.reasoningFr && (
+                      <p className="text-[11px] text-slate-700">{editingItem.aiAnalysis.reasoningFr}</p>
+                    )}
+                    {editingItem.aiAnalysis.top3.length > 1 && (
+                      <div className="flex flex-wrap gap-1 pt-0.5">
+                        {editingItem.aiAnalysis.top3.map((cand, idx) => (
+                          <button
+                            key={idx}
+                            type="button"
+                            onClick={() => applyAiCandidateToEditForm(cand)}
+                            className="rounded border border-emerald-200 bg-white hover:bg-emerald-100/70 px-2 py-0.5 text-[10.5px] text-slate-800 transition-colors"
+                            title="Cliquer pour pré-remplir avec cette proposition"
+                          >
+                            {cand.speciesFr} ({cand.confidencePct} %)
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-slate-600">
+                    Aucune analyse IA encore enregistrée pour cette photo. Cliquez sur « Analyser IA » pour obtenir une identification avec pourcentage de certitude.
+                  </p>
+                )}
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="text-xs">Nom de l&apos;espèce *</Label>
@@ -1485,6 +1733,16 @@ export default function HuntersPrelevementsModal({
                   className="h-9 text-xs"
                 />
               </div>
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs">Motif de correction (journal d&apos;audit, optionnel)</Label>
+              <Input
+                value={editForm.correctionNote}
+                onChange={(e) => setEditForm((prev) => ({ ...prev, correctionNote: e.target.value }))}
+                className="h-9 text-xs"
+                placeholder="Ex: Espèce déclarée inconnue identifiée après vérification photo"
+              />
             </div>
 
             {editingItem?.recordSource === "declaration" && (editingItem.status === "rejected" || editingItem.status === "pending") && (
@@ -1834,6 +2092,117 @@ export default function HuntersPrelevementsModal({
               Fermer
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Journal explicite des corrections (avant / proposition IA / après) */}
+      <Dialog open={journalOpen} onOpenChange={setJournalOpen}>
+        <DialogContent className="w-[calc(100%-2rem)] sm:max-w-4xl max-h-[85vh] flex flex-col overflow-hidden rounded-2xl p-5">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <ClipboardList className="h-4 w-4 text-emerald-700 shrink-0" />
+              <span>Journal explicite des corrections de prélèvements</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Historique complet : espèce déclarée initialement par le chasseur/guide, proposition IA avec certitude et correction retenue par l&apos;agent.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="relative my-2">
+            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <Input
+              value={journalSearch}
+              onChange={(e) => setJournalSearch(e.target.value)}
+              placeholder="Filtrer par chasseur, permis, espèce initiale, espèce corrigée ou agent..."
+              className="h-8 pl-8 text-xs"
+            />
+          </div>
+
+          <div className="flex-1 min-h-0 overflow-auto rounded-lg border border-slate-200">
+            <table className="w-full text-xs border-collapse">
+              <thead className="sticky top-0 bg-slate-100 border-b border-slate-200 text-[11px] text-slate-700">
+                <tr>
+                  <th className="text-left px-2.5 py-2 font-semibold">Date</th>
+                  <th className="text-left px-2.5 py-2 font-semibold">Chasseur / Permis</th>
+                  <th className="text-left px-2.5 py-2 font-semibold">Déclaré (photo)</th>
+                  <th className="text-left px-2.5 py-2 font-semibold">Proposition IA</th>
+                  <th className="text-left px-2.5 py-2 font-semibold">Correction retenue</th>
+                  <th className="text-left px-2.5 py-2 font-semibold">Agent</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {correctionLogsLoading ? (
+                  <tr>
+                    <td colSpan={6} className="px-3 py-8 text-center text-slate-500">
+                      Chargement du journal...
+                    </td>
+                  </tr>
+                ) : (correctionLogsData?.items || []).length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-3 py-8 text-center text-slate-500">
+                      Aucune correction enregistrée pour le moment.
+                    </td>
+                  </tr>
+                ) : (
+                  (correctionLogsData?.items || []).map((log: any) => (
+                    <tr key={log.id} className="hover:bg-slate-50">
+                      <td className="px-2.5 py-2 whitespace-nowrap text-[11px] text-slate-600">
+                        {new Date(log.createdAt).toLocaleString("fr-FR", {
+                          day: "2-digit",
+                          month: "2-digit",
+                          year: "numeric",
+                          hour: "2-digit",
+                          minute: "2-digit",
+                        })}
+                      </td>
+                      <td className="px-2.5 py-2">
+                        <div className="font-medium text-slate-900">{log.hunterName || "-"}</div>
+                        <div className="text-[10.5px] text-slate-500">{log.permitNumber || "-"}</div>
+                      </td>
+                      <td className="px-2.5 py-2">
+                        <div className="font-medium text-slate-800">{log.originalSpeciesName || "Inconnue"}</div>
+                        <div className="text-[10.5px] text-slate-500">
+                          Qté {log.originalQuantity ?? 1}
+                          {log.photoName ? ` - ${log.photoName}` : ""}
+                        </div>
+                      </td>
+                      <td className="px-2.5 py-2">
+                        {log.aiSuggestedSpeciesFr ? (
+                          <>
+                            <div className="font-medium text-emerald-800">
+                              {log.aiSuggestedSpeciesFr} ({log.aiConfidencePct ?? 0} %)
+                            </div>
+                            <div className="text-[10.5px] italic text-slate-500">
+                              {log.aiSuggestedScientificName || "-"}
+                            </div>
+                          </>
+                        ) : (
+                          <span className="text-slate-400">-</span>
+                        )}
+                      </td>
+                      <td className="px-2.5 py-2">
+                        <div className="font-semibold text-slate-900 flex items-center gap-1">
+                          <span>{log.correctedSpeciesName || "-"}</span>
+                          {log.appliedAiSuggestion && (
+                            <Badge variant="secondary" className="text-[9px] px-1 py-0">
+                              IA
+                            </Badge>
+                          )}
+                        </div>
+                        <div className="text-[10.5px] text-slate-500">
+                          {log.correctedScientificName || log.correctionNote || "-"}
+                        </div>
+                      </td>
+                      <td className="px-2.5 py-2">
+                        <div className="font-medium text-slate-800">{log.correctedByName || "-"}</div>
+                        <div className="text-[10.5px] text-slate-500">{log.correctedByRole || "-"}</div>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
         </DialogContent>
       </Dialog>
 

@@ -10,6 +10,7 @@ import { resolveSpeciesDefaultPhoto } from '../lib/speciesPhotoFallback.js';
 import { enqueueBackgroundJob } from '../lib/jobQueue.js';
 import { generateUniqueActivityNumber } from '../lib/activityNumber.js';
 import { emitCarnetUpdated, emitSocketEventToUser } from '../lib/socketEvents.js';
+import { enqueuePrelevementAiAnalysis } from '../lib/speciesAiService.js';
 import { getGuideDeclarationValidationConfig } from '../lib/declarationValidationSettings.js';
 import { resolveUserTerritorialPilotage } from '../lib/territorialPilotage.js';
 import { TtlCache } from '../lib/ttlCache.js';
@@ -405,9 +406,10 @@ export const createHuntingReport = async (req: Request, res: Response) => {
       const result: any[] = await db.execute(insertQuery as any);
       const row = Array.isArray(result) ? result[0] : (result as any)[0];
 
+      let autoApprovedActId: number | null = null;
       if (shouldAutoApprove && row?.id) {
         const activityNumber = await generateUniqueActivityNumber(Number(finalHunterId));
-        await db.execute(sql`
+        const autoRes: any[] = (await db.execute(sql`
           INSERT INTO hunting_activities (
             activity_number, hunter_id, permit_id, permit_number, species_id, species_name,
             scientific_name, sex, quantity, location, lat, lon,
@@ -420,9 +422,19 @@ export const createHuntingReport = async (req: Request, res: Response) => {
             ${sex}, ${quantity}, ${location ?? null}, ${lat}, ${lon},
             ${region ?? null}, ${departement ?? null}, ${arrondissement ?? null}, ${commune ?? null},
             ${row.created_at ?? sql`NOW()`}, ${photo_data ?? null}, ${photo_mime ?? null}, ${photo_name ?? null},
-            'guide_declaration', ${row.id}, ${chasseDomainId}, NOW()
+            'guide_declaration', ${row.id}, ${chasseDomainId}, COALESCE(${row.created_at ?? null}, NOW())
           )
-        ` as any);
+          RETURNING id
+        ` as any)) as any[];
+        if (autoRes?.[0]?.id != null) autoApprovedActId = Number(autoRes[0].id);
+      }
+
+      if (photo_data) {
+        enqueuePrelevementAiAnalysis(
+          autoApprovedActId ? 'activity' : 'declaration',
+          autoApprovedActId ?? row?.id,
+          nom_espece ?? null
+        );
       }
 
       void emitCarnetUpdated((req as any).app, {
@@ -524,6 +536,9 @@ export const createHuntingReport = async (req: Request, res: Response) => {
 
         const actRes: any[] = await db.execute(insertAct);
         const actRow = Array.isArray(actRes) ? actRes[0] : (actRes as any)[0];
+        if (photo_data && actRow?.id) {
+          enqueuePrelevementAiAnalysis('activity', Number(actRow.id), nom_espece ?? null);
+        }
         void emitCarnetUpdated((req as any).app, {
           userId,
           hunterId: finalHunterId,

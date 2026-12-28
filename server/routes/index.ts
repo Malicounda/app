@@ -67,6 +67,7 @@ import superadminDatabaseRoutes from './superadmin-database.routes.js';
 import superadminSecurityEventsRoutes from './superadmin-security-events.routes.js';
 import superadminVpsRoutes from './superadmin-vps.routes.js';
 import superadminDevicesRoutes, { adminBuildsRouter } from './superadmin-devices.routes.js';
+import superadminAiSpeciesRoutes from './superadmin-ai-species.routes.js';
 import {
   clientDiagnosticsPublicRoutes,
   superadminApkDiagnosticsRoutes,
@@ -236,6 +237,9 @@ export function createApiRouter(): Router {
 
   // Routes Sécurité Terminaux, Builds autorisés et Protection Anti-Capture (SuperAdmin uniquement)
   api.use('/superadmin/devices', superadminDevicesRoutes);
+
+  // Routes Pilotage IA d'identification des espèces et journal des corrections (SuperAdmin uniquement)
+  api.use('/superadmin/ai-species', superadminAiSpeciesRoutes);
 
   // Endpoint release CI/CD et SuperAdmin pour enregistrer les hashs SHA-256 (app.asar / APK)
   api.use('/admin/builds', adminBuildsRouter);

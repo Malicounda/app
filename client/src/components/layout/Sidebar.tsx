@@ -35,7 +35,7 @@ import { useNavMenuPolicy } from '@/hooks/useNavMenuPolicy';
 import { cn } from '@/lib/utils';
 import { getUserSubType, isUserSuperAdmin } from '@/utils/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { FileText, Activity, Server, Database, Archive, SlidersHorizontal, Globe, MonitorSmartphone } from 'lucide-react';
+import { FileText, Activity, Server, Database, Archive, SlidersHorizontal, Globe, MonitorSmartphone, Sparkles } from 'lucide-react';
 import { useAppearanceStore } from '@/stores/useAppearanceStore';
 import { resolvePageIconForPath, usePageIcons } from '@/lib/domainIcons';
 import { Children, cloneElement, isValidElement, type ComponentProps, type ReactElement, useCallback, useEffect, useState } from 'react';
@@ -742,21 +742,47 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
                     <MonitorSmartphone className="h-5 w-5 text-emerald-400" />
                     <div className="mt-1 text-[10px] leading-tight text-slate-300 font-medium">Device</div>
                   </Link>
+                  <Link
+                    href="/superadmin/ia-especes"
+                    onClick={handleLinkClick}
+                    className={cn(
+                      "rounded-md border p-2 flex flex-col items-center justify-center text-center transition-colors",
+                      location === '/superadmin/ia-especes'
+                        ? "border-emerald-500/70 bg-emerald-950/60"
+                        : "border-[#3d4947] bg-[#222a3d] hover:bg-[#2d3449]"
+                    )}
+                  >
+                    <Sparkles className="h-5 w-5 text-amber-400" />
+                    <div className="mt-1 text-[10px] leading-tight text-slate-300 font-medium">IA Espèces</div>
+                  </Link>
                 </div>
               </div>
             )}
             {collapsed && (
-              <Link
-                href="/superadmin/devices"
-                onClick={handleLinkClick}
-                className={location === '/superadmin/devices' ? activeLinkStyle : linkStyle}
-                title="Device"
-              >
-                <span className={iconWrapCls}>
-                  <MonitorSmartphone className={cn('text-emerald-400', iconSize)} />
-                </span>
-                <span className={labelCls}>Device</span>
-              </Link>
+              <>
+                <Link
+                  href="/superadmin/devices"
+                  onClick={handleLinkClick}
+                  className={location === '/superadmin/devices' ? activeLinkStyle : linkStyle}
+                  title="Device"
+                >
+                  <span className={iconWrapCls}>
+                    <MonitorSmartphone className={cn('text-emerald-400', iconSize)} />
+                  </span>
+                  <span className={labelCls}>Device</span>
+                </Link>
+                <Link
+                  href="/superadmin/ia-especes"
+                  onClick={handleLinkClick}
+                  className={location === '/superadmin/ia-especes' ? activeLinkStyle : linkStyle}
+                  title="IA Espèces"
+                >
+                  <span className={iconWrapCls}>
+                    <Sparkles className={cn('text-amber-400', iconSize)} />
+                  </span>
+                  <span className={labelCls}>IA Espèces</span>
+                </Link>
+              </>
             )}
           </>
         )}

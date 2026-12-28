@@ -16,6 +16,14 @@ import {
   compareCarnetActivitiesDesc,
 } from '../../shared/carnetOfflineHelpers.js';
 import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
+import {
+  analyzePrelevementById,
+  enqueuePrelevementAiAnalysis,
+  getAiSpeciesConfigPublic,
+  listPrelevementCorrectionLogs,
+  loadAiAnalysesMapForRecords,
+  recordPrelevementCorrectionLog,
+} from '../lib/speciesAiService.js';
 
 const router = Router();
 router.use(isAuthenticated, checkDomain('CHASSE'));
@@ -569,22 +577,82 @@ router.get('/admin/prelevements', async (req, res) => {
       });
     });
 
+    const [aiMap, aiCfg] = await Promise.all([
+      loadAiAnalysesMapForRecords(
+        merged.map((m) => ({
+          recordSource: m.recordSource === 'declaration' ? 'declaration' : 'activity',
+          id: Number(m.id),
+        }))
+      ),
+      getAiSpeciesConfigPublic().catch(() => null),
+    ]);
+
     const enrichedItems = merged.map((item) => {
       const key = `${item.recordSource}-${item.id}`;
       return {
         ...item,
         hunterSequenceNumber: hunterSeqMap.get(key) ?? null,
         guideSequenceNumber: guideSeqMap.get(key) ?? null,
+        aiAnalysis: aiMap.get(key) ?? null,
       };
     });
 
     return res.json({
       items: enrichedItems,
       speciesOptions: toArr(speciesRaw),
+      aiModuleEnabled: Boolean(aiCfg?.enabled),
     });
   } catch (error: any) {
     console.error('❌ [GET /hunting-activities/admin/prelevements]', error);
     return res.status(500).json({ message: 'Échec du chargement des prélèvements.' });
+  }
+});
+
+// GET /api/hunting-activities/admin/prelevements/correction-logs - Journal explicite des corrections (avant routes dynamiques)
+router.get('/admin/prelevements/correction-logs', async (req, res) => {
+  try {
+    const currentUser = req.user as any;
+    if (!canManagePrelevements(currentUser)) {
+      return res.status(403).json({ message: 'Accès réservé aux administrateurs et agents.' });
+    }
+    const limit = Math.max(1, Math.min(500, Number(req.query.limit) || 200));
+    const search = typeof req.query.search === 'string' ? req.query.search : undefined;
+    const onlyAiAssisted = String(req.query.onlyAiAssisted || '').toLowerCase() === 'true';
+    const items = await listPrelevementCorrectionLogs({ limit, search, onlyAiAssisted });
+    return res.json({ items });
+  } catch (error: any) {
+    console.error('❌ [GET /hunting-activities/admin/prelevements/correction-logs]', error);
+    return res.status(500).json({ message: 'Impossible de charger le journal des corrections.' });
+  }
+});
+
+// POST /api/hunting-activities/admin/prelevements/:recordSource/:id/ai-verify - Analyse IA à la demande
+router.post('/admin/prelevements/:recordSource/:id/ai-verify', async (req, res) => {
+  try {
+    const currentUser = req.user as any;
+    if (!canManagePrelevements(currentUser)) {
+      return res.status(403).json({ message: 'Accès réservé aux administrateurs et agents.' });
+    }
+    const recordSource = String(req.params.recordSource || '').toLowerCase();
+    const recordId = Number(req.params.id);
+    if (!['activity', 'declaration'].includes(recordSource) || !Number.isInteger(recordId) || recordId <= 0) {
+      return res.status(400).json({ message: 'Paramètres de prélèvement invalides.' });
+    }
+    const analysis = await analyzePrelevementById(
+      recordSource as 'activity' | 'declaration',
+      recordId,
+      {
+        force: true,
+        triggeredByUserId: currentUser?.id != null ? Number(currentUser.id) : null,
+      }
+    );
+    return res.json({ ok: true, analysis });
+  } catch (error: any) {
+    console.error('❌ [POST /hunting-activities/admin/prelevements/:recordSource/:id/ai-verify]', error);
+    return res.status(400).json({
+      ok: false,
+      message: error?.message || "Impossible d'exécuter l'analyse IA sur ce prélèvement.",
+    });
   }
 });
 
@@ -683,10 +751,24 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
 
     let affectedHunterId: number | null = null;
     let affectedGuideId: number | null = null;
+    let correctionAuditPayload: {
+      permitNumber: string | null;
+      photoName: string | null;
+      originalSpeciesName: string | null;
+      originalScientificName: string | null;
+      originalQuantity: number | null;
+      originalSex: string | null;
+      originalHuntingDate: string | null;
+      correctedSpeciesName: string | null;
+      correctedScientificName: string | null;
+      correctedQuantity: number | null;
+      correctedSex: string | null;
+      correctedHuntingDate: string | null;
+    } | null = null;
 
     if (recordSource === 'activity') {
       const existingRows: any[] = (await db.execute(sql`
-        SELECT id, hunter_id, source_type, source_id, species_id, species_name, scientific_name,
+        SELECT id, hunter_id, permit_number, photo_name, source_type, source_id, species_id, species_name, scientific_name,
                sex, quantity, lat, lon, location, hunting_date, region, departement, commune, arrondissement
         FROM hunting_activities
         WHERE id = ${recordId}
@@ -760,9 +842,23 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
           affectedGuideId = Number(declRows[0].guide_id);
         }
       }
+      correctionAuditPayload = {
+        permitNumber: existing.permit_number || null,
+        photoName: uploadedPhotoName || existing.photo_name || null,
+        originalSpeciesName: existing.species_name || null,
+        originalScientificName: existing.scientific_name || null,
+        originalQuantity: existing.quantity != null ? Number(existing.quantity) : null,
+        originalSex: existing.sex || null,
+        originalHuntingDate: existing.hunting_date ? new Date(existing.hunting_date).toISOString() : null,
+        correctedSpeciesName: nextSpeciesName || null,
+        correctedScientificName: nextScientific || null,
+        correctedQuantity: nextQty != null ? Number(nextQty) : null,
+        correctedSex: nextSex || null,
+        correctedHuntingDate: nextDate ? new Date(nextDate).toISOString() : null,
+      };
     } else {
       const existingRows: any[] = (await db.execute(sql`
-        SELECT id, hunter_id, guide_id, espece_id, nom_espece, nom_scientifique,
+        SELECT id, hunter_id, guide_id, permit_number, photo_name, espece_id, nom_espece, nom_scientifique,
                sexe, quantity, lat, lon, location, created_at, region, departement, commune, arrondissement
         FROM declaration_especes
         WHERE id = ${recordId}
@@ -861,6 +957,21 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
         WHERE source_type = 'guide_declaration' AND source_id = ${recordId}
       `).catch(() => {});
 
+      correctionAuditPayload = {
+        permitNumber: existing.permit_number || null,
+        photoName: uploadedPhotoName || existing.photo_name || null,
+        originalSpeciesName: existing.nom_espece || null,
+        originalScientificName: existing.nom_scientifique || null,
+        originalQuantity: existing.quantity != null ? Number(existing.quantity) : null,
+        originalSex: existing.sexe || null,
+        originalHuntingDate: existing.created_at ? new Date(existing.created_at).toISOString() : null,
+        correctedSpeciesName: nextSpeciesName || null,
+        correctedScientificName: nextScientific || null,
+        correctedQuantity: nextQty != null ? Number(nextQty) : null,
+        correctedSex: nextSex || null,
+        correctedHuntingDate: nextDate ? new Date(nextDate).toISOString() : null,
+      };
+
       // Option : valider officiellement la déclaration (rejetée ou en attente) directement après correction
       if (Boolean(req.body?.validateAfterSave)) {
         const alreadyRows: any[] = (await db.execute(sql`
@@ -914,6 +1025,59 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
           }
         }
       }
+    }
+
+    if (correctionAuditPayload) {
+      const correctorName =
+        `${currentUser?.firstName || ''} ${currentUser?.lastName || ''}`.trim() ||
+        currentUser?.username ||
+        'Agent';
+      let hunterFullName: string | null = null;
+      if (affectedHunterId) {
+        try {
+          const hRes: any[] = (await db.execute(
+            sql`SELECT first_name, last_name FROM hunters WHERE id = ${affectedHunterId} LIMIT 1`
+          )) as any[];
+          if (hRes?.[0]) {
+            hunterFullName = `${hRes[0].first_name || ''} ${hRes[0].last_name || ''}`.trim() || null;
+          }
+        } catch {}
+      }
+      void recordPrelevementCorrectionLog({
+        recordSource: recordSource as 'activity' | 'declaration',
+        recordId,
+        hunterId: affectedHunterId,
+        hunterName: hunterFullName,
+        guideId: affectedGuideId,
+        permitNumber: correctionAuditPayload.permitNumber,
+        photoName: correctionAuditPayload.photoName,
+        originalSpeciesName: correctionAuditPayload.originalSpeciesName,
+        originalScientificName: correctionAuditPayload.originalScientificName,
+        originalQuantity: correctionAuditPayload.originalQuantity,
+        originalSex: correctionAuditPayload.originalSex,
+        originalHuntingDate: correctionAuditPayload.originalHuntingDate,
+        correctedSpeciesName: correctionAuditPayload.correctedSpeciesName,
+        correctedScientificName: correctionAuditPayload.correctedScientificName,
+        correctedQuantity: correctionAuditPayload.correctedQuantity,
+        correctedSex: correctionAuditPayload.correctedSex,
+        correctedHuntingDate: correctionAuditPayload.correctedHuntingDate,
+        appliedAiSuggestion: Boolean(req.body?.appliedAiSuggestion),
+        correctionNote:
+          typeof req.body?.correctionNote === 'string' && req.body.correctionNote.trim()
+            ? req.body.correctionNote.trim().slice(0, 500)
+            : null,
+        correctedByUserId: currentUser?.id != null ? Number(currentUser.id) : null,
+        correctedByName: correctorName,
+        correctedByRole: String(currentUser?.role || 'agent'),
+      });
+    }
+
+    if (uploadedStoredPhotoData) {
+      enqueuePrelevementAiAnalysis(
+        recordSource as 'activity' | 'declaration',
+        recordId,
+        correctionAuditPayload?.correctedSpeciesName ?? null
+      );
     }
 
     void emitCarnetUpdated((req as any).app, {
