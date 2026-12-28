@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { sql } from 'drizzle-orm';
 import { Router } from 'express';
 import { taxes } from '../../shared/schema.js';

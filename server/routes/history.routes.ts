@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { Router } from 'express';
 import { pg } from '../db.js';
 import { isAdmin, isAdminAgentOrSubAgent } from '../src/middleware/roles.js';

@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { and, eq, inArray, or, sql, gt } from 'drizzle-orm';
 import { Request, Response, Router } from 'express';
 import crypto from 'crypto';
@@ -48,7 +47,8 @@ async function canAccessIndividualMessage(userId: number, reqUser: any, message:
     .from(users)
     .where(eq(users.id, userId))
     .limit(1);
-  if (userRow?.isSuperAdmin === true || userRow?.role === 'superadmin' || userRow?.role === 'super_admin') {
+  const userRoleStr = String(userRow?.role || '');
+  if (userRow?.isSuperAdmin === true || userRoleStr === 'superadmin' || userRoleStr === 'super_admin') {
     return true;
   }
   const superAdminRow = await db
@@ -620,9 +620,10 @@ router.get('/inbox', isAuthenticated, async (req, res) => {
         };
       }
       const senderInfo = senderMap.get(Number(m.senderId)) || { id: m.senderId };
+      const isSenderSuperAdmin = 'isSuperAdmin' in senderInfo && Boolean(senderInfo.isSuperAdmin);
       return {
         ...m,
-        senderDisplayName: senderInfo?.isSuperAdmin
+        senderDisplayName: isSenderSuperAdmin
           ? (isExternalViewer ? 'Support Technique' : 'Équipe Support')
           : undefined,
         sender: senderInfo,
@@ -1424,9 +1425,10 @@ router.get('/:id/attachment', isAuthenticated, async (req: Request, res: Respons
         .where(eq(users.id, userId))
         .limit(1);
 
+      const userRoleStr = String(userRow?.role || '');
       const isSuperInDb = userRow?.isSuperAdmin === true ||
-        userRow?.role === 'superadmin' ||
-        userRow?.role === 'super_admin';
+        userRoleStr === 'superadmin' ||
+        userRoleStr === 'super_admin';
 
       if (isSuperInDb) {
         isAuthorized = true;

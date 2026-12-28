@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { eq, inArray } from 'drizzle-orm';
 import {
   agents,

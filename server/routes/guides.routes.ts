@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { hashPassword } from "../lib/passwordHash.js";
 import { sql } from 'drizzle-orm';
 import { Router } from 'express';

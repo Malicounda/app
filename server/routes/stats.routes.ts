@@ -1,4 +1,3 @@
-// @ts-nocheck - Désactivation temporaire des vérifications TypeScript pour les incompatibilités Drizzle ORM
 import { and, count, desc, eq, or, sql } from 'drizzle-orm';
 import { Router } from 'express';
 import {

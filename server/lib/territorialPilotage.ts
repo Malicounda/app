@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { eq } from 'drizzle-orm';
 import { agents, rolesMetier, users } from '../../shared/schema.js';
 import { db } from '../db.js';

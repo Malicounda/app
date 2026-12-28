@@ -1,4 +1,3 @@
-// @ts-nocheck
 // Helper pour normaliser les rôles ('sub-agent' -> 'sub_agent')
 function normalizeRole(role?: string): string | undefined {
   return role?.replace(/-/g, '_');

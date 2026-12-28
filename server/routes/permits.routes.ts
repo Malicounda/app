@@ -1,8 +1,7 @@
-// @ts-nocheck
 import { and, eq, ilike, like, or, sql } from 'drizzle-orm';
 import { Router } from 'express';
 import { z } from 'zod';
-import { hunters, huntingCampaigns, insertPermitSchema, permits, settings, taxes, users } from '../../shared/schema.js';
+import { hunters, huntingCampaigns, insertPermitSchema, permitCategories, permits, settings, taxes, users } from '../../shared/schema.js';
 import { db } from '../db.js';
 import { storage } from '../storage.js';
 import { emitCarnetUpdated } from '../lib/socketEvents.js';
@@ -776,7 +775,7 @@ router.post('/', isAuthenticated, async (req, res) => {
     // Validation: Campagne Cynégétique active et non dépassée
     if (validatedData.categoryId) {
       try {
-        const isCynegetique = await db.select({ groupe: sql`groupe` }).from(sql`permit_categories`).where(eq(sql`key`, validatedData.categoryId)).limit(1);
+        const isCynegetique = await db.select({ groupe: permitCategories.groupe }).from(permitCategories).where(eq(permitCategories.key, validatedData.categoryId)).limit(1);
         if (isCynegetique && isCynegetique.length > 0) {
           const groupe = (isCynegetique[0] as any).groupe?.toLowerCase() || '';
           if (['petite-chasse', 'grande-chasse', 'gibier-eau', 'coutumier'].includes(groupe)) {
