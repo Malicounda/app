@@ -453,7 +453,37 @@ function extractCsvOptions(body: any) {
   const geometryMode: SigCsvGeometryMode =
     rawMode === 'polygon' ? 'polygon' : rawMode === 'line' ? 'line' : 'points';
   const swapAxes = body?.swapAxes === true || String(body?.swapAxes || '').toLowerCase() === 'true';
-  return { xColumn, yColumn, geometryMode, swapAxes, groupByColumn };
+  let cadGeoref: { anchorLat: number; anchorLon: number; unitMeters: number; rotationDeg?: number } | null = null;
+  if (body?.cadGeoref) {
+    try {
+      const parsed = typeof body.cadGeoref === 'string' ? JSON.parse(body.cadGeoref) : body.cadGeoref;
+      if (parsed && typeof parsed === 'object') {
+        const anchorLat = Number(parsed.anchorLat);
+        const anchorLon = Number(parsed.anchorLon);
+        const unitMeters = Number(parsed.unitMeters);
+        const rotationDeg = parsed.rotationDeg !== undefined ? Number(parsed.rotationDeg) : 0;
+        if (
+          Number.isFinite(anchorLat) &&
+          anchorLat >= -90 &&
+          anchorLat <= 90 &&
+          Number.isFinite(anchorLon) &&
+          anchorLon >= -180 &&
+          anchorLon <= 180 &&
+          Number.isFinite(unitMeters) &&
+          unitMeters >= 1e-5 &&
+          unitMeters <= 10_000 &&
+          Number.isFinite(rotationDeg) &&
+          rotationDeg >= -360 &&
+          rotationDeg <= 360
+        ) {
+          cadGeoref = { anchorLat, anchorLon, unitMeters, rotationDeg };
+        }
+      }
+    } catch {
+      cadGeoref = null;
+    }
+  }
+  return { xColumn, yColumn, geometryMode, swapAxes, groupByColumn, cadGeoref };
 }
 
 function parseJsonStringArray(raw: unknown): string[] | null {

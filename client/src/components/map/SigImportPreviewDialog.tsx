@@ -100,6 +100,17 @@ interface SigPreviewResponse {
     csvGroupByColumn?: string | null;
     csvGeometryMode?: 'points' | 'line' | 'polygon';
     needsColumnMapping?: boolean;
+    isLocalCad?: boolean;
+    cadGeorefApplied?: boolean;
+    cadLocalBounds?: {
+      minX: number;
+      maxX: number;
+      minY: number;
+      maxY: number;
+      width: number;
+      height: number;
+      insUnitsCode?: number | null;
+    } | null;
   };
   layers: SigPreviewLayerSummary[];
   previewGeoJson: GeoJSON.FeatureCollection;
@@ -175,6 +186,20 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
   const [importSwapAxes, setImportSwapAxes] = useState(false);
   const [importGeomMode, setImportGeomMode] = useState<'points' | 'line' | 'polygon'>('points');
   const [importGroupByCol, setImportGroupByCol] = useState('');
+
+  // Calage géographique optionnel pour les plans AutoCAD DWG/DXF en coordonnées locales
+  const [cadGeoref, setCadGeoref] = useState<{
+    anchorLat: number;
+    anchorLon: number;
+    unitMeters: number;
+    rotationDeg: number;
+  } | null>(null);
+  const [cadGeorefOpen, setCadGeorefOpen] = useState(false);
+  const [cadPickOnMap, setCadPickOnMap] = useState(false);
+  const [cadLatDraft, setCadLatDraft] = useState('14.7167');
+  const [cadLonDraft, setCadLonDraft] = useState('-17.4677');
+  const [cadUnitDraft, setCadUnitDraft] = useState<number>(1);
+  const [cadRotDraft, setCadRotDraft] = useState('0');
 
   // Résultat d'aperçu serveur + sélection interactive
   const [previewData, setPreviewData] = useState<SigPreviewResponse | null>(null);
@@ -308,6 +333,12 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
         includeMetrics?: boolean;
         includeCoords?: boolean;
         splitPerFeature?: boolean;
+        cadGeoref?: {
+          anchorLat: number;
+          anchorLon: number;
+          unitMeters: number;
+          rotationDeg?: number;
+        } | null;
       }
     ) => {
       const fd = new FormData();
@@ -365,6 +396,7 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
       if (opts.includeMetrics) fd.append('includeMetrics', 'true');
       if (opts.includeCoords) fd.append('includeCoords', 'true');
       if (opts.splitPerFeature) fd.append('splitPerFeature', 'true');
+      if (opts.cadGeoref) fd.append('cadGeoref', JSON.stringify(opts.cadGeoref));
       return fd;
     },
     []
@@ -381,6 +413,12 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
         geometryMode?: 'points' | 'line' | 'polygon';
         groupByColumn?: string;
         preserveName?: boolean;
+        cadGeoref?: {
+          anchorLat: number;
+          anchorLon: number;
+          unitMeters: number;
+          rotationDeg?: number;
+        } | null;
       }
     ) => {
       if (files.length === 0) return;
@@ -456,6 +494,16 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
             });
             setLayerColors(cadLayerColors);
             setLayerNoFill(cadLayerNoFill);
+            // Si plan AutoCAD local (non géoréférencé), rester en vue 2D propre (fond blanc) sans dériver en mer
+            if (safeMeta.isLocalCad && !opts.cadGeoref) {
+              setBasemap('none');
+              const uCode = safeMeta.cadLocalBounds?.insUnitsCode;
+              if (uCode === 4) setCadUnitDraft(0.001);
+              else if (uCode === 5) setCadUnitDraft(0.01);
+              else if (uCode === 6) setCadUnitDraft(1);
+              else if ((safeMeta.cadLocalBounds?.width || 0) > 10_000) setCadUnitDraft(0.001);
+              else setCadUnitDraft(1);
+            }
           }
         }
         if (safeMeta.csvColumns && safeMeta.csvColumns.length > 0) {
@@ -503,6 +551,9 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
       setImportSwapAxes(false);
       setImportGeomMode('points');
       setImportGroupByCol('');
+      setCadGeoref(null);
+      setCadGeorefOpen(false);
+      setCadPickOnMap(false);
       resetEdits();
       void runPreview(filesList, { crs: 'auto', geometryMode: 'points', swapAxes: false });
     },
@@ -653,6 +704,54 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
     }, 120);
     return () => window.clearTimeout(timer);
   }, [fullscreen, updateDynamicScale]);
+
+  const applyCadGeoref = useCallback(
+    (latVal: number, lonVal: number, unitVal: number, rotVal: number) => {
+      if (!Number.isFinite(latVal) || !Number.isFinite(lonVal) || !Number.isFinite(unitVal) || unitVal <= 0) {
+        return;
+      }
+      const nextGeoref = {
+        anchorLat: Number(latVal.toFixed(6)),
+        anchorLon: Number(lonVal.toFixed(6)),
+        unitMeters: unitVal,
+        rotationDeg: Number.isFinite(rotVal) ? rotVal : 0,
+      };
+      setCadGeoref(nextGeoref);
+      setCadLatDraft(String(nextGeoref.anchorLat));
+      setCadLonDraft(String(nextGeoref.anchorLon));
+      setCadPickOnMap(false);
+      setBasemap('hybrid');
+      void runPreview(pendingFiles, {
+        crs: importCrs,
+        xColumn: importXCol || undefined,
+        yColumn: importYCol || undefined,
+        swapAxes: importSwapAxes,
+        geometryMode: importGeomMode,
+        groupByColumn: importGroupByCol || undefined,
+        preserveName: true,
+        cadGeoref: nextGeoref,
+      });
+    },
+    [pendingFiles, importCrs, importXCol, importYCol, importSwapAxes, importGeomMode, importGroupByCol, runPreview]
+  );
+
+  // Mode clic direct sur la carte du Sénégal pour poser l'ancre du plan AutoCAD local
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !cadPickOnMap) return;
+    const container = map.getContainer();
+    const prevCursor = container.style.cursor;
+    container.style.cursor = 'crosshair';
+    const onMapClick = (e: L.LeafletMouseEvent) => {
+      const rot = Number(cadRotDraft.replace(',', '.')) || 0;
+      applyCadGeoref(e.latlng.lat, e.latlng.lng, cadUnitDraft, rot);
+    };
+    map.on('click', onMapClick);
+    return () => {
+      map.off('click', onMapClick);
+      container.style.cursor = prevCursor;
+    };
+  }, [cadPickOnMap, cadUnitDraft, cadRotDraft, applyCadGeoref]);
 
   const isCadPreview =
     previewData?.meta?.format === 'DXF' ||
@@ -1315,6 +1414,7 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
         includeMetrics,
         includeCoords,
         splitPerFeature,
+        cadGeoref,
       });
 
       const res = await fetch(resolveApiUrl('/api/sig-workbench/import'), {
@@ -1541,7 +1641,13 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
               )}
 
               {/* Bandeau d'aide discret en bas de carte */}
-              {previewData && allFeatures.length > 0 && (
+              {cadPickOnMap ? (
+                <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-10 flex items-center justify-between gap-2">
+                  <div className="rounded-lg bg-[#0b5d3f] text-white px-3 py-1.5 text-[11px] font-semibold shadow-md">
+                    Cliquez sur le Sénégal à l&apos;emplacement cible pour ancrer le plan DWG/DXF
+                  </div>
+                </div>
+              ) : previewData && allFeatures.length > 0 && (
                 <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-10 flex flex-wrap items-end justify-between gap-2">
                   <div className="rounded-lg bg-slate-900/82 text-white px-3 py-1.5 text-[11px] shadow-md">
                     Cliquez sur une entité sur la carte pour la cocher ou la décocher
@@ -2119,6 +2225,154 @@ export const SigImportPreviewDialog: React.FC<SigImportPreviewDialogProps> = ({
                         {w}
                       </div>
                     ))}
+
+                    {isCadPreview && (previewData.meta.isLocalCad || previewData.meta.cadGeorefApplied) && (
+                      <div className="rounded-md border border-emerald-200 bg-emerald-50/70 px-2.5 py-2 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-1.5">
+                          <span className="text-[11px] font-semibold text-emerald-950 flex items-center gap-1.5 min-w-0">
+                            <MapPin className="w-3.5 h-3.5 text-[#0b5d3f] shrink-0" />
+                            <span className="truncate">
+                              {previewData.meta.cadGeorefApplied && cadGeoref
+                                ? `Calage actif (${cadGeoref.anchorLat.toFixed(4)}, ${cadGeoref.anchorLon.toFixed(4)})`
+                                : 'Plan CAD local (non géoréférencé)'}
+                            </span>
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setCadGeorefOpen((v) => !v)}
+                              className="h-6 px-2 rounded bg-[#0b5d3f] hover:bg-[#094a32] text-white text-[10.5px] font-semibold whitespace-nowrap shrink-0 transition-colors"
+                            >
+                              {cadGeorefOpen
+                                ? 'Fermer'
+                                : previewData.meta.cadGeorefApplied
+                                  ? 'Ajuster'
+                                  : 'Caler sur le Sénégal'}
+                            </button>
+                            {previewData.meta.cadGeorefApplied && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCadGeoref(null);
+                                  setCadPickOnMap(false);
+                                  setBasemap('none');
+                                  void runPreview(pendingFiles, {
+                                    crs: importCrs,
+                                    xColumn: importXCol || undefined,
+                                    yColumn: importYCol || undefined,
+                                    swapAxes: importSwapAxes,
+                                    geometryMode: importGeomMode,
+                                    groupByColumn: importGroupByCol || undefined,
+                                    preserveName: true,
+                                    cadGeoref: null,
+                                  });
+                                }}
+                                className="h-6 px-2 rounded border border-emerald-300 bg-white hover:bg-emerald-50 text-emerald-900 text-[10.5px] font-medium whitespace-nowrap shrink-0 transition-colors"
+                              >
+                                Réinitialiser
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {cadGeorefOpen && (
+                          <div className="space-y-2 pt-1.5 border-t border-emerald-200/80">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const nextPick = !cadPickOnMap;
+                                  setCadPickOnMap(nextPick);
+                                  if (nextPick) {
+                                    setBasemap('hybrid');
+                                    mapRef.current?.setView([14.4974, -14.4524], 7, { animate: true });
+                                  }
+                                }}
+                                className={`h-7 px-2.5 rounded border text-[10.5px] font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                                  cadPickOnMap
+                                    ? 'bg-amber-600 text-white border-amber-700'
+                                    : 'bg-white text-[#0b5d3f] border-emerald-300 hover:bg-emerald-100/70'
+                                }`}
+                              >
+                                {cadPickOnMap ? 'Annuler le clic carte' : 'Cliquer sur la carte'}
+                              </button>
+                              <div className="flex items-center gap-1 min-w-0 flex-1">
+                                <input
+                                  type="text"
+                                  value={cadLatDraft}
+                                  onChange={(e) => setCadLatDraft(e.target.value)}
+                                  placeholder="Lat (ex. 14.7167)"
+                                  aria-label="Latitude cible"
+                                  className="h-7 w-full min-w-[78px] rounded border border-slate-300 bg-white px-2 text-[11px] text-slate-800"
+                                />
+                                <input
+                                  type="text"
+                                  value={cadLonDraft}
+                                  onChange={(e) => setCadLonDraft(e.target.value)}
+                                  placeholder="Lon (ex. -17.4677)"
+                                  aria-label="Longitude cible"
+                                  className="h-7 w-full min-w-[78px] rounded border border-slate-300 bg-white px-2 text-[11px] text-slate-800"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <select
+                                value={String(cadUnitDraft)}
+                                onChange={(e) => setCadUnitDraft(Number(e.target.value) || 1)}
+                                aria-label="Unité du plan CAD"
+                                className="h-7 flex-1 min-w-[120px] rounded border border-slate-300 bg-white px-2 text-[11px] text-slate-800"
+                              >
+                                <option value="1">Unité : Mètres (1:1)</option>
+                                <option value="0.1">Unité : Décimètres (0,1 m)</option>
+                                <option value="0.01">Unité : Centimètres (0,01 m)</option>
+                                <option value="0.001">Unité : Millimètres (0,001 m)</option>
+                              </select>
+                              <input
+                                type="number"
+                                min={-180}
+                                max={180}
+                                step={1}
+                                value={cadRotDraft}
+                                onChange={(e) => setCadRotDraft(e.target.value)}
+                                title="Rotation en degrés"
+                                placeholder="Rot. °"
+                                aria-label="Rotation en degrés"
+                                className="h-7 w-[68px] shrink-0 rounded border border-slate-300 bg-white px-2 text-[11px] text-slate-800"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const lat = Number(cadLatDraft.replace(',', '.'));
+                                  const lon = Number(cadLonDraft.replace(',', '.'));
+                                  const rot = Number(cadRotDraft.replace(',', '.')) || 0;
+                                  applyCadGeoref(lat, lon, cadUnitDraft, rot);
+                                }}
+                                className="h-7 px-2.5 rounded bg-[#0b5d3f] hover:bg-[#094a32] text-white text-[11px] font-semibold whitespace-nowrap shrink-0 transition-colors"
+                              >
+                                Appliquer
+                              </button>
+                            </div>
+
+                            {previewData.meta.cadLocalBounds && (
+                              <div className="text-[10px] text-emerald-900/90">
+                                Dimensions estimées avec cette unité :{' '}
+                                <strong>
+                                  {(previewData.meta.cadLocalBounds.width * cadUnitDraft).toLocaleString('fr-FR', {
+                                    maximumFractionDigits: 1,
+                                  })}{' '}
+                                  m x{' '}
+                                  {(previewData.meta.cadLocalBounds.height * cadUnitDraft).toLocaleString('fr-FR', {
+                                    maximumFractionDigits: 1,
+                                  })}{' '}
+                                  m
+                                </strong>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {isMultiLayer && (
                       <div className="rounded-md border border-slate-200 bg-slate-50/60 overflow-hidden">
