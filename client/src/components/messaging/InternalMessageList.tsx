@@ -24,6 +24,12 @@ import { repairAttachmentFileName } from "@/lib/attachmentMime";
 import { formatMessagingParticipantLabel } from "@/lib/messagingUtils";
 import MessageAttachmentViewer from "@/components/messaging/MessageAttachmentViewer";
 import { compressImageFileToWebp } from "@/lib/imageCompression";
+import {
+  buildLongPressProps,
+  clearLongPressTimer,
+  consumeLongPressClick,
+  createLongPressState,
+} from "@/lib/longPress";
 
 interface InternalMessageListProps {
   messages: InternalMessageRecord[];
@@ -42,6 +48,7 @@ interface AttachmentPreview {
   name?: string | null;
   mime?: string | null;
   size?: number | null;
+  rawMsgObj?: InternalMessageRecord;
 }
 
 const DATE_KEYS = ["createdAt", "created_at", "sentAt", "sent_at", "updatedAt", "updated_at"];
@@ -157,6 +164,8 @@ export default function InternalMessageList({
   const [selectedMessageIds, setSelectedMessageIds] = useState<Set<number>>(new Set());
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
+  const rowLpRef = useRef(createLongPressState());
+  useEffect(() => () => clearLongPressTimer(rowLpRef.current), []);
 
   useEffect(() => {
     if (!loading) {
@@ -316,6 +325,7 @@ export default function InternalMessageList({
       name: displayName,
       mime: (message.attachmentMime as string | undefined) ?? null,
       size: sizeValue,
+      rawMsgObj: message,
     });
   };
 
@@ -536,7 +546,18 @@ export default function InternalMessageList({
           {hasAttachment && (
             <div className={`${/^\[?pi[èe]ce jointe\]?$/i.test(content.trim()) ? 'mt-2' : 'mt-6 pt-4 border-t border-gray-100'} flex flex-col items-start gap-2`}>
               <div className="text-xs font-semibold uppercase tracking-wide text-gray-500">Pièce jointe</div>
-              <div className="flex items-center gap-3 p-3 border border-gray-200 rounded-xl hover:bg-gray-50 transition-colors w-full sm:w-auto sm:min-w-[280px]">
+              <div
+                role="button"
+                tabIndex={0}
+                onClick={() => openAttachmentPreview(selectedMessage)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    openAttachmentPreview(selectedMessage);
+                  }
+                }}
+                className="flex items-center gap-3 p-3 border border-gray-200 rounded-xl hover:bg-gray-50 active:scale-[0.99] transition-all cursor-pointer w-full sm:w-auto sm:min-w-[280px]"
+              >
                 <div className="h-9 w-9 rounded-lg bg-green-50 text-green-700 flex items-center justify-center shrink-0"><Paperclip className="h-4 w-4"/></div>
                 <div className="flex flex-col min-w-0 pr-3">
                   <span className="text-sm font-medium text-gray-900 truncate max-w-[220px]" title={repairAttachmentFileName(attachmentName)}>
@@ -544,7 +565,7 @@ export default function InternalMessageList({
                   </span>
                   <span className="text-xs text-gray-500">{attachmentSize ? formatFileSize(attachmentSize) : ''}</span>
                 </div>
-                <Button variant="outline" size="sm" className="ml-auto shrink-0" onClick={() => openAttachmentPreview(selectedMessage)}>Aperçu</Button>
+                <Button variant="outline" size="sm" className="ml-auto shrink-0" onClick={(e) => { e.stopPropagation(); openAttachmentPreview(selectedMessage); }}>Aperçu</Button>
               </div>
             </div>
           )}
@@ -675,7 +696,20 @@ export default function InternalMessageList({
               return (
                 <article
                   key={key}
-                  className={`group rounded-xl border transition-all cursor-pointer hover:border-gray-300 hover:shadow-sm ${
+                  {...buildLongPressProps(
+                    rowLpRef.current,
+                    onDelete && typeof message.id === 'number'
+                      ? () => {
+                          setSelectedMessageIds((prev) => {
+                            const next = new Set(prev);
+                            if (next.has(message.id as number)) next.delete(message.id as number);
+                            else next.add(message.id as number);
+                            return next;
+                          });
+                        }
+                      : undefined
+                  )}
+                  className={`group rounded-xl border transition-all cursor-pointer select-none hover:border-gray-300 hover:shadow-sm ${
                     isSelected
                       ? 'border-green-300 bg-green-50/40 ring-1 ring-green-200'
                       : message.isPending
@@ -685,6 +719,7 @@ export default function InternalMessageList({
                           : 'border-gray-200/70 bg-white/80 hover:bg-white'
                   }`}
                   onClick={(e) => {
+                    if (consumeLongPressClick(rowLpRef.current)) return;
                     if ((e.target as HTMLElement).closest('button')) return;
                     toggleOpen(message);
                     setSelectedMessage(message);
@@ -787,7 +822,22 @@ export default function InternalMessageList({
       </div>
       </>
       )}
-      <MessageAttachmentViewer payload={preview} onClose={closePreview} />
+      <MessageAttachmentViewer
+        payload={preview}
+        onClose={closePreview}
+        onDelete={
+          onDelete
+            ? async (p) => {
+                if (p.rawMsgObj) {
+                  await onDelete(p.rawMsgObj);
+                  if (selectedMessage && Number(selectedMessage.id) === Number(p.rawMsgObj.id)) {
+                    setSelectedMessage(null);
+                  }
+                }
+              }
+            : undefined
+        }
+      />
       <Dialog
         open={!!replyFor}
         onOpenChange={(open) => {

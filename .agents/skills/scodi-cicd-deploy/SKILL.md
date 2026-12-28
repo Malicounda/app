@@ -16,8 +16,8 @@ confusion, and Windows Git Credential Manager hang on **SCODI (`Malicounda/app`)
 
 ## Golden Rules (Non-Negotiable)
 
-1. **Never stage generated or mobile build artifacts.**
-   - Forbidden paths: `android/`, `ios/`, `client/src/lib/otaBuildInfo.ts`.
+1. **Never stage generated, mobile build, or local documentation artifacts.**
+   - Forbidden paths: `android/`, `ios/`, `client/src/lib/otaBuildInfo.ts`, `DOCUMENTATION/` (all project documentation, audits, Word/PDF exports, and local portable tools like `AS000491_Fixi` MUST remain strictly local and never be committed or pushed to GitHub).
    - Always stage explicitly (`git add -- <file1> <file2> ...`), never `git add -A` or `git add .`.
 2. **Always run local pre-flight BEFORE pushing to `main`.**
    - CI (`.github/workflows/ci.yml`) runs BOTH root `npm run check` AND `client` `npm run type-check`, plus OpenAPI validation, Jest (backend), Vitest (client), `npm audit` (critical), and Gitleaks.
@@ -52,7 +52,7 @@ node .agents/skills/scodi-cicd-deploy/scripts/preflight.mjs --repo "<REPO_PATH>"
 ```
 
 Pre-flight checks:
-- Guard against accidentally staged `android/`, `ios/`, or `client/src/lib/otaBuildInfo.ts`
+- Guard against accidentally staged `android/`, `ios/`, `DOCUMENTATION/`, or `client/src/lib/otaBuildInfo.ts`
 - `npm run build:shared`
 - `npm run check` (root TypeScript)
 - `npm --prefix client run type-check` (client TypeScript - catches interface mismatches that root `tsc` misses)

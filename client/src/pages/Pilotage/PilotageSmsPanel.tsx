@@ -1,6 +1,7 @@
 import ChatAttachmentBlock from "@/components/messaging/ChatAttachmentBlock";
 import { ContactAvatar } from "@/components/messaging/ContactAvatar";
 import MessageAttachmentViewer, { type AttachmentViewPayload } from "@/components/messaging/MessageAttachmentViewer";
+import { buildLongPressProps, clearLongPressTimer, createLongPressState } from "@/lib/longPress";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -164,6 +165,10 @@ export default function PilotageSmsPanel({
   const [preview, setPreview] = useState<AttachmentViewPayload | null>(null);
   const [deletingConv, setDeletingConv] = useState(false);
   const [deleteConvTarget, setDeleteConvTarget] = useState<ChatConversation | null>(null);
+  const [deleteMsgTarget, setDeleteMsgTarget] = useState<InternalMessageRecord | null>(null);
+  const [deletingMsg, setDeletingMsg] = useState(false);
+  const bubbleLpRef = useRef(createLongPressState());
+  useEffect(() => () => clearLongPressTimer(bubbleLpRef.current), []);
   const markedReadIdsRef = useRef<Set<number>>(new Set());
 
   // Remonter le compteur de non-lus au bandeau haut
@@ -1220,7 +1225,12 @@ export default function PilotageSmsPanel({
                       name: attachmentName,
                       mime: attachmentMime,
                       size: m.rawMsgObj?.attachmentSize,
+                      rawMsgObj: m.rawMsgObj,
                     });
+                  };
+
+                  const requestMsgDelete = () => {
+                    if (m.rawMsgObj) setDeleteMsgTarget(m.rawMsgObj as InternalMessageRecord);
                   };
 
                   const showText =
@@ -1229,7 +1239,10 @@ export default function PilotageSmsPanel({
 
                   return m.isSent ? (
                     <div key={m.uniqueKey} className="flex justify-end">
-                      <div className="max-w-[85%] sm:max-w-[70%] lg:max-w-[60%] bg-[#d9fdd3] border border-emerald-200/80 text-slate-900 rounded-2xl rounded-tr-sm px-3.5 py-2 text-sm shadow-2xs flex flex-col gap-1">
+                      <div
+                        {...buildLongPressProps(bubbleLpRef.current, requestMsgDelete)}
+                        className="max-w-[85%] sm:max-w-[70%] lg:max-w-[60%] bg-[#d9fdd3] border border-emerald-200/80 text-slate-900 rounded-2xl rounded-tr-sm px-3.5 py-2 text-sm shadow-2xs flex flex-col gap-1 select-none"
+                      >
                         {showText && <span className="whitespace-pre-wrap break-words leading-relaxed">{m.content}</span>}
                         {hasAttachment && attachmentUrl && (
                           <ChatAttachmentBlock
@@ -1239,6 +1252,7 @@ export default function PilotageSmsPanel({
                             size={m.rawMsgObj?.attachmentSize}
                             variant="received"
                             onOpen={openAttachment}
+                            onLongPress={requestMsgDelete}
                           />
                         )}
                         <div className="flex items-center justify-end gap-1 text-[10px] text-slate-500 mt-0.5">
@@ -1253,7 +1267,10 @@ export default function PilotageSmsPanel({
                     </div>
                   ) : (
                     <div key={m.uniqueKey} className="flex justify-start">
-                      <div className="max-w-[85%] sm:max-w-[70%] lg:max-w-[60%] bg-white border border-slate-200/70 text-slate-900 rounded-2xl rounded-tl-sm px-3.5 py-2 text-sm shadow-2xs flex flex-col gap-1">
+                      <div
+                        {...buildLongPressProps(bubbleLpRef.current, requestMsgDelete)}
+                        className="max-w-[85%] sm:max-w-[70%] lg:max-w-[60%] bg-white border border-slate-200/70 text-slate-900 rounded-2xl rounded-tl-sm px-3.5 py-2 text-sm shadow-2xs flex flex-col gap-1 select-none"
+                      >
                         {showText && <span className="whitespace-pre-wrap break-words leading-relaxed">{m.content}</span>}
                         {hasAttachment && attachmentUrl && (
                           <ChatAttachmentBlock
@@ -1263,6 +1280,7 @@ export default function PilotageSmsPanel({
                             size={m.rawMsgObj?.attachmentSize}
                             variant="received"
                             onOpen={openAttachment}
+                            onLongPress={requestMsgDelete}
                           />
                         )}
                         <div className="text-[10px] text-slate-400 text-right mt-0.5">
@@ -1338,7 +1356,56 @@ export default function PilotageSmsPanel({
         )}
       </section>
 
-      <MessageAttachmentViewer payload={preview} onClose={() => setPreview(null)} />
+      <MessageAttachmentViewer
+        payload={preview}
+        onClose={() => setPreview(null)}
+        onDelete={async (p) => {
+          if (p.rawMsgObj) {
+            await deleteMessage(p.rawMsgObj as InternalMessageRecord);
+            await refreshAll();
+          }
+        }}
+      />
+
+      <AlertDialog
+        open={Boolean(deleteMsgTarget)}
+        onOpenChange={(open) => {
+          if (!open && !deletingMsg) setDeleteMsgTarget(null);
+        }}
+      >
+        <AlertDialogContent className="w-[92vw] max-w-sm rounded-xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Supprimer ce message ?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Ce message et sa pièce jointe éventuelle seront retirés de votre conversation.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingMsg}>Annuler</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deletingMsg}
+              onClick={async (e) => {
+                e.preventDefault();
+                if (!deleteMsgTarget || deletingMsg) return;
+                setDeletingMsg(true);
+                try {
+                  await deleteMessage(deleteMsgTarget);
+                  setDeleteMsgTarget(null);
+                  await refreshAll();
+                  toast({ title: "Message supprimé" });
+                } catch (err: any) {
+                  toast({ title: "Suppression impossible", description: err?.message || "Erreur serveur.", variant: "destructive" });
+                } finally {
+                  setDeletingMsg(false);
+                }
+              }}
+              className="bg-red-600 hover:bg-red-700 text-white"
+            >
+              {deletingMsg ? "Suppression..." : "Supprimer"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog
         open={Boolean(deleteConvTarget)}

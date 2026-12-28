@@ -1,7 +1,13 @@
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
 import { guessAttachmentMime, isImageMime, repairAttachmentFileName } from '@/lib/attachmentMime';
+import {
+  buildLongPressProps,
+  clearLongPressTimer,
+  consumeLongPressClick,
+  createLongPressState,
+} from '@/lib/longPress';
 import { FileText, Image as ImageIcon } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { resolveApiUrl } from '@/utils/environment';
 
 const formatFileSize = (bytes?: number | null) => {
@@ -79,6 +85,7 @@ export type ChatAttachmentBlockProps = {
   size?: number | null;
   variant: 'sent' | 'received';
   onOpen: () => void;
+  onLongPress?: () => void;
 };
 
 
@@ -89,7 +96,11 @@ export default function ChatAttachmentBlock({
   size,
   variant,
   onOpen,
+  onLongPress,
 }: ChatAttachmentBlockProps) {
+  const lpRef = useRef(createLongPressState());
+  useEffect(() => () => clearLongPressTimer(lpRef.current), []);
+
   const displayName = repairAttachmentFileName(name);
   const resolvedMime = guessAttachmentMime(displayName, mime);
   const isImage = isImageMime(resolvedMime);
@@ -97,15 +108,22 @@ export default function ChatAttachmentBlock({
 
   const cardClass =
     variant === 'sent'
-      ? 'mt-1 rounded-lg overflow-hidden border border-green-500/30 bg-green-700/40 hover:bg-green-700/60 active:scale-[0.98] transition-colors cursor-pointer'
-      : 'mt-1 rounded-lg overflow-hidden border border-gray-200 bg-gray-50 hover:bg-gray-100 active:scale-[0.98] transition-colors cursor-pointer';
+      ? 'mt-1 rounded-lg overflow-hidden border border-green-500/30 bg-green-700/40 hover:bg-green-700/60 active:scale-[0.98] transition-colors cursor-pointer select-none'
+      : 'mt-1 rounded-lg overflow-hidden border border-gray-200 bg-gray-50 hover:bg-gray-100 active:scale-[0.98] transition-colors cursor-pointer select-none';
+
+  const longPressHandlers = buildLongPressProps(lpRef.current, onLongPress, {
+    stopPropagation: true,
+    enableContextMenu: true,
+  });
 
   return (
     <div
       role="button"
       tabIndex={0}
+      {...longPressHandlers}
       onClick={(e) => {
         e.stopPropagation();
+        if (consumeLongPressClick(lpRef.current)) return;
         onOpen();
       }}
       onKeyDown={(e) => {
@@ -121,7 +139,7 @@ export default function ChatAttachmentBlock({
         <AuthInlineImage
           url={url}
           alt={displayName}
-          className="max-h-40 w-full object-cover rounded-t-lg"
+          className="max-h-40 w-full object-cover rounded-t-lg pointer-events-none select-none"
         />
       ) : null}
       <div className={`flex items-center gap-2 p-2 ${isImage ? 'border-t border-black/5' : ''}`}>

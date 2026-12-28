@@ -54,6 +54,7 @@ const stagedFiles = stagedRaw ? stagedRaw.split(/\r?\n/).filter(Boolean) : [];
 const forbiddenPatterns = [
   /^android\//,
   /^ios\//,
+  /^DOCUMENTATION\//i,
   /^client\/src\/lib\/otaBuildInfo\.ts$/,
   /(^|\/)\.env(\.|$)/,
 ];

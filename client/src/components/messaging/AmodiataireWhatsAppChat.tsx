@@ -1,8 +1,24 @@
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
+import {
+  buildLongPressProps,
+  clearLongPressTimer,
+  consumeLongPressClick,
+  createLongPressState,
+} from "@/lib/longPress";
 import { getApiBaseUrl } from "@/utils/environment";
 import { compressImageFileToWebp, isImageUploadFile, resolveImageMime } from "@/lib/imageCompression";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -308,9 +324,12 @@ export default function AmodiataireWhatsAppChat({
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [sending, setSending] = useState(false);
   const [deletingMessageId, setDeletingMessageId] = useState<number | null>(null);
+  const [longPressDeleteMsgId, setLongPressDeleteMsgId] = useState<number | null>(null);
   const [failedImageUrls, setFailedImageUrls] = useState<Record<string, boolean>>({});
   const [showMembersDialog, setShowMembersDialog] = useState(false);
   const [previewAttachment, setPreviewAttachment] = useState<ChatAttachment | null>(null);
+  const msgLpRef = useRef(createLongPressState());
+  useEffect(() => () => clearLongPressTimer(msgLpRef.current), []);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
@@ -1127,7 +1146,11 @@ export default function AmodiataireWhatsAppChat({
                       )}
                       <div className={`flex ${isMine ? "justify-end" : "justify-start"}`}>
                         <div
-                          className={`max-w-[85%] sm:max-w-[70%] lg:max-w-[60%] rounded-2xl px-3.5 py-2 shadow-2xs border ${
+                          {...buildLongPressProps(
+                            msgLpRef.current,
+                            isMine ? () => setLongPressDeleteMsgId(msg.id) : undefined
+                          )}
+                          className={`max-w-[85%] sm:max-w-[70%] lg:max-w-[60%] rounded-2xl px-3.5 py-2 shadow-2xs border select-none ${
                             isMine
                               ? "bg-[#d9fdd3] border-emerald-200/80 rounded-tr-sm text-slate-900"
                               : "bg-white border-slate-200/70 rounded-tl-sm text-slate-900"
@@ -1162,7 +1185,10 @@ export default function AmodiataireWhatsAppChat({
                                       <button
                                         key={`${att.url}-${aIdx}`}
                                         type="button"
-                                        onClick={() => setPreviewAttachment(att)}
+                                        onClick={() => {
+                                          if (consumeLongPressClick(msgLpRef.current)) return;
+                                          setPreviewAttachment(att);
+                                        }}
                                         className="w-full flex items-center gap-2 rounded-lg bg-black/5 hover:bg-black/10 px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors"
                                       >
                                         <ImageOff className="h-4 w-4 text-slate-500 shrink-0" />
@@ -1174,7 +1200,10 @@ export default function AmodiataireWhatsAppChat({
                                     <button
                                       key={`${att.url}-${aIdx}`}
                                       type="button"
-                                      onClick={() => setPreviewAttachment(att)}
+                                      onClick={() => {
+                                        if (consumeLongPressClick(msgLpRef.current)) return;
+                                        setPreviewAttachment(att);
+                                      }}
                                       className="block rounded-xl overflow-hidden border border-black/10 hover:opacity-95 transition-opacity bg-black/5"
                                     >
                                       <img
@@ -1183,7 +1212,7 @@ export default function AmodiataireWhatsAppChat({
                                         onError={() =>
                                           setFailedImageUrls((prev) => ({ ...prev, [mediaUrl]: true }))
                                         }
-                                        className="max-h-56 max-w-full object-cover"
+                                        className="max-h-56 max-w-full object-cover pointer-events-none select-none"
                                       />
                                     </button>
                                   );
@@ -1192,7 +1221,10 @@ export default function AmodiataireWhatsAppChat({
                                   <button
                                     key={`${att.url}-${aIdx}`}
                                     type="button"
-                                    onClick={() => setPreviewAttachment(att)}
+                                    onClick={() => {
+                                      if (consumeLongPressClick(msgLpRef.current)) return;
+                                      setPreviewAttachment(att);
+                                    }}
                                     className="w-full flex items-center gap-2 rounded-lg bg-black/5 hover:bg-black/10 px-2.5 py-1.5 text-xs font-medium text-slate-800 transition-colors"
                                   >
                                     <FileText className="h-4 w-4 text-emerald-700 shrink-0" />
@@ -1460,6 +1492,38 @@ export default function AmodiataireWhatsAppChat({
           })()}
         </DialogContent>
       </Dialog>
+
+      <AlertDialog
+        open={longPressDeleteMsgId !== null}
+        onOpenChange={(open) => {
+          if (!open && deletingMessageId === null) setLongPressDeleteMsgId(null);
+        }}
+      >
+        <AlertDialogContent className="w-[calc(100%-2rem)] max-w-sm rounded-2xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Supprimer ce message ?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Ce message et ses pièces jointes seront supprimés de la conversation.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingMessageId !== null}>Annuler</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deletingMessageId !== null}
+              onClick={async (e) => {
+                e.preventDefault();
+                if (longPressDeleteMsgId === null) return;
+                const targetId = longPressDeleteMsgId;
+                await handleDeleteMessage(targetId);
+                setLongPressDeleteMsgId(null);
+              }}
+              className="bg-red-600 hover:bg-red-700 text-white"
+            >
+              {deletingMessageId !== null ? "Suppression..." : "Supprimer"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

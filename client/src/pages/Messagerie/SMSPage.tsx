@@ -15,6 +15,12 @@ import CameraCaptureModal from "@/components/messaging/CameraCaptureModal";
 import { guessAttachmentMime, repairAttachmentFileName } from "@/lib/attachmentMime";
 import { buildMessageAttachmentUrl, downloadMessageAttachment } from "@/lib/messageAttachments";
 import {
+  buildLongPressProps,
+  clearLongPressTimer,
+  consumeLongPressClick,
+  createLongPressState,
+} from "@/lib/longPress";
+import {
   formatMessagingParticipantLabel,
   isExternalMessagingViewer,
   isGroupConversationKey,
@@ -297,6 +303,13 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
   const [autoRecipients, setAutoRecipients] = useState<Array<{ value: string; label: string; roleTag: string }>>([]);
   const [domaines, setDomaines] = useState<Array<{ id: number; nomDomaine: string; codeSlug: string }>>([]);
   const [editingMessage, setEditingMessage] = useState<any | null>(null);
+  const bubbleLpRef = useRef(createLongPressState());
+  const convLpRef = useRef(createLongPressState());
+
+  useEffect(() => () => {
+    clearLongPressTimer(bubbleLpRef.current);
+    clearLongPressTimer(convLpRef.current);
+  }, []);
 
   // Fetch all domaines
   useEffect(() => {
@@ -947,7 +960,14 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                     return (
                       <div key={conv.contactKey}
                         className={`w-full flex items-center gap-3 px-4 py-3 border-b border-gray-100 transition-colors text-left select-none ${isSelectionMode ? 'cursor-pointer hover:bg-gray-50' : 'cursor-pointer hover:bg-gray-50 active:bg-gray-100'} ${isSelected ? 'bg-green-50/50' : ''}`}
+                        {...buildLongPressProps(convLpRef.current, () => {
+                          if (!isSelectionMode) {
+                            setIsSelectionMode(true);
+                          }
+                          toggleConvSelection(conv.contactKey);
+                        })}
                         onClick={() => {
+                          if (consumeLongPressClick(convLpRef.current)) return;
                           if (isSelectionMode) toggleConvSelection(conv.contactKey);
                           else {
                             setSelectedContactKey(conv.contactKey);
@@ -955,10 +975,6 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                             setPhoneView('chat');
                             setDefaultMsg('');
                           }
-                        }}
-                        onContextMenu={(e) => {
-                          e.preventDefault();
-                          if (!isSelectionMode) { setIsSelectionMode(true); toggleConvSelection(conv.contactKey); }
                         }}>
                         {isSelectionMode ? (
                           <div className={`h-6 w-6 rounded-full border-2 flex items-center justify-center shrink-0 transition-colors ${isSelected ? 'bg-green-600 border-green-600' : 'border-gray-300'}`}>
@@ -1067,8 +1083,12 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                     return m.isSent ? (
                       <div key={`s-${m.id}-${i}`} className="flex flex-col items-end max-w-[80%] ml-auto">
                         <div
-                          onClick={() => setActiveActionMessage(m)}
-                          className="bg-green-600 text-white rounded-2xl rounded-tr-sm px-3 py-2 text-sm shadow-sm cursor-pointer hover:bg-green-700 active:scale-95 transition-all flex flex-col gap-1.5"
+                          {...buildLongPressProps(bubbleLpRef.current, () => setActiveActionMessage(m))}
+                          onClick={() => {
+                            if (consumeLongPressClick(bubbleLpRef.current)) return;
+                            setActiveActionMessage(m);
+                          }}
+                          className="bg-green-600 text-white rounded-2xl rounded-tr-sm px-3 py-2 text-sm shadow-sm cursor-pointer hover:bg-green-700 active:scale-95 transition-all flex flex-col gap-1.5 select-none"
                         >
                           {m.content && !(hasAttachment && /^\[?pi[èe]ce jointe\]?$/i.test(String(m.content).trim())) && renderFormattedMessageText(m.content, true)}
                           {hasAttachment && url && (
@@ -1079,6 +1099,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                               size={m.rawMsgObj?.attachmentSize}
                               variant="sent"
                               onOpen={openAttachmentPreview}
+                              onLongPress={() => setActiveActionMessage(m)}
                             />
                           )}
                         </div>
@@ -1108,8 +1129,12 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                     ) : (
                       <div key={`r-${m.id}-${i}`} className="flex flex-col items-start max-w-[80%]">
                         <div
-                          onClick={() => setActiveActionMessage(m)}
-                          className="bg-white rounded-2xl rounded-tl-sm px-3 py-2 text-sm text-gray-800 shadow-sm border border-gray-100 cursor-pointer hover:bg-gray-50 active:scale-95 transition-all flex flex-col gap-1.5"
+                          {...buildLongPressProps(bubbleLpRef.current, () => setActiveActionMessage(m))}
+                          onClick={() => {
+                            if (consumeLongPressClick(bubbleLpRef.current)) return;
+                            setActiveActionMessage(m);
+                          }}
+                          className="bg-white rounded-2xl rounded-tl-sm px-3 py-2 text-sm text-gray-800 shadow-sm border border-gray-100 cursor-pointer hover:bg-gray-50 active:scale-95 transition-all flex flex-col gap-1.5 select-none"
                         >
                           {m.content && !(hasAttachment && /^\[?pi[èe]ce jointe\]?$/i.test(String(m.content).trim())) && renderFormattedMessageText(m.content, false)}
                           {hasAttachment && url && (
@@ -1120,6 +1145,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                               size={m.rawMsgObj?.attachmentSize}
                               variant="received"
                               onOpen={openAttachmentPreview}
+                              onLongPress={() => setActiveActionMessage(m)}
                             />
                           )}
                         </div>
@@ -1671,6 +1697,13 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
             </div>
           </div>
         )}
+        <MessageAttachmentViewer
+          payload={preview}
+          onClose={() => setPreview(null)}
+          onDelete={async (p) => {
+            if (p.rawMsgObj) await handleDelete(p.rawMsgObj);
+          }}
+        />
         <CameraCaptureModal
           open={showCameraModal}
           onClose={() => setShowCameraModal(false)}
@@ -1925,8 +1958,12 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                         return m.isSent ? (
                           <div key={i} className="flex flex-col items-end max-w-[80%] ml-auto">
                             <div
-                              onClick={() => setActiveActionMessage(m)}
-                              className="bg-green-600 text-white rounded-2xl rounded-tr-sm px-3 py-2 text-sm shadow-sm cursor-pointer hover:bg-green-700 active:scale-95 transition-all flex flex-col gap-1.5"
+                              {...buildLongPressProps(bubbleLpRef.current, () => setActiveActionMessage(m))}
+                              onClick={() => {
+                                if (consumeLongPressClick(bubbleLpRef.current)) return;
+                                setActiveActionMessage(m);
+                              }}
+                              className="bg-green-600 text-white rounded-2xl rounded-tr-sm px-3 py-2 text-sm shadow-sm cursor-pointer hover:bg-green-700 active:scale-95 transition-all flex flex-col gap-1.5 select-none"
                             >
                               {m.content && !(hasAttachment && /^\[?pi[èe]ce jointe\]?$/i.test(String(m.content).trim())) && renderFormattedMessageText(m.content, true)}
                               {hasAttachment && url && (
@@ -1937,6 +1974,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                                   size={m.rawMsgObj?.attachmentSize}
                                   variant="sent"
                                   onOpen={openAttachmentPreview}
+                                  onLongPress={() => setActiveActionMessage(m)}
                                 />
                               )}
                             </div>
@@ -1966,8 +2004,12 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                         ) : (
                           <div key={i} className="flex flex-col items-start max-w-[80%]">
                             <div
-                              onClick={() => setActiveActionMessage(m)}
-                              className="bg-white rounded-2xl rounded-tl-sm px-3 py-2 text-sm text-gray-800 shadow-sm border border-gray-100 cursor-pointer hover:bg-gray-50 active:scale-95 transition-all flex flex-col gap-1.5"
+                              {...buildLongPressProps(bubbleLpRef.current, () => setActiveActionMessage(m))}
+                              onClick={() => {
+                                if (consumeLongPressClick(bubbleLpRef.current)) return;
+                                setActiveActionMessage(m);
+                              }}
+                              className="bg-white rounded-2xl rounded-tl-sm px-3 py-2 text-sm text-gray-800 shadow-sm border border-gray-100 cursor-pointer hover:bg-gray-50 active:scale-95 transition-all flex flex-col gap-1.5 select-none"
                             >
                               {m.content && !(hasAttachment && /^\[?pi[èe]ce jointe\]?$/i.test(String(m.content).trim())) && renderFormattedMessageText(m.content, false)}
                               {hasAttachment && url && (
@@ -1978,6 +2020,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                                   variant="received"
                                   size={m.rawMsgObj?.attachmentSize}
                                   onOpen={openAttachmentPreview}
+                                  onLongPress={() => setActiveActionMessage(m)}
                                 />
                               )}
                             </div>
