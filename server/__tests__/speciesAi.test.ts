@@ -75,6 +75,7 @@ describe('IA Espèces - Chiffrement, taxonomie, détection Inconnue et mode Hybr
     expect(isUnknownSpeciesName('')).toBe(true);
     expect(isUnknownSpeciesName('Inconnue')).toBe(true);
     expect(isUnknownSpeciesName('Espèce inconnue')).toBe(true);
+    expect(isUnknownSpeciesName('Espèce non listée')).toBe(true);
     expect(isUnknownSpeciesName('Espèce déclarée')).toBe(true);
     expect(isUnknownSpeciesName('custom')).toBe(true);
     expect(isUnknownSpeciesName("Oie d'Egypte")).toBe(false);
@@ -160,6 +161,33 @@ describe('IA Espèces - Chiffrement, taxonomie, détection Inconnue et mode Hybr
     expect(result.matchStatus).toBe('mismatch');
     expect(result.matchedEspeceId).toBe(18);
     expect(result.confidencePct).toBe(94);
+  });
+
+  it('signale immédiatement comme photo non conforme (no_animal) lorsqu un humain ou un objet est détecté', async () => {
+    const fetchMock = jest.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        model: 'ViT-B-32+hf-hub:imageomics/bioclip',
+        has_animal: false,
+        is_fraud_or_screen: true,
+        invalid_category: 'human',
+        invalid_label_fr: 'Personne / Humain (sans gibier)',
+        primary_species_fr: '',
+        primary_scientific_name: '',
+        confidence_pct: 0,
+        reasoning_fr: 'Photo non conforme signalée : Personne / Humain (sans gibier) détecté (97 %).',
+        top3: [],
+      }),
+    })) as any;
+    globalThis.fetch = fetchMock;
+
+    const result = await analyzePhotoBufferWithAi(Buffer.from('fake-human-bytes'), 'image/webp', 'Francolin');
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(result.matchStatus).toBe('no_animal');
+    expect(result.primarySpeciesFr).toBeNull();
+    expect(result.top3).toEqual([]);
+    expect(result.invalidCategory).toBe('human');
+    expect(result.invalidLabelFr).toContain('Humain');
   });
 
   it('route protégée /superadmin/ia-especes enregistrée aux 4 emplacements obligatoires', () => {

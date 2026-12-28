@@ -732,46 +732,73 @@ export default function AiSpeciesPage() {
               </p>
             ) : (
               <div className="space-y-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Badge className="bg-[#0b5d3f] text-white">
-                    {testPhotoResult.primarySpeciesFr || 'Non identifié'} - {testPhotoResult.confidencePct} %
-                  </Badge>
-                  {testPhotoResult.primaryScientificName && (
-                    <span className="text-xs italic text-muted-foreground">
-                      {testPhotoResult.primaryScientificName}
-                    </span>
-                  )}
-                  <Badge variant="outline">
-                    {testPhotoResult.inCatalog ? 'Présente dans especes' : 'Hors catalogue SCODI'}
-                  </Badge>
-                </div>
-
-                {testPhotoResult.reasoningFr && (
-                  <p className="text-xs text-foreground bg-muted/50 rounded-md p-2.5 border border-border">
-                    {testPhotoResult.reasoningFr}
-                  </p>
-                )}
-
-                {Array.isArray(testPhotoResult.top3) && testPhotoResult.top3.length > 0 && (
-                  <div className="space-y-1.5">
-                    <div className="text-[11px] font-semibold text-muted-foreground">Top 3 probabilités</div>
-                    {testPhotoResult.top3.map((cand: any, i: number) => (
-                      <div
-                        key={i}
-                        className="flex items-center justify-between gap-2 text-xs rounded border border-border px-2.5 py-1.5"
-                      >
-                        <div className="min-w-0 truncate">
-                          <span className="font-semibold">{cand.speciesFr}</span>
-                          {cand.scientificName && (
-                            <span className="italic text-muted-foreground ml-1.5">({cand.scientificName})</span>
-                          )}
-                        </div>
-                        <Badge variant="secondary" className="shrink-0">
-                          {cand.confidencePct} %
+                {testPhotoResult.matchStatus === 'no_animal' ? (
+                  <div className="rounded-lg border border-red-300 bg-red-50 px-3 py-2.5 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge className="bg-red-600 text-white">
+                        Signalement : Photo non conforme
+                      </Badge>
+                      {testPhotoResult.invalidLabelFr && (
+                        <Badge variant="outline" className="border-red-300 text-red-900 bg-white">
+                          {testPhotoResult.invalidLabelFr}
                         </Badge>
-                      </div>
-                    ))}
+                      )}
+                    </div>
+                    <p className="text-xs text-red-900 font-medium">
+                      {testPhotoResult.reasoningFr ||
+                        'Aucun animal sauvage détecté sur cette photo (objet, humain, écran ou image vide).'}
+                    </p>
                   </div>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge
+                        className={
+                          testPhotoResult.matchStatus === 'inconclusive'
+                            ? 'bg-amber-600 text-white'
+                            : 'bg-[#0b5d3f] text-white'
+                        }
+                      >
+                        {testPhotoResult.primarySpeciesFr || 'Non identifié'} - {testPhotoResult.confidencePct} %
+                      </Badge>
+                      {testPhotoResult.primaryScientificName && (
+                        <span className="text-xs italic text-muted-foreground">
+                          {testPhotoResult.primaryScientificName}
+                        </span>
+                      )}
+                      <Badge variant="outline">
+                        {testPhotoResult.inCatalog ? 'Présente dans especes' : 'Hors catalogue SCODI'}
+                      </Badge>
+                    </div>
+
+                    {testPhotoResult.reasoningFr && (
+                      <p className="text-xs text-foreground bg-muted/50 rounded-md p-2.5 border border-border">
+                        {testPhotoResult.reasoningFr}
+                      </p>
+                    )}
+
+                    {Array.isArray(testPhotoResult.top3) && testPhotoResult.top3.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] font-semibold text-muted-foreground">Top 3 probabilités</div>
+                        {testPhotoResult.top3.map((cand: any, i: number) => (
+                          <div
+                            key={i}
+                            className="flex items-center justify-between gap-2 text-xs rounded border border-border px-2.5 py-1.5"
+                          >
+                            <div className="min-w-0 truncate">
+                              <span className="font-semibold">{cand.speciesFr}</span>
+                              {cand.scientificName && (
+                                <span className="italic text-muted-foreground ml-1.5">({cand.scientificName})</span>
+                              )}
+                            </div>
+                            <Badge variant="secondary" className="shrink-0">
+                              {cand.confidencePct} %
+                            </Badge>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
                 )}
 
                 <div className="text-[11px] text-muted-foreground">

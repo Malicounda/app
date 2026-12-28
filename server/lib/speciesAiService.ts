@@ -205,6 +205,8 @@ export function isUnknownSpeciesName(name: unknown): boolean {
     norm === 'inconnue' ||
     norm === 'inconnu' ||
     norm === 'espece inconnue' ||
+    norm === 'espece non listee' ||
+    norm === 'non listee' ||
     norm === 'espece declaree' ||
     norm === 'espece non precisee' ||
     norm === 'non precisee' ||
@@ -218,7 +220,7 @@ export function isUnknownSpeciesName(name: unknown): boolean {
   ) {
     return true;
   }
-  return norm.includes('inconnue') || norm.includes('inconnu');
+  return norm.includes('inconnue') || norm.includes('inconnu') || norm.includes('non listee');
 }
 
 export function speciesNamesMatch(declared: unknown, detectedFr: unknown, detectedSci: unknown): boolean {
@@ -595,6 +597,8 @@ interface RawAiClassification {
   modelUsed: string;
   hasAnimal: boolean;
   isFraudOrScreen?: boolean;
+  invalidCategory?: string | null;
+  invalidLabelFr?: string | null;
   primarySpeciesFr: string;
   primaryScientificName: string;
   confidencePct: number;
@@ -610,18 +614,18 @@ function buildVisionPrompt(catalog: CatalogSpeciesEntry[], declaredSpeciesName: 
 
   return [
     "Tu es un expert ornithologue et mammalogiste spécialisé en faune sauvage du Sénégal et d'Afrique de l'Ouest pour l'administration des Eaux et Forêts (SCODI).",
-    'Analyse la photo jointe et identifie avec précision l espèce animale visible.',
+    'Analyse la photo jointe et vérifie D ABORD s il s agit réellement d un animal sauvage ou gibier, et non d un humain, d un objet, d un écran, d un document ou d un paysage vide.',
     declaredSpeciesName && !isUnknownSpeciesName(declaredSpeciesName)
       ? `Espèce déclarée par le déclarant (à vérifier objectivement sans biais) : "${declaredSpeciesName}".`
-      : 'Le déclarant a indiqué "Espèce inconnue" : propose directement l espèce exacte observée.',
+      : 'Le déclarant a indiqué "Espèce inconnue / non listée" : propose directement l espèce exacte observée.',
     'Catalogue officiel des espèces chassables enregistrées dans SCODI :',
     catalogList || '(catalogue non renseigné)',
     'Règles strictes :',
-    '1. Si l espèce réelle sur la photo correspond à une espèce du catalogue ci-dessus, utilise son nom français exact et son nom scientifique latin exact.',
-    '2. Si l espèce réelle n est PAS dans le catalogue (ex. espèce protégée ou autre gibier du Sénégal), identifie quand même la vraie espèce biologique (nom français officiel et nom scientifique latin exact).',
-    '3. Si la photo ne montre aucun animal (paysage vide, document, objet, photo totalement floue/noire) ou est une photo d écran/capture suspecte, mets has_animal = false.',
+    '1. Si la photo montre un humain / selfie sans gibier, un objet (téléphone, chaise, voiture, mur, vêtement, nourriture), un écran/document ou un paysage vide/flou sans animal : mets impérativement has_animal = false, is_fraud_or_screen = true si objet/humain/écran, et renseigne invalid_category ("human" | "object" | "screen_or_document" | "empty_scene") + invalid_label_fr (ex. "Personne / Humain", "Objet du quotidien", "Écran / Document") + top3 = []. Ne classe JAMAIS un objet ou un humain comme une espèce animale.',
+    '2. Si un animal sauvage est visible et correspond au catalogue ci-dessus, utilise son nom français exact et son nom scientifique latin exact.',
+    '3. Si l espèce animale réelle n est PAS dans le catalogue (ex. espèce protégée ou autre faune), identifie quand même la vraie espèce biologique (nom français officiel et nom scientifique latin exact).',
     '4. Réponds UNIQUEMENT en JSON valide (sans markdown, sans tiret long) avec exactement ce format :',
-    '{"has_animal": true, "is_fraud_or_screen": false, "primary_species_fr": "Nom français", "primary_scientific_name": "Genus species", "confidence_pct": 88, "reasoning_fr": "Justification visuelle concise en 1 phrase en français.", "top3": [{"species_fr": "Nom 1", "scientific_name": "Genus species", "confidence_pct": 88}, {"species_fr": "Nom 2", "scientific_name": "Genus species", "confidence_pct": 8}, {"species_fr": "Nom 3", "scientific_name": "Genus species", "confidence_pct": 4}]}',
+    '{"has_animal": true, "is_fraud_or_screen": false, "invalid_category": null, "invalid_label_fr": null, "primary_species_fr": "Nom français", "primary_scientific_name": "Genus species", "confidence_pct": 88, "reasoning_fr": "Justification visuelle concise en 1 phrase en français.", "top3": [{"species_fr": "Nom 1", "scientific_name": "Genus species", "confidence_pct": 88}]}',
   ].join('\n');
 }
 
@@ -644,6 +648,8 @@ function normalizeRawJsonResult(
 ): RawAiClassification {
   const hasAnimal = parsed?.has_animal !== false;
   const isFraudOrScreen = Boolean(parsed?.is_fraud_or_screen);
+  const invalidCategory = parsed?.invalid_category ? String(parsed.invalid_category).trim() : null;
+  const invalidLabelFr = parsed?.invalid_label_fr ? String(parsed.invalid_label_fr).trim() : null;
   const rawTop3 = Array.isArray(parsed?.top3) ? parsed.top3 : [];
   const top3 = rawTop3
     .slice(0, 3)
@@ -675,11 +681,13 @@ function normalizeRawJsonResult(
     modelUsed,
     hasAnimal,
     isFraudOrScreen,
-    primarySpeciesFr,
-    primaryScientificName,
-    confidencePct,
+    invalidCategory,
+    invalidLabelFr,
+    primarySpeciesFr: hasAnimal ? primarySpeciesFr : '',
+    primaryScientificName: hasAnimal ? primaryScientificName : '',
+    confidencePct: hasAnimal ? confidencePct : 0,
     reasoningFr,
-    top3,
+    top3: hasAnimal ? top3 : [],
   };
 }
 
@@ -901,7 +909,9 @@ function finalizeClassification(
   let reasoningFr = raw.reasoningFr;
   if (!reasoningFr) {
     if (matchStatus === 'no_animal') {
-      reasoningFr = 'Aucun animal clairement identifiable sur la photo (ou capture suspecte).';
+      reasoningFr = raw.invalidLabelFr
+        ? `Photo non conforme signalée : ${raw.invalidLabelFr} détecté - Aucun animal sauvage identifiable.`
+        : 'Photo non conforme signalée : aucun animal sauvage identifiable (objet, humain, écran ou image vide).';
     } else if (matchStatus === 'unknown_identified') {
       reasoningFr = `Espèce déclarée comme inconnue : proposition ${primarySpeciesFr} (${primaryScientificName || 'taxon identifié'}) à ${raw.confidencePct} %.`;
     } else if (matchStatus === 'match') {
@@ -917,14 +927,16 @@ function finalizeClassification(
     providerUsed: raw.providerUsed,
     modelUsed: raw.modelUsed,
     isUnknownDeclared,
-    primarySpeciesFr,
-    primaryScientificName,
-    matchedEspeceId: primaryMatched?.id ?? null,
-    matchedEspeceNom: primaryMatched?.nom ?? null,
-    inCatalog: Boolean(primaryMatched?.inCatalog),
-    confidencePct: raw.confidencePct,
+    primarySpeciesFr: matchStatus === 'no_animal' ? null : primarySpeciesFr,
+    primaryScientificName: matchStatus === 'no_animal' ? null : primaryScientificName,
+    matchedEspeceId: matchStatus === 'no_animal' ? null : (primaryMatched?.id ?? null),
+    matchedEspeceNom: matchStatus === 'no_animal' ? null : (primaryMatched?.nom ?? null),
+    inCatalog: matchStatus === 'no_animal' ? false : Boolean(primaryMatched?.inCatalog),
+    confidencePct: matchStatus === 'no_animal' ? 0 : raw.confidencePct,
     matchStatus,
-    top3,
+    invalidCategory: raw.invalidCategory || null,
+    invalidLabelFr: raw.invalidLabelFr || null,
+    top3: matchStatus === 'no_animal' ? [] : top3,
     reasoningFr,
   };
 }
@@ -956,8 +968,9 @@ export async function analyzePhotoBufferWithAi(
     const bioclipSufficient =
       bioclipRaw &&
       prelim &&
-      bioclipRaw.confidencePct >= cfg.hybridEscalationPct &&
-      (prelim.matchStatus === 'match' || prelim.matchStatus === 'unknown_identified');
+      ((bioclipRaw.confidencePct >= cfg.hybridEscalationPct &&
+        (prelim.matchStatus === 'match' || prelim.matchStatus === 'unknown_identified')) ||
+        prelim.matchStatus === 'no_animal');
 
     if (bioclipSufficient && bioclipRaw) {
       raw = bioclipRaw;

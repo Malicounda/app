@@ -192,6 +192,7 @@ export default function HuntersPrelevementsModal({
   const [declaredByFilter, setDeclaredByFilter] = useState<"all" | "hunter" | "guide">("all");
   const [zoneFilter, setZoneFilter] = useState<"all" | "amodiee" | "hors_amodiee">("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "rejected">("all");
+  const [aiAlertOnly, setAiAlertOnly] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [photoPreview, setPhotoPreview] = useState<{ url: string; title: string; filename: string } | null>(null);
   const [failedThumbKeys, setFailedThumbKeys] = useState<Record<string, boolean>>({});
@@ -374,6 +375,20 @@ export default function HuntersPrelevementsModal({
     [items]
   );
 
+  const isAiFlaggedItem = (item: PrelevementRecord) =>
+    Boolean(
+      item.aiAnalysis &&
+        item.aiAnalysis.status === "completed" &&
+        (item.aiAnalysis.matchStatus === "no_animal" ||
+          item.aiAnalysis.matchStatus === "mismatch" ||
+          item.aiAnalysis.matchStatus === "unknown_identified")
+    );
+
+  const totalAiAlertCount = useMemo(
+    () => items.filter(isAiFlaggedItem).length,
+    [items]
+  );
+
   const filteredItems = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return items.filter((item) => {
@@ -382,6 +397,7 @@ export default function HuntersPrelevementsModal({
       if (zoneFilter === "hors_amodiee" && item.isInAmodieeZone) return false;
       if (statusFilter === "rejected" && item.status !== "rejected") return false;
       if (statusFilter === "active" && item.status === "rejected") return false;
+      if (aiAlertOnly && !isAiFlaggedItem(item)) return false;
       if (!q) return true;
       return (
         item.hunterName.toLowerCase().includes(q) ||
@@ -395,7 +411,7 @@ export default function HuntersPrelevementsModal({
         (item.reviewNotes || "").toLowerCase().includes(q)
       );
     });
-  }, [items, searchTerm, declaredByFilter, zoneFilter, statusFilter]);
+  }, [items, searchTerm, declaredByFilter, zoneFilter, statusFilter, aiAlertOnly]);
 
   const permitGroups = useMemo(() => {
     const map = new Map<
@@ -892,6 +908,21 @@ export default function HuntersPrelevementsModal({
                   <AlertTriangle className="h-3 w-3 shrink-0" />
                   <span>{totalRejectedCount} rejet(s)</span>
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setAiAlertOnly((prev) => !prev)}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+                    aiAlertOnly
+                      ? "bg-amber-600 text-white border-amber-700 ring-2 ring-amber-200"
+                      : totalAiAlertCount > 0
+                        ? "bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100"
+                        : "bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100"
+                  }`}
+                  title="Filtrer les signalements IA (photos non conformes, objets/humains, écarts ou espèces inconnues identifiées)"
+                >
+                  <Sparkles className="h-3 w-3 shrink-0" />
+                  <span>{totalAiAlertCount} alerte(s) IA</span>
+                </button>
                 <Button
                   type="button"
                   variant="outline"
@@ -1198,7 +1229,7 @@ export default function HuntersPrelevementsModal({
                                         <Sparkles className="h-2.5 w-2.5 shrink-0" />
                                         <span className="truncate">
                                           {row.aiAnalysis.matchStatus === "no_animal"
-                                            ? "IA : Aucun animal"
+                                            ? "Signalement : Photo non conforme"
                                             : `${row.aiAnalysis.primarySpeciesFr || "Incertain"} (${row.aiAnalysis.confidencePct} %)`}
                                         </span>
                                       </div>
@@ -1600,6 +1631,17 @@ export default function HuntersPrelevementsModal({
                 </div>
 
                 {editingItem.aiAnalysis && editingItem.aiAnalysis.status === "completed" ? (
+                  editingItem.aiAnalysis.matchStatus === "no_animal" ? (
+                    <div className="rounded-lg border border-red-300 bg-red-50 px-2.5 py-2 space-y-1">
+                      <Badge className="bg-red-600 text-white text-[11px]">
+                        Signalement IA : Photo non conforme (aucun animal)
+                      </Badge>
+                      <p className="text-[11px] font-medium text-red-900">
+                        {editingItem.aiAnalysis.reasoningFr ||
+                          "La photo soumise ne semble pas contenir d'animal sauvage (objet, humain, écran ou image vide)."}
+                      </p>
+                    </div>
+                  ) : (
                   <div className="space-y-1.5">
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
                       <Badge className="bg-emerald-700 text-white text-[11px]">
@@ -1634,6 +1676,7 @@ export default function HuntersPrelevementsModal({
                       </div>
                     )}
                   </div>
+                  )
                 ) : (
                   <p className="text-[11px] text-slate-600">
                     Aucune analyse IA encore enregistrée pour cette photo. Cliquez sur « Analyser IA » pour obtenir une identification avec pourcentage de certitude.

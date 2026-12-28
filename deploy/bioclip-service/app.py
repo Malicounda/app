@@ -2,7 +2,7 @@ import base64
 import io
 import os
 import time
-from typing import List, Optional
+from typing import List, Optional, Tuple
 
 import torch
 import open_clip
@@ -10,33 +10,162 @@ from fastapi import FastAPI, Header, HTTPException
 from PIL import Image
 from pydantic import BaseModel
 
-MODEL_ID = os.environ.get("BIOCLIP_MODEL", "hf-hub:imageomics/bioclip")
+BIOCLIP_MODEL_ID = os.environ.get("BIOCLIP_MODEL", "hf-hub:imageomics/bioclip")
+GATEKEEPER_MODEL_NAME = os.environ.get("GATEKEEPER_MODEL", "ViT-B-32")
+GATEKEEPER_PRETRAINED = os.environ.get("GATEKEEPER_PRETRAINED", "laion2b_s34b_b79k")
 INTERNAL_TOKEN = os.environ.get("BIOCLIP_INTERNAL_TOKEN", "").strip()
 
-app = FastAPI(title="SCODI BioCLIP Local Service", version="1.0.0")
+app = FastAPI(title="SCODI BioCLIP + Gatekeeper Local Service", version="2.0.0")
 
-_model = None
-_preprocess = None
-_tokenizer = None
+_bioclip_model = None
+_bioclip_preprocess = None
+_bioclip_tokenizer = None
+
+_gate_model = None
+_gate_preprocess = None
+_gate_tokenizer = None
+_gate_text_features = None
+
+
+# Prompts Stage 1 (OpenCLIP ViT-B-32 LAION-2B : distingue avec haute fiabilité faune sauvage vs humain/objet/écran/vide)
+WILDLIFE_PROMPTS = [
+    "a photo of a wild bird, duck, goose, francolin, partridge, guinea fowl, dove or pigeon",
+    "a photo of a wild mammal, antelope, gazelle, warthog, wild boar, hare or rabbit",
+    "a close-up photo of a hunted wild bird or dead game animal held in hand or on the ground",
+    "a wildlife photograph of an African animal or bird in savanna, forest, grass or wetland",
+    "a photo of feathers, wings, horns, fur or beak of a wild animal or game bird",
+]
+
+INVALID_GROUPS: List[Tuple[str, str, List[str]]] = [
+    (
+        "human",
+        "Personne / Humain (sans gibier)",
+        [
+            "a portrait or selfie photo of a human person or face without any wild animal",
+            "a photo of people standing, sitting or talking indoors or outdoors with no animals",
+            "a close-up photo of a human hand, arm, foot or person wearing clothes with no bird or animal",
+        ],
+    ),
+    (
+        "object",
+        "Objet / Mobilier / Véhicule",
+        [
+            "a photo of an everyday household object, furniture, chair, table, bed, bottle, cup or tool",
+            "a photo of a smartphone, laptop, keyboard, bag, shoes, clothing, food plate or electronics",
+            "a photo of a car, motorcycle, bicycle, house, room interior, wall, door, floor or ceiling",
+        ],
+    ),
+    (
+        "screen_or_document",
+        "Écran / Document / Texte",
+        [
+            "a photo of a smartphone screen, computer monitor, television screen or digital screenshot",
+            "a photo of a paper document, identity card, book page, receipt, map or printed text",
+        ],
+    ),
+    (
+        "empty_scene",
+        "Paysage vide / Photo floue ou noire",
+        [
+            "an empty landscape, bare dirt road, grass, trees, sky or water with no animal visible",
+            "a completely blurry, out of focus, pitch black or unreadable photograph",
+        ],
+    ),
+]
+
+
+def load_gatekeeper():
+    global _gate_model, _gate_preprocess, _gate_tokenizer, _gate_text_features
+    if _gate_model is None:
+        torch.set_num_threads(int(os.environ.get("BIOCLIP_THREADS", "3")))
+        model, _, preprocess = open_clip.create_model_and_transforms(
+            GATEKEEPER_MODEL_NAME, pretrained=GATEKEEPER_PRETRAINED
+        )
+        model.eval()
+        tokenizer = open_clip.get_tokenizer(GATEKEEPER_MODEL_NAME)
+
+        all_prompts = list(WILDLIFE_PROMPTS)
+        for _, _, prompts in INVALID_GROUPS:
+            all_prompts.extend(prompts)
+
+        with torch.no_grad():
+            tokens = tokenizer(all_prompts)
+            txt_feat = model.encode_text(tokens)
+            txt_feat = txt_feat / txt_feat.norm(dim=-1, keepdim=True)
+
+        _gate_model = model
+        _gate_preprocess = preprocess
+        _gate_tokenizer = tokenizer
+        _gate_text_features = txt_feat
+    return _gate_model, _gate_preprocess, _gate_text_features
 
 
 def load_bioclip():
-    global _model, _preprocess, _tokenizer
-    if _model is None:
-        torch.set_num_threads(int(os.environ.get("BIOCLIP_THREADS", "4")))
-        model, _, preprocess = open_clip.create_model_and_transforms(MODEL_ID)
+    global _bioclip_model, _bioclip_preprocess, _bioclip_tokenizer
+    if _bioclip_model is None:
+        torch.set_num_threads(int(os.environ.get("BIOCLIP_THREADS", "3")))
+        model, _, preprocess = open_clip.create_model_and_transforms(BIOCLIP_MODEL_ID)
         model.eval()
-        _model = model
-        _preprocess = preprocess
-        _tokenizer = open_clip.get_tokenizer(MODEL_ID)
-    return _model, _preprocess, _tokenizer
+        _bioclip_model = model
+        _bioclip_preprocess = preprocess
+        _bioclip_tokenizer = open_clip.get_tokenizer(BIOCLIP_MODEL_ID)
+    return _bioclip_model, _bioclip_preprocess, _bioclip_tokenizer
 
 
-NEGATIVE_CLASSES = [
-    "a photo with no animal, empty landscape, ground, road or wall",
-    "a blurry dark unreadable photo without wildlife",
-    "a photo of a smartphone screen, computer monitor, document or paper",
-]
+def preload_all():
+    load_gatekeeper()
+    load_bioclip()
+
+
+def run_gatekeeper_check(image: Image.Image) -> dict:
+    model, preprocess, txt_feat = load_gatekeeper()
+    img_tensor = preprocess(image).unsqueeze(0)
+    with torch.no_grad():
+        img_feat = model.encode_image(img_tensor)
+        img_feat = img_feat / img_feat.norm(dim=-1, keepdim=True)
+        sims = (img_feat @ txt_feat.T).squeeze(0)
+
+    sims_list = sims.tolist()
+    n_wild = len(WILDLIFE_PROMPTS)
+    wild_sims = sims_list[:n_wild]
+    max_wild_sim = max(wild_sims)
+
+    group_scores: List[Tuple[str, str, float]] = []
+    offset = n_wild
+    for cat_key, cat_label, prompts in INVALID_GROUPS:
+        g_sims = sims_list[offset : offset + len(prompts)]
+        offset += len(prompts)
+        group_scores.append((cat_key, cat_label, max(g_sims)))
+
+    group_scores.sort(key=lambda item: item[2], reverse=True)
+    best_invalid_key, best_invalid_label, max_invalid_sim = group_scores[0]
+
+    # Softmax calibré entre le meilleur score Faune et le meilleur score de chaque catégorie Non-Faune
+    group_logits = torch.tensor(
+        [max_wild_sim * 35.0] + [g[2] * 35.0 for g in group_scores], dtype=torch.float32
+    )
+    group_probs = group_logits.softmax(dim=0).tolist()
+    wild_prob = group_probs[0]
+    invalid_prob_total = 1.0 - wild_prob
+    best_invalid_prob = group_probs[1]
+
+    # Rejeter toute photo où une catégorie non-faune domine ou où le signal faune brut est trop faible
+    is_animal = not (
+        invalid_prob_total >= 0.55
+        or max_invalid_sim > max_wild_sim + 0.015
+        or max_wild_sim < 0.19
+    )
+
+    return {
+        "is_animal": is_animal,
+        "wild_prob": wild_prob,
+        "invalid_prob": invalid_prob_total,
+        "best_invalid_key": best_invalid_key,
+        "best_invalid_label": best_invalid_label,
+        "best_invalid_confidence_pct": int(round(max(best_invalid_prob, invalid_prob_total) * 100)),
+        "max_wild_sim": round(max_wild_sim, 4),
+        "max_invalid_sim": round(max_invalid_sim, 4),
+    }
 
 
 class CandidateSpecies(BaseModel):
@@ -55,7 +184,12 @@ class ClassifyRequest(BaseModel):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "model": MODEL_ID, "loaded": _model is not None}
+    return {
+        "ok": True,
+        "model": BIOCLIP_MODEL_ID,
+        "gatekeeper": f"{GATEKEEPER_MODEL_NAME}:{GATEKEEPER_PRETRAINED}",
+        "loaded": _bioclip_model is not None and _gate_model is not None,
+    }
 
 
 @app.post("/classify")
@@ -75,6 +209,30 @@ def classify(
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Invalid image: {exc}")
 
+    # Étape 1 : Filtre anti-objet / anti-humain / anti-écran / anti-paysage vide (OpenCLIP ViT-B-32 LAION-2B)
+    if req.include_negative_classes:
+        gate = run_gatekeeper_check(image)
+        if not gate["is_animal"]:
+            elapsed_ms = int((time.time() - t0) * 1000)
+            cat_label = gate["best_invalid_label"]
+            cat_conf = gate["best_invalid_confidence_pct"]
+            return {
+                "model": f"{GATEKEEPER_MODEL_NAME}+{BIOCLIP_MODEL_ID}",
+                "has_animal": False,
+                "is_fraud_or_screen": gate["best_invalid_key"] in ("screen_or_document", "human", "object"),
+                "invalid_category": gate["best_invalid_key"],
+                "invalid_label_fr": cat_label,
+                "primary_species_fr": "",
+                "primary_scientific_name": "",
+                "confidence_pct": 0,
+                "reasoning_fr": (
+                    f"Photo non conforme signalée : {cat_label} détecté ({cat_conf} %) - "
+                    f"Aucun animal sauvage identifiable ({elapsed_ms} ms)."
+                ),
+                "top3": [],
+            }
+
+    # Étape 2 : Identification taxonomique précise par BioCLIP sur les espèces du Sénégal
     model, preprocess, tokenizer = load_bioclip()
     image_tensor = preprocess(image).unsqueeze(0)
 
@@ -82,9 +240,6 @@ def classify(
         f"a photo of {c.scientific_name} ({c.species_fr}), wild fauna of Senegal"
         for c in req.candidates
     ]
-    neg_start = len(prompts)
-    if req.include_negative_classes:
-        prompts.extend(NEGATIVE_CLASSES)
 
     with torch.no_grad():
         img_feat = model.encode_image(image_tensor)
@@ -92,14 +247,36 @@ def classify(
         txt_tokens = tokenizer(prompts)
         txt_feat = model.encode_text(txt_tokens)
         txt_feat = txt_feat / txt_feat.norm(dim=-1, keepdim=True)
-        logits = (100.0 * img_feat @ txt_feat.T).squeeze(0)
+        raw_sims = (img_feat @ txt_feat.T).squeeze(0)
+        logits = 100.0 * raw_sims
         probs = logits.softmax(dim=-1).tolist()
+        raw_sims_list = raw_sims.tolist()
 
-    neg_prob = sum(probs[neg_start:]) if req.include_negative_classes else 0.0
     species_scores = [
-        (probs[i], req.candidates[i]) for i in range(len(req.candidates))
+        (probs[i], raw_sims_list[i], req.candidates[i]) for i in range(len(req.candidates))
     ]
-    species_scores.sort(key=lambda pair: pair[0], reverse=True)
+    species_scores.sort(key=lambda item: item[0], reverse=True)
+
+    best_prob, best_raw_sim, best_cand = species_scores[0]
+    elapsed_ms = int((time.time() - t0) * 1000)
+
+    # Garde-fou de similarité cosinus brute : empêcher une classification artificielle sur image hors-domaine
+    if best_raw_sim < 0.20:
+        return {
+            "model": BIOCLIP_MODEL_ID,
+            "has_animal": False,
+            "is_fraud_or_screen": False,
+            "invalid_category": "empty_scene",
+            "invalid_label_fr": "Image non exploitable / hors faune",
+            "primary_species_fr": "",
+            "primary_scientific_name": "",
+            "confidence_pct": 0,
+            "reasoning_fr": (
+                f"Photo non conforme signalée : aucun spécimen animal reconnu par BioCLIP "
+                f"(similarité maximale {round(best_raw_sim, 2)}, {elapsed_ms} ms)."
+            ),
+            "top3": [],
+        }
 
     top3 = [
         {
@@ -107,24 +284,18 @@ def classify(
             "scientific_name": cand.scientific_name,
             "confidence_pct": int(round(prob * 100)),
         }
-        for prob, cand in species_scores[:3]
+        for prob, _, cand in species_scores[:3]
     ]
 
-    best_prob, best_cand = species_scores[0]
-    has_animal = not (req.include_negative_classes and neg_prob > 0.45 and neg_prob > best_prob)
-    elapsed_ms = int((time.time() - t0) * 1000)
-
     return {
-        "model": MODEL_ID,
-        "has_animal": has_animal,
-        "is_fraud_or_screen": bool(req.include_negative_classes and probs[-1] > 0.40),
-        "primary_species_fr": best_cand.species_fr if has_animal else "",
-        "primary_scientific_name": best_cand.scientific_name if has_animal else "",
-        "confidence_pct": int(round(best_prob * 100)) if has_animal else 0,
-        "reasoning_fr": (
-            f"Identification locale BioCLIP ({int(round(best_prob * 100))} % en {elapsed_ms} ms)."
-            if has_animal
-            else "Aucun animal clairement visible détecté par BioCLIP local."
-        ),
+        "model": BIOCLIP_MODEL_ID,
+        "has_animal": True,
+        "is_fraud_or_screen": False,
+        "invalid_category": None,
+        "invalid_label_fr": None,
+        "primary_species_fr": best_cand.species_fr,
+        "primary_scientific_name": best_cand.scientific_name,
+        "confidence_pct": int(round(best_prob * 100)),
+        "reasoning_fr": f"Identification locale BioCLIP ({int(round(best_prob * 100))} % en {elapsed_ms} ms).",
         "top3": top3,
     }
