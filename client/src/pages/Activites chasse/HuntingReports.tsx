@@ -17,6 +17,7 @@ import { setSharedLastGpsFix } from '@/lib/fastGps';
 import { hapticSaveLight, hapticScanError } from '@/lib/haptics';
 import { isCapacitorNative } from '@/utils/environment';
 import { App as CapacitorApp } from '@capacitor/app';
+import { Preferences } from '@capacitor/preferences';
 import { AuthenticatedImage } from '@/components/carnet/AuthenticatedImage';
 import { CarnetSyncBanner } from '@/components/carnet/CarnetSyncBanner';
 import { FullscreenCameraOverlay } from '@/components/carnet/FullscreenCameraOverlay';
@@ -36,6 +37,7 @@ import {
   Plus,
   RefreshCw,
   RotateCcw,
+  Star,
   X
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -418,6 +420,113 @@ export default function HuntingReports() {
   const [capturedDataUrl, setCapturedDataUrl] = useState<string | null>(null);
   // Affichage conditionnel des champs texte pour espèce non listée (un seul interrupteur)
   const [showCustomName, setShowCustomName] = useState(false);
+
+  // Espèces épinglées (favoris rapides par utilisateur, persistées hors-ligne + Capacitor Preferences)
+  const pinnedStorageKey = `scodi_carnet_pinned_species_v1:${user?.id ?? 'guest'}`;
+  const [pinnedSpeciesIds, setPinnedSpeciesIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(`scodi_carnet_pinned_species_v1:${user?.id ?? 'guest'}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.map(String).slice(0, 8) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  useEffect(() => {
+    let cancelled = false;
+    try {
+      const raw = localStorage.getItem(pinnedStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setPinnedSpeciesIds(parsed.map(String).slice(0, 8));
+        }
+      } else {
+        setPinnedSpeciesIds([]);
+      }
+    } catch {
+      setPinnedSpeciesIds([]);
+    }
+    if (isCapacitorNative()) {
+      Preferences.get({ key: pinnedStorageKey })
+        .then(({ value }) => {
+          if (cancelled || !value) return;
+          try {
+            const parsed = JSON.parse(value);
+            if (Array.isArray(parsed)) {
+              const cleaned = parsed.map(String).slice(0, 8);
+              setPinnedSpeciesIds(cleaned);
+              localStorage.setItem(pinnedStorageKey, JSON.stringify(cleaned));
+            }
+          } catch {}
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [pinnedStorageKey]);
+
+  const togglePinSpecies = useCallback(
+    (species: Species) => {
+      const idStr = String(species.id);
+      if (!idStr || idStr === 'custom') return;
+      let added = false;
+      let limitHit = false;
+      setPinnedSpeciesIds((prev) => {
+        const exists = prev.includes(idStr);
+        let next: string[];
+        if (exists) {
+          next = prev.filter((k) => k !== idStr);
+          added = false;
+        } else if (prev.length >= 8) {
+          limitHit = true;
+          return prev;
+        } else {
+          next = [idStr, ...prev];
+          added = true;
+        }
+        try {
+          localStorage.setItem(pinnedStorageKey, JSON.stringify(next));
+        } catch {}
+        if (isCapacitorNative()) {
+          Preferences.set({ key: pinnedStorageKey, value: JSON.stringify(next) }).catch(() => {});
+        }
+        return next;
+      });
+      if (limitHit) {
+        toast({
+          title: 'Maximum atteint (8 espèces)',
+          description: 'Retirez une espèce épinglée avant d\'en ajouter une nouvelle.',
+        });
+        return;
+      }
+      void hapticSaveLight();
+      toast({
+        title: added ? 'Espèce épinglée' : 'Espèce retirée des favoris',
+        description: added
+          ? `${species.name} apparaît désormais en accès rapide en haut du carnet.`
+          : `${species.name} a été retirée de vos espèces épinglées.`,
+      });
+    },
+    [pinnedStorageKey, toast]
+  );
+
+  const pinnedSpeciesList = useMemo<Species[]>(() => {
+    if (pinnedSpeciesIds.length === 0 || availableSpecies.length === 0) return [];
+    const byId = new Map(availableSpecies.map((s) => [String(s.id), s]));
+    const allowedSet = new Set(allowedCategories);
+    const ordered: Species[] = [];
+    for (const pid of pinnedSpeciesIds) {
+      const sp = byId.get(pid);
+      if (!sp) continue;
+      if ((sp as any).chassable === false) continue;
+      if (!allowedSet.has(sp.category)) continue;
+      ordered.push(sp);
+    }
+    return ordered;
+  }, [pinnedSpeciesIds, availableSpecies, allowedCategories]);
 
   const setPreviewObjectUrl = useCallback((nextUrl: string | null) => {
     setCapturedDataUrl((prev) => {
@@ -1648,6 +1757,102 @@ export default function HuntingReports() {
                         <p className="text-xs sm:text-sm text-amber-800">Aucune espèce chassable disponible. Veuillez contacter l'administrateur.</p>
                       </div>
                     ) : (
+                      <div className="space-y-3">
+                        {/* Accès rapide : espèces épinglées par le chasseur (1 tap -> quantité et photo) */}
+                        {pinnedSpeciesList.length > 0 && (
+                          <div className="rounded-xl border border-amber-300/90 bg-gradient-to-r from-amber-50/90 via-white to-emerald-50/60 p-2.5 space-y-2">
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 text-xs font-bold text-amber-950">
+                                <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500 shrink-0" />
+                                <span>Mes espèces épinglées ({pinnedSpeciesList.length})</span>
+                              </div>
+                              <span className="text-[10px] text-amber-800/80 hidden sm:inline">
+                                Accès direct en 1 clic
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                              {pinnedSpeciesList.map((sp) => {
+                                const remaining = remainingBySpeciesId[sp.id] ?? undefined;
+                                const isChassable = (sp as any).chassable !== false;
+                                const isTaxable = (sp as any).taxable !== false;
+                                const disabled =
+                                  !isChassable ||
+                                  (isTaxable && (!paidBySpeciesId[sp.id] || (remaining !== undefined && remaining <= 0)));
+                                return (
+                                  <div
+                                    key={`pin-${sp.id}`}
+                                    role="button"
+                                    tabIndex={0}
+                                    onClick={() => {
+                                      if (disabled) {
+                                        if (!isChassable) {
+                                          toast({ title: "Espèce non chassable", description: "Cette espèce n'est pas autorisée à la chasse.", variant: 'destructive' });
+                                        } else if (isTaxable && !paidBySpeciesId[sp.id]) {
+                                          toast({ title: "Taxe non payée", description: "Vous n'avez pas payé la taxe d'abattage pour cette espèce avec ce permis.", variant: 'destructive' });
+                                        } else if (isTaxable && paidBySpeciesId[sp.id] && remaining !== undefined && remaining <= 0) {
+                                          toast({ title: "Taxes épuisées", description: "Le quota de cette espèce pour ce permis est épuisé.", variant: 'destructive' });
+                                        }
+                                        return;
+                                      }
+                                      handleSpeciesSelect(sp);
+                                    }}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        if (!disabled) handleSpeciesSelect(sp);
+                                      }
+                                    }}
+                                    className={`inline-flex items-center gap-2 rounded-full border pl-1.5 pr-2 py-1 text-xs font-semibold transition-all max-w-full select-none ${
+                                      disabled
+                                        ? 'bg-gray-100 border-gray-200 text-gray-500 opacity-65 cursor-not-allowed'
+                                        : 'bg-white border-amber-300 text-amber-950 hover:border-emerald-500 hover:bg-emerald-50/50 shadow-2xs active:scale-95 cursor-pointer'
+                                    }`}
+                                  >
+                                    {sp.image ? (
+                                      <AuthenticatedImage
+                                        src={sp.image}
+                                        alt={sp.name}
+                                        className="w-6 h-6 rounded-full object-cover border border-amber-200 shrink-0 bg-white"
+                                        fallback={
+                                          <span className="w-6 h-6 rounded-full bg-amber-100 flex items-center justify-center text-xs shrink-0">
+                                            {sp.emoji || '🦌'}
+                                          </span>
+                                        }
+                                      />
+                                    ) : (
+                                      <span className="w-6 h-6 rounded-full bg-amber-100 flex items-center justify-center text-xs shrink-0">
+                                        {sp.emoji || '🦌'}
+                                      </span>
+                                    )}
+                                    <span className="truncate max-w-[140px]">{sp.name}</span>
+                                    {isTaxable && paidBySpeciesId[sp.id] && remaining !== undefined && (
+                                      <span
+                                        className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold tabular-nums shrink-0 ${
+                                          remaining > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-200 text-gray-700'
+                                        }`}
+                                      >
+                                        {remaining}
+                                      </span>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        togglePinSpecies(sp);
+                                      }}
+                                      aria-label={`Retirer ${sp.name} des favoris`}
+                                      title="Retirer des favoris"
+                                      className="h-5 w-5 rounded-full flex items-center justify-center text-amber-600 hover:bg-amber-100 hover:text-amber-900 shrink-0"
+                                    >
+                                      <X className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
+
                       <Tabs value={selectedCategory} onValueChange={(v) => setSelectedCategory(v as any)} className="w-full">
                         <TabsList className={`grid w-full bg-amber-200/50 text-xs sm:text-sm ${allowedCategories.length === 1 ? 'grid-cols-1' :
                           allowedCategories.length === 2 ? 'grid-cols-2' :
@@ -1695,8 +1900,9 @@ export default function HuntingReports() {
                                     const isTaxable = (s as any).taxable !== false;
                                     // Désactiver si: non chassable OU (taxable ET (pas de taxe payée OU taxes épuisées))
                                     const disabled = !isChassable || (isTaxable && (!paidBySpeciesId[s.id] || (remaining !== undefined && remaining <= 0)));
+                                    const isPinned = pinnedSpeciesIds.includes(String(s.id));
                                     return (
-                                      <Card key={s.id} className={`cursor-pointer transition-shadow duration-200 flex flex-col items-center text-center p-1.5 sm:p-2 ${disabled ? 'bg-gray-100 border-gray-200 opacity-60' : 'bg-amber-50 border-amber-200 hover:shadow-lg hover:border-amber-400'}`}
+                                      <Card key={s.id} className={`relative cursor-pointer transition-shadow duration-200 flex flex-col items-center text-center p-1.5 sm:p-2 ${disabled ? 'bg-gray-100 border-gray-200 opacity-60' : isPinned ? 'bg-amber-50 border-amber-400 ring-1 ring-amber-300/60 hover:shadow-lg' : 'bg-amber-50 border-amber-200 hover:shadow-lg hover:border-amber-400'}`}
                                         onClick={() => {
                                           if (disabled) {
                                             // Message contextuel: non chassable, taxe non payée ou taxes épuisées
@@ -1712,6 +1918,22 @@ export default function HuntingReports() {
                                           handleSpeciesSelect(s);
                                         }}
                                       >
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            togglePinSpecies(s);
+                                          }}
+                                          aria-label={isPinned ? `Retirer ${s.name} des favoris` : `Épingler ${s.name}`}
+                                          title={isPinned ? 'Retirer des espèces épinglées' : 'Épingler en accès rapide'}
+                                          className={`absolute top-1.5 right-1.5 z-10 h-6 w-6 rounded-full flex items-center justify-center transition-colors ${
+                                            isPinned
+                                              ? 'bg-amber-100/95 text-amber-600 border border-amber-300 shadow-2xs'
+                                              : 'bg-white/85 text-slate-400 hover:text-amber-600 hover:bg-amber-50 border border-slate-200/80'
+                                          }`}
+                                        >
+                                          <Star className={`h-3.5 w-3.5 ${isPinned ? 'fill-amber-400 text-amber-500' : ''}`} />
+                                        </button>
                                         {s.image ? (
                                           <AuthenticatedImage
                                             src={s.image}
@@ -1753,6 +1975,7 @@ export default function HuntingReports() {
                             </TabsContent>
                           ))}
                       </Tabs>
+                      </div>
                     )}
                   </div>
                 </CardContent>
@@ -1826,14 +2049,45 @@ export default function HuntingReports() {
                       </p>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={closeSpeciesModal}
-                    aria-label="Fermer"
-                    className="h-8 w-8 rounded-full flex items-center justify-center text-slate-500 hover:bg-stone-100 hover:text-slate-800 transition-colors shrink-0"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {!isCustomSpecies && selectedSpecies && (
+                      <button
+                        type="button"
+                        onClick={() => togglePinSpecies(selectedSpecies)}
+                        aria-label={
+                          pinnedSpeciesIds.includes(String(selectedSpecies.id))
+                            ? 'Retirer des espèces épinglées'
+                            : 'Épingler cette espèce'
+                        }
+                        title={
+                          pinnedSpeciesIds.includes(String(selectedSpecies.id))
+                            ? 'Retirer des espèces épinglées'
+                            : 'Épingler en accès rapide'
+                        }
+                        className={`h-8 w-8 rounded-full flex items-center justify-center transition-colors shrink-0 ${
+                          pinnedSpeciesIds.includes(String(selectedSpecies.id))
+                            ? 'bg-amber-100 text-amber-600'
+                            : 'text-slate-400 hover:bg-amber-50 hover:text-amber-600'
+                        }`}
+                      >
+                        <Star
+                          className={`h-4 w-4 ${
+                            pinnedSpeciesIds.includes(String(selectedSpecies.id))
+                              ? 'fill-amber-400 text-amber-500'
+                              : ''
+                          }`}
+                        />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={closeSpeciesModal}
+                      aria-label="Fermer"
+                      className="h-8 w-8 rounded-full flex items-center justify-center text-slate-500 hover:bg-stone-100 hover:text-slate-800 transition-colors shrink-0"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
 
                 {/* Corps scrollable fluide */}
