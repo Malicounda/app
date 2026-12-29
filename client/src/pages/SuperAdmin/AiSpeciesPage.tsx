@@ -2077,13 +2077,58 @@ export default function AiSpeciesPage() {
                       <span className="text-xs text-muted-foreground">Aucune photo initiale</span>
                     )}
                   </div>
-                  <div className="text-xs space-y-0.5">
-                    <div className="font-semibold text-foreground">
-                      {previewLog.originalSpeciesName || 'Inconnue'}
+                  <div className="text-xs space-y-2">
+                    <div>
+                      <div className="font-semibold text-foreground">
+                        {previewLog.originalSpeciesName || 'Inconnue'}
+                      </div>
+                      <div className="italic text-muted-foreground">
+                        {previewLog.originalScientificName || '-'}
+                      </div>
                     </div>
-                    <div className="italic text-muted-foreground">
-                      {previewLog.originalScientificName || '-'}
-                    </div>
+
+                    {(previewLog.originalAiFlagStatus === 'no_animal' ||
+                      (!previewLog.originalAiFlagStatus && previewLog.photoWasReplaced)) && (
+                      <div className="rounded-lg border border-red-200 bg-red-50/80 p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-medium text-red-900">Statut photo initiale</span>
+                          <Badge className="bg-red-100 text-red-800 border border-red-300 text-[10px] font-bold px-2 py-0">
+                            Non conforme
+                          </Badge>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-red-200/80 overflow-hidden">
+                          <div className="h-full w-full rounded-full bg-red-600" />
+                        </div>
+                        <div className="text-[10px] font-medium text-red-700">
+                          Image classée non conforme par le contrôle IA avant remplacement
+                        </div>
+                      </div>
+                    )}
+
+                    {previewLog.originalAiFlagStatus === 'mismatch' && (
+                      <div className="rounded-lg border border-amber-200 bg-amber-50/80 p-2.5 space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-medium text-amber-900">Statut photo initiale</span>
+                          <Badge className="bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold px-2 py-0">
+                            Espèce discordante
+                          </Badge>
+                        </div>
+                        <div className="text-[10px] font-medium text-amber-800">
+                          Espèce déclarée différente de la photo initiale
+                        </div>
+                      </div>
+                    )}
+
+                    {previewLog.originalAiFlagStatus === 'unknown_identified' && (
+                      <div className="rounded-lg border border-sky-200 bg-sky-50/80 p-2.5 space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-medium text-sky-900">Statut photo initiale</span>
+                          <Badge className="bg-sky-100 text-sky-900 border border-sky-300 text-[10px] font-bold px-2 py-0">
+                            Espèce inconnue
+                          </Badge>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
 

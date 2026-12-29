@@ -1384,28 +1384,40 @@ export async function analyzePrelevementById(
   const rowRes =
     recordSource === 'activity'
       ? await pg.query(
-          `SELECT id, species_name AS declared_name, photo_data, photo_mime FROM hunting_activities WHERE id = $1 LIMIT 1`,
+          `SELECT id, species_id, species_name AS declared_name, scientific_name, photo_data, photo_mime FROM hunting_activities WHERE id = $1 LIMIT 1`,
           [recordId]
         )
       : await pg.query(
-          `SELECT id, nom_espece AS declared_name, photo_data, photo_mime FROM declaration_especes WHERE id = $1 LIMIT 1`,
+          `SELECT id, espece_id AS species_id, nom_espece AS declared_name, nom_scientifique AS scientific_name, photo_data, photo_mime FROM declaration_especes WHERE id = $1 LIMIT 1`,
           [recordId]
         );
   const row = rowRes.rows?.[0];
   if (!row) {
     throw new Error('Prélèvement introuvable pour analyse IA.');
   }
-  if (!row.photo_data) {
-    throw new Error('Aucune photo personnalisée disponible sur ce prélèvement.');
-  }
-
-  const binary = await resolveStoredBinary(row.photo_data);
-  if (!binary || binary.length === 0) {
-    throw new Error('Impossible de lire la photo du prélèvement pour analyse IA.');
-  }
 
   const declaredName = row.declared_name ? String(row.declared_name).trim() : null;
-  const imageMime = String(row.photo_mime || 'image/webp');
+  let binary: Buffer | null = null;
+  let imageMime = String(row.photo_mime || 'image/webp');
+
+  if (row.photo_data) {
+    binary = await resolveStoredBinary(row.photo_data);
+  } else {
+    // Prise en charge complète des déclarations avec photo par défaut de l'espèce (table `especes`)
+    const defaultPhoto = await resolveSpeciesDefaultPhoto({
+      speciesId: row.species_id ?? null,
+      speciesName: declaredName,
+      scientificName: row.scientific_name ? String(row.scientific_name).trim() : null,
+    });
+    if (defaultPhoto?.binary && defaultPhoto.binary.length > 0) {
+      binary = defaultPhoto.binary;
+      imageMime = defaultPhoto.mime || 'image/jpeg';
+    }
+  }
+
+  if (!binary || binary.length === 0) {
+    throw new Error("Aucune photo disponible sur ce prélèvement (ni photo caméra ni photo par défaut d'espèce).");
+  }
 
   try {
     const result = await analyzePhotoBufferWithAi(binary, imageMime, declaredName);

@@ -46,6 +46,8 @@ import {
   X
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { authenticatedFetch } from "@/lib/authenticatedFetch";
 
 export default function Hunters() {
   const { toast } = useToast();
@@ -67,6 +69,42 @@ export default function Hunters() {
   const [regionFilter, setRegionFilter] = useState<string>("all");
   const [departementFilter, setDepartementFilter] = useState<string>("all");
   const [showPrelevementsModal, setShowPrelevementsModal] = useState(false);
+
+  // Compteur total des prélèvements pour la pastille informative sur le bouton Prélèvements
+  const { data: prelevementsSummary, refetch: refetchPrelevementsSummary } = useQuery<{
+    totalRecords: number;
+    totalPieces: number;
+  }>({
+    queryKey: ["/api/hunting-activities/admin/prelevements", "summary-count", user?.id],
+    enabled: Boolean(user?.id),
+    staleTime: 30_000,
+    queryFn: async () => {
+      const res = await authenticatedFetch("/api/hunting-activities/admin/prelevements/summary-count");
+      if (!res.ok) return { totalRecords: 0, totalPieces: 0 };
+      const json = await res.json();
+      return {
+        totalRecords: Number(json?.totalRecords) || 0,
+        totalPieces: Number(json?.totalPieces) || 0,
+      };
+    },
+  });
+
+  // Rafraîchir automatiquement le compteur dès qu'un nouveau prélèvement arrive en temps réel
+  useEffect(() => {
+    const onCarnetUpdated = () => {
+      void refetchPrelevementsSummary();
+    };
+    window.addEventListener("carnet-socket-updated", onCarnetUpdated);
+    return () => {
+      window.removeEventListener("carnet-socket-updated", onCarnetUpdated);
+    };
+  }, [refetchPrelevementsSummary]);
+
+  useEffect(() => {
+    if (!showPrelevementsModal) {
+      void refetchPrelevementsSummary();
+    }
+  }, [showPrelevementsModal, refetchPrelevementsSummary]);
   const [activeTab, setActiveTab] = useState(() => {
     const role = typeof window !== 'undefined' ? localStorage.getItem('userRole') : null;
     return role === 'agent' ? 'region' : role === 'sub-agent' ? 'zone' : 'all';
@@ -538,7 +576,15 @@ export default function Hunters() {
               onClick={() => setShowPrelevementsModal(true)}
             >
               <Table2 className="h-3.5 w-3.5 shrink-0" />
-              Prélèvements
+              <span>Prélèvements</span>
+              {typeof prelevementsSummary?.totalRecords === "number" && (
+                <span
+                  title={`${prelevementsSummary.totalRecords} prélèvement(s) au total`}
+                  className="ml-0.5 inline-flex items-center justify-center rounded-full bg-black text-white border border-red-500 text-[10px] font-bold h-5 min-w-[20px] px-1.5 leading-none tabular-nums shadow-2xs shrink-0"
+                >
+                  {prelevementsSummary.totalRecords}
+                </span>
+              )}
             </Button>
             <Button
               type="button"

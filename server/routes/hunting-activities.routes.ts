@@ -658,6 +658,70 @@ router.get('/admin/prelevements', async (req, res) => {
   }
 });
 
+// GET /api/hunting-activities/admin/prelevements/summary-count - Compteur total rapide pour badge bouton Prélèvements
+router.get('/admin/prelevements/summary-count', async (req, res) => {
+  try {
+    const currentUser = req.user as any;
+    if (!canManagePrelevements(currentUser)) {
+      return res.status(403).json({ message: 'Accès réservé aux administrateurs et agents.' });
+    }
+    const normalizeGeo = (v: unknown) =>
+      String(v ?? '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+    const role = String(currentUser?.role || '').toLowerCase();
+    const isAdmin = role.includes('admin') || Boolean(currentUser?.isSuperAdmin);
+    const scopeRegion = !isAdmin && role === 'agent' ? normalizeGeo(currentUser?.region) : '';
+    const scopeDept = !isAdmin && role === 'sub-agent' ? normalizeGeo(currentUser?.departement || currentUser?.zone) : '';
+
+    const [actRowsRaw, declRowsRaw] = await Promise.all([
+      db.execute(sql`
+        SELECT
+          COALESCE(ha.quantity, 1) AS quantity,
+          COALESCE(NULLIF(TRIM(ha.region), ''), h.region) AS region,
+          COALESCE(NULLIF(TRIM(ha.departement), ''), h.departement) AS departement
+        FROM hunting_activities ha
+        LEFT JOIN hunters h ON h.id = ha.hunter_id
+      `),
+      db.execute(sql`
+        SELECT
+          COALESCE(de.quantity, 1) AS quantity,
+          COALESCE(NULLIF(TRIM(de.region), ''), h.region) AS region,
+          COALESCE(NULLIF(TRIM(de.departement), ''), h.departement) AS departement
+        FROM declaration_especes de
+        LEFT JOIN hunters h ON h.id = de.hunter_id
+        WHERE COALESCE(de.status, 'pending') <> 'approved'
+          AND NOT EXISTS (
+            SELECT 1 FROM hunting_activities ha2
+            WHERE ha2.source_type = 'guide_declaration' AND ha2.source_id = de.id
+          )
+      `),
+    ]);
+
+    const toArr = (v: any): any[] => (Array.isArray(v) ? v : Array.isArray(v?.rows) ? v.rows : []);
+    const scoped = [...toArr(actRowsRaw), ...toArr(declRowsRaw)].filter((row: any) => {
+      if (scopeDept) {
+        const rDept = normalizeGeo(row.departement);
+        return rDept === scopeDept || rDept.includes(scopeDept);
+      }
+      if (scopeRegion) {
+        const rReg = normalizeGeo(row.region);
+        return rReg === scopeRegion || rReg.includes(scopeRegion);
+      }
+      return true;
+    });
+
+    const totalRecords = scoped.length;
+    const totalPieces = scoped.reduce((acc, r) => acc + (Number(r.quantity) || 1), 0);
+    return res.json({ totalRecords, totalPieces });
+  } catch (error: any) {
+    console.error('❌ [GET /hunting-activities/admin/prelevements/summary-count]', error);
+    return res.status(500).json({ message: 'Impossible de compter les prélèvements.' });
+  }
+});
+
 // GET /api/hunting-activities/admin/prelevements/correction-logs - Journal explicite des corrections (avant routes dynamiques)
 router.get('/admin/prelevements/correction-logs', async (req, res) => {
   try {
@@ -718,6 +782,18 @@ router.post('/admin/prelevements/:recordSource/:id/approve-ai', async (req, res)
     const recordId = Number(req.params.id);
     if (!['activity', 'declaration'].includes(recordSource) || !Number.isInteger(recordId) || recordId <= 0) {
       return res.status(400).json({ message: 'Paramètres de prélèvement invalides.' });
+    }
+
+    // Bloquer la validation directe si la photo actuelle est toujours classée non conforme par l'IA
+    const aiCheck: any[] = (await db.execute(sql`
+      SELECT match_status FROM prelevement_ai_analyses
+      WHERE record_source = ${recordSource} AND record_id = ${recordId}
+      LIMIT 1
+    `)) as any[];
+    if (String(aiCheck?.[0]?.match_status || '') === 'no_animal') {
+      return res.status(400).json({
+        message: "Impossible de valider une photo non conforme. Remplacez d'abord la photo par un spécimen conforme.",
+      });
     }
 
     await clearPrelevementAiQuarantine(

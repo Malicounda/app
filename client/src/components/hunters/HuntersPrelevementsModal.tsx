@@ -584,23 +584,32 @@ export default function HuntersPrelevementsModal({
 
   const handleSaveNewPhotoOnly = async () => {
     if (!editingItem || !editForm.photoDataUrl) return;
+    const targetItem = editingItem;
     setSavingPhotoOnly(true);
+    let syncedItem: PrelevementRecord | null = null;
     try {
       const res: any = await apiRequest({
-        url: `/api/hunting-activities/admin/prelevements/${editingItem.recordSource}/${editingItem.id}`,
+        url: `/api/hunting-activities/admin/prelevements/${targetItem.recordSource}/${targetItem.id}`,
         method: "PATCH",
         data: {
           photoDataUrl: editForm.photoDataUrl,
           photoMime: editForm.photoMime || "image/webp",
-          photoName: editForm.photoName || `prelevement-${editingItem.id}.webp`,
+          photoName: editForm.photoName || `prelevement-${targetItem.id}.webp`,
           photoOnly: true,
         },
       });
       const freshUrl: string =
         res?.photoUrl ||
-        (editingItem.recordSource === "declaration"
-          ? `/api/hunting-reports/${editingItem.id}/photo?v=${Date.now()}`
-          : `/api/hunting-activities/${editingItem.id}/photo?v=${Date.now()}`);
+        (targetItem.recordSource === "declaration"
+          ? `/api/hunting-reports/${targetItem.id}/photo?v=${Date.now()}`
+          : `/api/hunting-activities/${targetItem.id}/photo?v=${Date.now()}`);
+      syncedItem = {
+        ...targetItem,
+        hasPhoto: true,
+        hasCustomPhoto: true,
+        photoUrl: freshUrl,
+        aiAnalysis: null,
+      };
       setEditForm((prev) => ({
         ...prev,
         photoDataUrl: "",
@@ -609,22 +618,12 @@ export default function HuntersPrelevementsModal({
         appliedAiSuggestion: false,
       }));
       setEditingItem((prev) =>
-        prev
-          ? {
-              ...prev,
-              hasPhoto: true,
-              hasCustomPhoto: true,
-              photoUrl: freshUrl,
-              aiAnalysis: null,
-            }
+        prev && prev.recordSource === targetItem.recordSource && prev.id === targetItem.id
+          ? syncedItem
           : prev
       );
       setFailedThumbKeys({});
       await queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements"] });
-      toast({
-        title: "Photo enregistrée en base",
-        description: "La vérification IA est maintenant activée pour cette nouvelle photo.",
-      });
     } catch (err: any) {
       toast({
         title: "Erreur d'enregistrement",
@@ -633,6 +632,11 @@ export default function HuntersPrelevementsModal({
       });
     } finally {
       setSavingPhotoOnly(false);
+    }
+
+    // Déclencher automatiquement la vérification IA juste après la synchronisation sablier
+    if (syncedItem) {
+      await handleRunAiVerify(syncedItem);
     }
   };
 
@@ -1266,8 +1270,10 @@ export default function HuntersPrelevementsModal({
                                 Boolean(row.aiPendingReview) ||
                                 Boolean(row.aiAnalysis?.isAiQuarantined);
                               const isPending = row.status === "pending" || isAiPending;
+                              const isNonCompliantPhoto = row.aiAnalysis?.matchStatus === "no_animal";
                               const canAgentValidate =
-                                isAiPending || (row.recordSource === "declaration" && (isRejected || isPending));
+                                !isNonCompliantPhoto &&
+                                (isAiPending || (row.recordSource === "declaration" && (isRejected || isPending)));
                               const canMessage = Boolean(row.hunterUserId || row.guideUserId);
                               const optionalLocalite = (() => {
                                 if (row.localite && row.localite.trim()) return row.localite.trim();
@@ -1836,17 +1842,24 @@ export default function HuntersPrelevementsModal({
                         size="sm"
                         disabled={
                           aiDisabledPendingPhoto ||
+                          savingPhotoOnly ||
                           verifyingKey === `${editingItem.recordSource}-${editingItem.id}`
                         }
                         onClick={() => void handleRunAiVerify(editingItem)}
                         className="h-7 px-2.5 text-[11px] bg-white whitespace-nowrap shrink-0"
                       >
-                        {verifyingKey === `${editingItem.recordSource}-${editingItem.id}` ? (
+                        {savingPhotoOnly || verifyingKey === `${editingItem.recordSource}-${editingItem.id}` ? (
                           <Loader2 className="h-3 w-3 mr-1 animate-spin" />
                         ) : (
                           <Sparkles className="h-3 w-3 mr-1" />
                         )}
-                        {editingItem.aiAnalysis ? "Relancer IA" : "Analyser IA"}
+                        {savingPhotoOnly
+                          ? "Synchronisation..."
+                          : verifyingKey === `${editingItem.recordSource}-${editingItem.id}`
+                            ? "Analyse IA..."
+                            : editingItem.aiAnalysis
+                              ? "Relancer IA"
+                              : "Analyser IA"}
                       </Button>
                     )}
                   </div>
@@ -1854,7 +1867,7 @@ export default function HuntersPrelevementsModal({
 
                 {aiDisabledPendingPhoto ? (
                   <p className="text-[11px] font-medium text-slate-700">
-                    IA désactivée en attente d&apos;enregistrement : cliquez sur l&apos;icône sablier à côté de la photo pour l&apos;enregistrer en base, puis lancez la vérification IA.
+                    Cliquez sur l&apos;icône sablier à côté de la photo : l&apos;enregistrement en base puis la vérification IA se lanceront automatiquement.
                   </p>
                 ) : verifyingKey === `${editingItem.recordSource}-${editingItem.id}` && !editingItem.aiAnalysis ? (
                   <div className="flex items-center gap-2 text-[11px] text-emerald-800 py-1">
@@ -2212,7 +2225,9 @@ export default function HuntersPrelevementsModal({
               />
             </div>
 
-            {editingItem?.recordSource === "declaration" && (editingItem.status === "rejected" || editingItem.status === "pending") && (
+            {editingItem?.recordSource === "declaration" &&
+              (editingItem.status === "rejected" || editingItem.status === "pending") &&
+              (editingItem.aiAnalysis?.matchStatus !== "no_animal" || Boolean(editForm.photoDataUrl)) && (
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 flex items-start gap-2.5">
                 <Checkbox
                   id="validate-after-save"
@@ -2559,6 +2574,7 @@ export default function HuntersPrelevementsModal({
               )}
             {viewingMotifItem &&
               viewingMotifItem.recordSource === "declaration" &&
+              viewingMotifItem.aiAnalysis?.matchStatus !== "no_animal" &&
               (viewingMotifItem.status === "rejected" ||
                 viewingMotifItem.status === "pending") && (
                 <Button
@@ -2766,13 +2782,58 @@ export default function HuntersPrelevementsModal({
                       <span className="text-xs text-slate-400">Aucune photo initiale</span>
                     )}
                   </div>
-                  <div className="text-xs space-y-0.5">
-                    <div className="font-semibold text-slate-900">
-                      {previewCorrectionLog.originalSpeciesName || "Inconnue"}
+                  <div className="text-xs space-y-2">
+                    <div>
+                      <div className="font-semibold text-slate-900">
+                        {previewCorrectionLog.originalSpeciesName || "Inconnue"}
+                      </div>
+                      <div className="italic text-slate-500">
+                        {previewCorrectionLog.originalScientificName || "-"}
+                      </div>
                     </div>
-                    <div className="italic text-slate-500">
-                      {previewCorrectionLog.originalScientificName || "-"}
-                    </div>
+
+                    {(previewCorrectionLog.originalAiFlagStatus === "no_animal" ||
+                      (!previewCorrectionLog.originalAiFlagStatus && previewCorrectionLog.photoWasReplaced)) && (
+                      <div className="rounded-lg border border-red-200 bg-red-50/80 p-2.5 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-medium text-red-900">Statut photo initiale</span>
+                          <Badge className="bg-red-100 text-red-800 border border-red-300 text-[10px] font-bold px-2 py-0">
+                            Non conforme
+                          </Badge>
+                        </div>
+                        <div className="h-2 w-full rounded-full bg-red-200/80 overflow-hidden">
+                          <div className="h-full w-full rounded-full bg-red-600" />
+                        </div>
+                        <div className="text-[10px] font-medium text-red-700">
+                          Image classée non conforme par le contrôle IA avant remplacement
+                        </div>
+                      </div>
+                    )}
+
+                    {previewCorrectionLog.originalAiFlagStatus === "mismatch" && (
+                      <div className="rounded-lg border border-amber-200 bg-amber-50/80 p-2.5 space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-medium text-amber-900">Statut photo initiale</span>
+                          <Badge className="bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-bold px-2 py-0">
+                            Espèce discordante
+                          </Badge>
+                        </div>
+                        <div className="text-[10px] font-medium text-amber-800">
+                          Espèce déclarée différente de la photo initiale
+                        </div>
+                      </div>
+                    )}
+
+                    {previewCorrectionLog.originalAiFlagStatus === "unknown_identified" && (
+                      <div className="rounded-lg border border-sky-200 bg-sky-50/80 p-2.5 space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="font-medium text-sky-900">Statut photo initiale</span>
+                          <Badge className="bg-sky-100 text-sky-900 border border-sky-300 text-[10px] font-bold px-2 py-0">
+                            Espèce inconnue
+                          </Badge>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
 

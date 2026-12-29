@@ -429,7 +429,7 @@ export const createHuntingReport = async (req: Request, res: Response) => {
         if (autoRes?.[0]?.id != null) autoApprovedActId = Number(autoRes[0].id);
       }
 
-      if (photo_data) {
+      if (autoApprovedActId || row?.id) {
         enqueuePrelevementAiAnalysis(
           autoApprovedActId ? 'activity' : 'declaration',
           autoApprovedActId ?? row?.id,
@@ -545,7 +545,7 @@ export const createHuntingReport = async (req: Request, res: Response) => {
 
         const actRes: any[] = await db.execute(insertAct);
         const actRow = Array.isArray(actRes) ? actRes[0] : (actRes as any)[0];
-        if (photo_data && actRow?.id) {
+        if (actRow?.id) {
           enqueuePrelevementAiAnalysis('activity', Number(actRow.id), nom_espece ?? null, () => {
             void emitCarnetUpdated((req as any).app, {
               userId,
