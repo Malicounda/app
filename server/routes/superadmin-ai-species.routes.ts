@@ -5,14 +5,20 @@ import { requireSuperAdmin } from './superadmin-api-center.routes.js';
 import { pg } from '../db.js';
 import {
   analyzePhotoBufferWithAi,
+  deleteAiTaxonomyEntry,
   discoverAvailableAiModels,
   ensureAiSpeciesTables,
   getAiSpeciesConfigPublic,
   getAiSpeciesDashboardStats,
   getCorrectionLogPhotoBinary,
+  importWestAfricaTaxonomyPreset,
+  listAiTaxonomyOverview,
   listPrelevementCorrectionLogs,
+  searchExternalTaxonomy,
   testAiSpeciesConnection,
   updateAiSpeciesConfig,
+  updateAiTaxonomyEntry,
+  upsertAiTaxonomyEntry,
 } from '../lib/speciesAiService.js';
 
 const router = Router();
@@ -255,6 +261,155 @@ router.get('/correction-logs/:id/photo/:side', async (req: Request, res: Respons
   } catch (err: any) {
     console.error('[GET /superadmin/ai-species/correction-logs/:id/photo/:side]', err);
     return res.status(500).json({ message: 'Impossible de charger cette photo.' });
+  }
+});
+
+// ============================================================================
+// Enrichissement taxonomique BioCLIP (GBIF Backbone, iNaturalist, Afrique de l'Ouest)
+// ============================================================================
+
+const searchExternalTaxonSchema = z.object({
+  source: z.enum(['gbif', 'inaturalist']).default('gbif'),
+  query: z.string().trim().min(2).max(120),
+  limit: z.coerce.number().int().min(1).max(25).optional(),
+});
+
+const upsertTaxonSchema = z.object({
+  scientificName: z.string().trim().min(2).max(200),
+  frenchName: z.string().trim().min(1).max(200),
+  aliases: z.string().trim().max(300).optional().nullable(),
+  groupe: z.string().trim().max(60).optional(),
+  taxonClass: z.string().trim().max(80).optional().nullable(),
+  taxonOrder: z.string().trim().max(80).optional().nullable(),
+  taxonFamily: z.string().trim().max(100).optional().nullable(),
+  source: z.string().trim().max(32).optional(),
+  externalTaxonId: z.string().trim().max(80).optional().nullable(),
+  chassable: z.boolean().optional(),
+});
+
+const updateTaxonSchema = z.object({
+  frenchName: z.string().trim().min(1).max(200).optional(),
+  aliases: z.string().trim().max(300).optional().nullable(),
+  groupe: z.string().trim().max(60).optional(),
+  active: z.boolean().optional(),
+  chassable: z.boolean().optional(),
+});
+
+router.get('/taxonomy', async (_req: Request, res: Response) => {
+  try {
+    const overview = await listAiTaxonomyOverview();
+    return res.json(overview);
+  } catch (err: any) {
+    console.error('[GET /superadmin/ai-species/taxonomy]', err);
+    return res.status(500).json({ message: 'Impossible de charger la base taxonomique IA.' });
+  }
+});
+
+router.post('/taxonomy/search-external', async (req: Request, res: Response) => {
+  try {
+    const parsed = searchExternalTaxonSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ ok: false, items: [], message: 'Requête taxonomique invalide.' });
+    }
+    const result = await searchExternalTaxonomy({
+      source: parsed.data.source || 'gbif',
+      query: String(parsed.data.query || ''),
+      limit: parsed.data.limit,
+    });
+    return res.json(result);
+  } catch (err: any) {
+    console.error('[POST /superadmin/ai-species/taxonomy/search-external]', err);
+    return res.status(500).json({ ok: false, items: [], message: 'Erreur lors de la recherche taxonomique.' });
+  }
+});
+
+router.post('/taxonomy/import-west-africa-preset', async (req: Request, res: Response) => {
+  try {
+    const user = req.user as any;
+    const actorName = `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || user?.username || 'SuperAdmin';
+    const result = await importWestAfricaTaxonomyPreset(actorName);
+    const overview = await listAiTaxonomyOverview();
+    return res.json({
+      ok: true,
+      ...result,
+      overview,
+      message:
+        result.inserted > 0
+          ? `${result.inserted} nouvelle(s) espèce(s) d'Afrique de l'Ouest ajoutée(s) à BioCLIP.`
+          : "Toutes les espèces du pack Afrique de l'Ouest sont déjà présentes.",
+    });
+  } catch (err: any) {
+    console.error('[POST /superadmin/ai-species/taxonomy/import-west-africa-preset]', err);
+    return res.status(500).json({ message: "Impossible d'importer le pack Afrique de l'Ouest." });
+  }
+});
+
+router.post('/taxonomy', async (req: Request, res: Response) => {
+  try {
+    const parsed = upsertTaxonSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ message: 'Données taxonomiques invalides.', issues: parsed.error.issues });
+    }
+    const user = req.user as any;
+    const actorName = `${user?.firstName || ''} ${user?.lastName || ''}`.trim() || user?.username || 'SuperAdmin';
+    await upsertAiTaxonomyEntry(
+      {
+        scientificName: String(parsed.data.scientificName || ''),
+        frenchName: String(parsed.data.frenchName || ''),
+        aliases: parsed.data.aliases,
+        groupe: parsed.data.groupe,
+        taxonClass: parsed.data.taxonClass,
+        taxonOrder: parsed.data.taxonOrder,
+        taxonFamily: parsed.data.taxonFamily,
+        source: parsed.data.source,
+        externalTaxonId: parsed.data.externalTaxonId,
+        chassable: parsed.data.chassable,
+      },
+      actorName
+    );
+    const overview = await listAiTaxonomyOverview();
+    return res.status(201).json({
+      ok: true,
+      overview,
+      message: `${parsed.data.frenchName} (${parsed.data.scientificName}) ajoutée à la base BioCLIP.`,
+    });
+  } catch (err: any) {
+    console.error('[POST /superadmin/ai-species/taxonomy]', err);
+    return res.status(400).json({ message: err?.message || "Impossible d'ajouter cette espèce." });
+  }
+});
+
+router.patch('/taxonomy/:id', async (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ message: 'Identifiant invalide.' });
+    }
+    const parsed = updateTaxonSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ message: 'Paramètres invalides.' });
+    }
+    await updateAiTaxonomyEntry(id, parsed.data);
+    const overview = await listAiTaxonomyOverview();
+    return res.json({ ok: true, overview, message: 'Espèce taxonomique mise à jour.' });
+  } catch (err: any) {
+    console.error('[PATCH /superadmin/ai-species/taxonomy/:id]', err);
+    return res.status(400).json({ message: err?.message || 'Mise à jour impossible.' });
+  }
+});
+
+router.delete('/taxonomy/:id', async (req: Request, res: Response) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ message: 'Identifiant invalide.' });
+    }
+    await deleteAiTaxonomyEntry(id);
+    const overview = await listAiTaxonomyOverview();
+    return res.json({ ok: true, overview, message: 'Espèce retirée de la base taxonomique IA.' });
+  } catch (err: any) {
+    console.error('[DELETE /superadmin/ai-species/taxonomy/:id]', err);
+    return res.status(400).json({ message: err?.message || 'Suppression impossible.' });
   }
 });
 

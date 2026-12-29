@@ -12,6 +12,7 @@ import {
   Eye,
   FileSpreadsheet,
   FileText,
+  Globe,
   KeyRound,
   Loader2,
   MapPin,
@@ -52,6 +53,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import AuthenticatedImage from '@/components/hunters/AuthenticatedImage';
+import AiTaxonomyTab from '@/components/superadmin/AiTaxonomyTab';
 import { useToast } from '@/hooks/use-toast';
 import { apiRequest } from '@/lib/queryClient';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
@@ -296,7 +298,7 @@ async function fetchImageAsJpegDataUrl(url: string): Promise<string | null> {
 export default function AiSpeciesPage() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const [activeTab, setActiveTab] = useState<'config' | 'test' | 'journal'>('config');
+  const [activeTab, setActiveTab] = useState<'config' | 'test' | 'journal' | 'taxonomy'>('config');
   const [analysisOpen, setAnalysisOpen] = useState(false);
 
   // Formulaire de configuration + verrouillage par champ avec crayon (anti-modification brusque)
@@ -1096,6 +1098,18 @@ export default function AiSpeciesPage() {
         >
           <ClipboardList className="w-3.5 h-3.5" />
           Journal des corrections
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('taxonomy')}
+          className={`h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors ${
+            activeTab === 'taxonomy'
+              ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+              : 'text-muted-foreground hover:bg-muted border border-transparent'
+          }`}
+        >
+          <Globe className="w-3.5 h-3.5" />
+          Base taxonomique
         </button>
       </div>
 
@@ -2025,6 +2039,9 @@ export default function AiSpeciesPage() {
           </div>
         </div>
       )}
+
+      {/* Onglet 4 : Base taxonomique dynamique (GBIF / iNaturalist / Pack Afrique de l'Ouest) */}
+      {activeTab === 'taxonomy' && <AiTaxonomyTab />}
 
       {/* Modale Aperçu Avant / Après d'une correction (avec images + export PDF individuel) */}
       <Dialog open={Boolean(previewLog)} onOpenChange={(o) => !o && setPreviewLog(null)}>

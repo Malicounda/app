@@ -20,7 +20,7 @@ EAGER_PRELOAD = os.environ.get("BIOCLIP_EAGER_PRELOAD", "1").strip() != "0"
 _bioclip_model = None
 _bioclip_preprocess = None
 _bioclip_tokenizer = None
-_bioclip_text_cache: Dict[Tuple[str, ...], torch.Tensor] = {}
+_bioclip_text_cache: Dict[Tuple[Tuple[str, ...], ...], torch.Tensor] = {}
 
 _gate_model = None
 _gate_preprocess = None
@@ -118,21 +118,61 @@ def preload_all():
     load_bioclip()
 
 
-def get_bioclip_text_features(prompts: List[str]) -> torch.Tensor:
-    key = tuple(prompts)
-    cached = _bioclip_text_cache.get(key)
+def get_bioclip_ensemble_text_features(
+    candidates: List["CandidateSpecies"],
+) -> torch.Tensor:
+    """
+    Prompt Ensembling BioCLIP (4 formulations terrain et taxonomiques moyennées et normalisées L2).
+    Mis en cache en RAM par signature de catalogue pour conserver ~180 ms en inférence chaude.
+    """
+    cache_key = tuple(
+        (
+            c.scientific_name.strip(),
+            c.species_fr.strip(),
+            (c.taxon_family or "").strip(),
+            (c.taxon_class or "").strip(),
+            (c.groupe or "").strip(),
+        )
+        for c in candidates
+    )
+    cached = _bioclip_text_cache.get(cache_key)
     if cached is not None:
         return cached
+
     model, _, tokenizer = load_bioclip()
+    flat_prompts: List[str] = []
+    prompts_per_species = 4
+    for c in candidates:
+        sci = c.scientific_name.strip() or c.species_fr.strip()
+        fr = c.species_fr.strip() or sci
+        tax_hint = " ".join(p for p in [(c.taxon_class or "").strip(), (c.taxon_family or "").strip()] if p)
+        hint_suffix = f", {tax_hint}" if tax_hint else ""
+        flat_prompts.extend(
+            [
+                f"a wildlife photograph of {sci} ({fr}){hint_suffix}",
+                f"a field photo of {sci}, {fr}, wild fauna of West Africa and Senegal",
+                f"a close-up photograph of a wild {sci} ({fr}) in savanna, wetland or forest",
+                f"a field photo of a hunted or wild animal specimen of {sci} ({fr})",
+            ]
+        )
+
+    # Encoder par lots de 128 prompts pour préserver la RAM CPU même avec 300+ espèces
+    encoded_chunks: List[torch.Tensor] = []
     with torch.no_grad():
-        txt_tokens = tokenizer(prompts)
-        txt_feat = model.encode_text(txt_tokens)
-        txt_feat = txt_feat / txt_feat.norm(dim=-1, keepdim=True)
-    # Garder au max 16 jeux de prompts en cache RAM (négligeable : ~50 Ko)
-    if len(_bioclip_text_cache) >= 16:
+        for start in range(0, len(flat_prompts), 128):
+            chunk_tokens = tokenizer(flat_prompts[start : start + 128])
+            chunk_feat = model.encode_text(chunk_tokens)
+            chunk_feat = chunk_feat / chunk_feat.norm(dim=-1, keepdim=True)
+            encoded_chunks.append(chunk_feat)
+
+    all_feat = torch.cat(encoded_chunks, dim=0)
+    grouped = all_feat.view(len(candidates), prompts_per_species, -1).mean(dim=1)
+    grouped = grouped / grouped.norm(dim=-1, keepdim=True)
+
+    if len(_bioclip_text_cache) >= 8:
         _bioclip_text_cache.clear()
-    _bioclip_text_cache[key] = txt_feat
-    return txt_feat
+    _bioclip_text_cache[cache_key] = grouped
+    return grouped
 
 
 @asynccontextmanager
@@ -147,7 +187,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="SCODI BioCLIP + Gatekeeper Local Service",
-    version="2.1.0",
+    version="2.2.0",
     lifespan=lifespan,
 )
 
@@ -208,6 +248,8 @@ class CandidateSpecies(BaseModel):
     species_fr: str
     scientific_name: str
     groupe: Optional[str] = None
+    taxon_family: Optional[str] = None
+    taxon_class: Optional[str] = None
 
 
 class ClassifyRequest(BaseModel):
@@ -221,6 +263,8 @@ class ClassifyRequest(BaseModel):
 def health():
     return {
         "ok": True,
+        "version": "2.2.0",
+        "prompt_ensemble": True,
         "model": BIOCLIP_MODEL_ID,
         "gatekeeper": f"{GATEKEEPER_MODEL_NAME}:{GATEKEEPER_PRETRAINED}",
         "loaded": _bioclip_model is not None and _gate_model is not None,
@@ -267,19 +311,14 @@ def classify(
                 "top3": [],
             }
 
-    # Étape 2 : Identification taxonomique précise par BioCLIP sur les espèces du Sénégal
-    model, preprocess, tokenizer = load_bioclip()
+    # Étape 2 : Identification taxonomique par BioCLIP avec Prompt Ensembling (4 prompts normalisés par espèce)
+    model, preprocess, _ = load_bioclip()
     image_tensor = preprocess(image).unsqueeze(0)
-
-    prompts = [
-        f"a photo of {c.scientific_name} ({c.species_fr}), wild fauna of Senegal"
-        for c in req.candidates
-    ]
 
     with torch.no_grad():
         img_feat = model.encode_image(image_tensor)
         img_feat = img_feat / img_feat.norm(dim=-1, keepdim=True)
-        txt_feat = get_bioclip_text_features(prompts)
+        txt_feat = get_bioclip_ensemble_text_features(req.candidates)
         raw_sims = (img_feat @ txt_feat.T).squeeze(0)
         logits = 100.0 * raw_sims
         probs = logits.softmax(dim=-1).tolist()

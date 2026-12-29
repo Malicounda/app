@@ -155,6 +155,8 @@ interface CatalogSpeciesEntry {
   groupe: string;
   chassable: boolean;
   inCatalog: boolean;
+  taxonFamily?: string | null;
+  taxonClass?: string | null;
 }
 
 // Référentiel faune Sénégal (gibier d'eau, petite chasse, grande chasse et espèces protégées)
@@ -413,6 +415,25 @@ export async function ensureAiSpeciesTables(): Promise<void> {
           ALTER TABLE declaration_especes ADD COLUMN IF NOT EXISTS pending_photo_prev_data TEXT;
           ALTER TABLE declaration_especes ADD COLUMN IF NOT EXISTS pending_photo_prev_mime VARCHAR(80);
           ALTER TABLE declaration_especes ADD COLUMN IF NOT EXISTS pending_photo_replaced BOOLEAN NOT NULL DEFAULT false;
+
+          CREATE TABLE IF NOT EXISTS ai_species_taxonomy (
+            id SERIAL PRIMARY KEY,
+            scientific_name VARCHAR(200) NOT NULL UNIQUE,
+            french_name VARCHAR(200) NOT NULL,
+            aliases TEXT,
+            groupe VARCHAR(60) NOT NULL DEFAULT 'faune',
+            taxon_class VARCHAR(80),
+            taxon_order VARCHAR(80),
+            taxon_family VARCHAR(100),
+            source VARCHAR(32) NOT NULL DEFAULT 'manual',
+            external_taxon_id VARCHAR(80),
+            chassable BOOLEAN NOT NULL DEFAULT false,
+            active BOOLEAN NOT NULL DEFAULT true,
+            added_by_name VARCHAR(150),
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+          );
+          CREATE INDEX IF NOT EXISTS idx_ai_species_taxonomy_active ON ai_species_taxonomy (active, scientific_name);
         END $$;
       `);
       aiTablesReady = true;
@@ -689,14 +710,26 @@ export async function updateAiSpeciesConfig(
 }
 
 async function loadMergedSpeciesCatalog(): Promise<CatalogSpeciesEntry[]> {
+  await ensureAiSpeciesTables().catch(() => {});
   let dbRows: any[] = [];
+  let customTaxonomyRows: any[] = [];
   try {
-    const res = await pg.query(
-      `SELECT id, nom, nom_scientifique, groupe, chassable FROM especes ORDER BY id ASC`
-    );
+    const [res, taxRes] = await Promise.all([
+      pg.query(`SELECT id, nom, nom_scientifique, groupe, chassable FROM especes ORDER BY id ASC`),
+      pg
+        .query(
+          `SELECT scientific_name, french_name, groupe, taxon_family, taxon_class, chassable
+           FROM ai_species_taxonomy
+           WHERE active = true
+           ORDER BY french_name ASC`
+        )
+        .catch(() => ({ rows: [] })),
+    ]);
     dbRows = res.rows || [];
+    customTaxonomyRows = taxRes.rows || [];
   } catch {
     dbRows = [];
+    customTaxonomyRows = [];
   }
 
   const merged: CatalogSpeciesEntry[] = [];
@@ -717,6 +750,27 @@ async function loadMergedSpeciesCatalog(): Promise<CatalogSpeciesEntry[]> {
     });
     if (sci) seenSci.add(normalizeTaxonString(sci));
     seenNom.add(normalizeTaxonString(nom));
+  }
+
+  for (const t of customTaxonomyRows) {
+    const nom = String(t.french_name || '').trim();
+    const sci = String(t.scientific_name || '').trim();
+    if (!sci && !nom) continue;
+    const normSci = normalizeTaxonString(sci);
+    const normNom = normalizeTaxonString(nom);
+    if ((normSci && seenSci.has(normSci)) || (normNom && seenNom.has(normNom))) continue;
+    merged.push({
+      id: null,
+      nom: nom || sci,
+      scientificName: sci || nom,
+      groupe: String(t.groupe || 'faune'),
+      chassable: Boolean(t.chassable),
+      inCatalog: false,
+      taxonFamily: t.taxon_family ? String(t.taxon_family) : null,
+      taxonClass: t.taxon_class ? String(t.taxon_class) : null,
+    });
+    if (normSci) seenSci.add(normSci);
+    if (normNom) seenNom.add(normNom);
   }
 
   for (const ref of SENEGAL_REFERENCE_FAUNA) {
@@ -1021,6 +1075,8 @@ async function runBioclipLocalClassification(
             species_fr: c.nom,
             scientific_name: c.scientificName || c.nom,
             groupe: c.groupe,
+            taxon_family: c.taxonFamily ?? null,
+            taxon_class: c.taxonClass ?? null,
           })),
         }),
         signal: controller.signal,
@@ -2357,4 +2413,366 @@ export async function discoverAvailableAiModels(params: {
   } finally {
     clearTimeout(timer);
   }
+}
+
+// ============================================================================
+// Enrichissement taxonomique BioCLIP (GBIF Backbone, iNaturalist et Pack Afrique de l'Ouest)
+// ============================================================================
+
+export interface AiTaxonomyEntry {
+  id: number;
+  scientificName: string;
+  frenchName: string;
+  aliases: string | null;
+  groupe: string;
+  taxonClass: string | null;
+  taxonOrder: string | null;
+  taxonFamily: string | null;
+  source: string;
+  externalTaxonId: string | null;
+  chassable: boolean;
+  active: boolean;
+  addedByName: string | null;
+  createdAt: string;
+}
+
+export interface ExternalTaxonCandidate {
+  scientificName: string;
+  frenchName: string;
+  taxonClass: string | null;
+  taxonOrder: string | null;
+  taxonFamily: string | null;
+  externalTaxonId: string;
+  source: 'gbif' | 'inaturalist';
+  alreadyPresent: boolean;
+}
+
+const WEST_AFRICA_WILDLIFE_PRESET: Array<{
+  scientificName: string;
+  frenchName: string;
+  groupe: string;
+  taxonClass: string;
+  taxonOrder: string;
+  taxonFamily: string;
+  chassable: boolean;
+}> = [
+  // Mammifères Afrique de l'Ouest / Sahel
+  { scientificName: 'Alcelaphus buselaphus', frenchName: 'Bubale major', groupe: 'grande-chasse', taxonClass: 'Mammalia', taxonOrder: 'Artiodactyla', taxonFamily: 'Bovidae', chassable: false },
+  { scientificName: 'Taurotragus derbianus', frenchName: 'Éland de Derby', groupe: 'protegee', taxonClass: 'Mammalia', taxonOrder: 'Artiodactyla', taxonFamily: 'Bovidae', chassable: false },
+  { scientificName: 'Redunca redunca', frenchName: 'Cobe des roseaux', groupe: 'grande-chasse', taxonClass: 'Mammalia', taxonOrder: 'Artiodactyla', taxonFamily: 'Bovidae', chassable: false },
+  { scientificName: 'Gazella dorcas', frenchName: 'Gazelle dorcas', groupe: 'protegee', taxonClass: 'Mammalia', taxonOrder: 'Artiodactyla', taxonFamily: 'Bovidae', chassable: false },
+  { scientificName: 'Potamochoerus porcus', frenchName: 'Potamochère roux', groupe: 'grande-chasse', taxonClass: 'Mammalia', taxonOrder: 'Artiodactyla', taxonFamily: 'Suidae', chassable: false },
+  { scientificName: 'Hippopotamus amphibius', frenchName: 'Hippopotame commun', groupe: 'protegee', taxonClass: 'Mammalia', taxonOrder: 'Artiodactyla', taxonFamily: 'Hippopotamidae', chassable: false },
+  { scientificName: 'Papio papio', frenchName: 'Babouin de Guinée', groupe: 'protegee', taxonClass: 'Mammalia', taxonOrder: 'Primates', taxonFamily: 'Cercopithecidae', chassable: false },
+  { scientificName: 'Panthera leo', frenchName: 'Lion d Afrique', groupe: 'protegee', taxonClass: 'Mammalia', taxonOrder: 'Carnivora', taxonFamily: 'Felidae', chassable: false },
+  { scientificName: 'Panthera pardus', frenchName: 'Léopard', groupe: 'protegee', taxonClass: 'Mammalia', taxonOrder: 'Carnivora', taxonFamily: 'Felidae', chassable: false },
+  { scientificName: 'Leptailurus serval', frenchName: 'Serval', groupe: 'protegee', taxonClass: 'Mammalia', taxonOrder: 'Carnivora', taxonFamily: 'Felidae', chassable: false },
+  { scientificName: 'Caracal caracal', frenchName: 'Caracal', groupe: 'protegee', taxonClass: 'Mammalia', taxonOrder: 'Carnivora', taxonFamily: 'Felidae', chassable: false },
+  { scientificName: 'Crocuta crocuta', frenchName: 'Hyène tachetée', groupe: 'protegee', taxonClass: 'Mammalia', taxonOrder: 'Carnivora', taxonFamily: 'Hyaenidae', chassable: false },
+  { scientificName: 'Civettictis civetta', frenchName: 'Civette africaine', groupe: 'protegee', taxonClass: 'Mammalia', taxonOrder: 'Carnivora', taxonFamily: 'Viverridae', chassable: false },
+  { scientificName: 'Genetta genetta', frenchName: 'Genette commune', groupe: 'protegee', taxonClass: 'Mammalia', taxonOrder: 'Carnivora', taxonFamily: 'Viverridae', chassable: false },
+  { scientificName: 'Mellivora capensis', frenchName: 'Ratel', groupe: 'protegee', taxonClass: 'Mammalia', taxonOrder: 'Carnivora', taxonFamily: 'Mustelidae', chassable: false },
+  { scientificName: 'Hystrix cristata', frenchName: 'Porc-épic à crête', groupe: 'petite-chasse', taxonClass: 'Mammalia', taxonOrder: 'Rodentia', taxonFamily: 'Hystricidae', chassable: false },
+  { scientificName: 'Thryonomys swinderianus', frenchName: 'Aulacode', groupe: 'petite-chasse', taxonClass: 'Mammalia', taxonOrder: 'Rodentia', taxonFamily: 'Thryonomyidae', chassable: true },
+  { scientificName: 'Xerus erythropus', frenchName: 'Écureuil fossoyeur', groupe: 'petite-chasse', taxonClass: 'Mammalia', taxonOrder: 'Rodentia', taxonFamily: 'Sciuridae', chassable: false },
+  { scientificName: 'Orycteropus afer', frenchName: 'Oryctérope', groupe: 'protegee', taxonClass: 'Mammalia', taxonOrder: 'Tubulidentata', taxonFamily: 'Orycteropodidae', chassable: false },
+  // Gibier d'eau et oiseaux des zones humides
+  { scientificName: 'Nettapus auritus', frenchName: 'Anserelle naine', groupe: 'gibier-eau', taxonClass: 'Aves', taxonOrder: 'Anseriformes', taxonFamily: 'Anatidae', chassable: true },
+  { scientificName: 'Spatula clypeata', frenchName: 'Canard souchet', groupe: 'gibier-eau', taxonClass: 'Aves', taxonOrder: 'Anseriformes', taxonFamily: 'Anatidae', chassable: true },
+  { scientificName: 'Mareca penelope', frenchName: 'Canard siffleur', groupe: 'gibier-eau', taxonClass: 'Aves', taxonOrder: 'Anseriformes', taxonFamily: 'Anatidae', chassable: true },
+  { scientificName: 'Aythya nyroca', frenchName: 'Fuligule nyroca', groupe: 'protegee', taxonClass: 'Aves', taxonOrder: 'Anseriformes', taxonFamily: 'Anatidae', chassable: false },
+  { scientificName: 'Anas crecca', frenchName: 'Sarcelle d hiver', groupe: 'gibier-eau', taxonClass: 'Aves', taxonOrder: 'Anseriformes', taxonFamily: 'Anatidae', chassable: true },
+  { scientificName: 'Numenius phaeopus', frenchName: 'Courlis corlieu', groupe: 'gibier-eau', taxonClass: 'Aves', taxonOrder: 'Charadriiformes', taxonFamily: 'Scolopacidae', chassable: false },
+  { scientificName: 'Tringa nebularia', frenchName: 'Chevalier aboyeur', groupe: 'gibier-eau', taxonClass: 'Aves', taxonOrder: 'Charadriiformes', taxonFamily: 'Scolopacidae', chassable: false },
+  { scientificName: 'Vanellus spinosus', frenchName: 'Vanneau éperonné', groupe: 'gibier-eau', taxonClass: 'Aves', taxonOrder: 'Charadriiformes', taxonFamily: 'Charadriidae', chassable: false },
+  { scientificName: 'Ardea cinerea', frenchName: 'Héron cendré', groupe: 'protegee', taxonClass: 'Aves', taxonOrder: 'Pelecaniformes', taxonFamily: 'Ardeidae', chassable: false },
+  { scientificName: 'Egretta garzetta', frenchName: 'Aigrette garzette', groupe: 'protegee', taxonClass: 'Aves', taxonOrder: 'Pelecaniformes', taxonFamily: 'Ardeidae', chassable: false },
+  { scientificName: 'Ephippiorhynchus senegalensis', frenchName: 'Jabiru d Afrique', groupe: 'protegee', taxonClass: 'Aves', taxonOrder: 'Ciconiiformes', taxonFamily: 'Ciconiidae', chassable: false },
+  { scientificName: 'Leptoptilos crumenifer', frenchName: 'Marabout d Afrique', groupe: 'protegee', taxonClass: 'Aves', taxonOrder: 'Ciconiiformes', taxonFamily: 'Ciconiidae', chassable: false },
+  // Petite chasse : gallinacés, colombidés, gangas, outardes
+  { scientificName: 'Pternistis ahantensis', frenchName: 'Francolin d Ahanta', groupe: 'petite-chasse', taxonClass: 'Aves', taxonOrder: 'Galliformes', taxonFamily: 'Phasianidae', chassable: true },
+  { scientificName: 'Coturnix coturnix', frenchName: 'Caille des blés', groupe: 'petite-chasse', taxonClass: 'Aves', taxonOrder: 'Galliformes', taxonFamily: 'Phasianidae', chassable: true },
+  { scientificName: 'Pterocles exustus', frenchName: 'Ganga à ventre brun', groupe: 'petite-chasse', taxonClass: 'Aves', taxonOrder: 'Pterocliformes', taxonFamily: 'Pteroclidae', chassable: true },
+  { scientificName: 'Streptopelia turtur', frenchName: 'Tourterelle des bois', groupe: 'petite-chasse', taxonClass: 'Aves', taxonOrder: 'Columbiformes', taxonFamily: 'Columbidae', chassable: true },
+  { scientificName: 'Streptopelia roseogrisea', frenchName: 'Tourterelle rieuse', groupe: 'petite-chasse', taxonClass: 'Aves', taxonOrder: 'Columbiformes', taxonFamily: 'Columbidae', chassable: true },
+  { scientificName: 'Oena capensis', frenchName: 'Tourtelette masquée', groupe: 'petite-chasse', taxonClass: 'Aves', taxonOrder: 'Columbiformes', taxonFamily: 'Columbidae', chassable: true },
+  { scientificName: 'Treron waalia', frenchName: 'Colombar waalia', groupe: 'petite-chasse', taxonClass: 'Aves', taxonOrder: 'Columbiformes', taxonFamily: 'Columbidae', chassable: true },
+  { scientificName: 'Neotis denhami', frenchName: 'Outarde de Denham', groupe: 'protegee', taxonClass: 'Aves', taxonOrder: 'Otidiformes', taxonFamily: 'Otididae', chassable: false },
+  { scientificName: 'Ardeotis arabs', frenchName: 'Outarde arabe', groupe: 'protegee', taxonClass: 'Aves', taxonOrder: 'Otidiformes', taxonFamily: 'Otididae', chassable: false },
+  // Reptiles protégés fréquents en contrôle faune
+  { scientificName: 'Varanus niloticus', frenchName: 'Varan du Nil', groupe: 'protegee', taxonClass: 'Reptilia', taxonOrder: 'Squamata', taxonFamily: 'Varanidae', chassable: false },
+  { scientificName: 'Python sebae', frenchName: 'Python de Seba', groupe: 'protegee', taxonClass: 'Reptilia', taxonOrder: 'Squamata', taxonFamily: 'Pythonidae', chassable: false },
+  { scientificName: 'Centrochelys sulcata', frenchName: 'Tortue sillonnée', groupe: 'protegee', taxonClass: 'Reptilia', taxonOrder: 'Testudines', taxonFamily: 'Testudinidae', chassable: false },
+  { scientificName: 'Crocodylus suchus', frenchName: 'Crocodile d Afrique de l Ouest', groupe: 'protegee', taxonClass: 'Reptilia', taxonOrder: 'Crocodylia', taxonFamily: 'Crocodylidae', chassable: false },
+];
+
+export async function listAiTaxonomyOverview() {
+  await ensureAiSpeciesTables();
+  const [taxRes, mergedCatalog, officialCountRes] = await Promise.all([
+    pg.query(`SELECT * FROM ai_species_taxonomy ORDER BY active DESC, french_name ASC`),
+    loadMergedSpeciesCatalog(),
+    pg.query(`SELECT COUNT(*)::int AS cnt FROM especes`).catch(() => ({ rows: [{ cnt: 0 }] })),
+  ]);
+
+  const items: AiTaxonomyEntry[] = (taxRes.rows || []).map((r: any) => ({
+    id: Number(r.id),
+    scientificName: String(r.scientific_name),
+    frenchName: String(r.french_name),
+    aliases: r.aliases ? String(r.aliases) : null,
+    groupe: String(r.groupe || 'faune'),
+    taxonClass: r.taxon_class ? String(r.taxon_class) : null,
+    taxonOrder: r.taxon_order ? String(r.taxon_order) : null,
+    taxonFamily: r.taxon_family ? String(r.taxon_family) : null,
+    source: String(r.source || 'manual'),
+    externalTaxonId: r.external_taxon_id ? String(r.external_taxon_id) : null,
+    chassable: Boolean(r.chassable),
+    active: Boolean(r.active),
+    addedByName: r.added_by_name ? String(r.added_by_name) : null,
+    createdAt: r.created_at ? new Date(r.created_at).toISOString() : new Date().toISOString(),
+  }));
+
+  return {
+    items,
+    stats: {
+      officialCatalogCount: Number(officialCountRes.rows?.[0]?.cnt || 0),
+      builtinReferenceCount: SENEGAL_REFERENCE_FAUNA.length,
+      customTaxonomyCount: items.length,
+      activeCustomCount: items.filter((i) => i.active).length,
+      totalFedToAi: mergedCatalog.length,
+      westAfricaPresetCount: WEST_AFRICA_WILDLIFE_PRESET.length,
+    },
+  };
+}
+
+export async function searchExternalTaxonomy(params: {
+  source: 'gbif' | 'inaturalist';
+  query: string;
+  limit?: number;
+}): Promise<{ ok: boolean; items: ExternalTaxonCandidate[]; message: string }> {
+  const q = params.query.trim();
+  if (q.length < 2) {
+    return { ok: false, items: [], message: 'Saisissez au moins 2 caractères pour rechercher.' };
+  }
+  const limit = Math.max(1, Math.min(25, Number(params.limit) || 15));
+  const merged = await loadMergedSpeciesCatalog();
+  const existingSciSet = new Set(merged.map((c) => normalizeTaxonString(c.scientificName || c.nom)));
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12_000);
+  try {
+    if (params.source === 'inaturalist') {
+      const url = `https://api.inaturalist.org/v1/taxa/autocomplete?q=${encodeURIComponent(q)}&locale=fr&rank=species&per_page=${limit}`;
+      const resp = await fetch(url, {
+        headers: { Accept: 'application/json', 'User-Agent': 'SYSCoDi-TaxonClient/1.0' },
+        signal: controller.signal,
+      });
+      if (!resp.ok) {
+        return { ok: false, items: [], message: `Erreur iNaturalist HTTP ${resp.status}.` };
+      }
+      const data: any = await resp.json();
+      const raw = Array.isArray(data?.results) ? data.results : [];
+      const items: ExternalTaxonCandidate[] = raw
+        .filter((t: any) => t?.name && String(t.rank || '').toLowerCase() === 'species')
+        .map((t: any) => {
+          const sci = String(t.name).trim();
+          const fr = String(t.preferred_common_name || t.matched_term || sci).trim();
+          return {
+            scientificName: sci,
+            frenchName: fr,
+            taxonClass: t.iconic_taxon_name ? String(t.iconic_taxon_name) : null,
+            taxonOrder: null,
+            taxonFamily: null,
+            externalTaxonId: String(t.id || ''),
+            source: 'inaturalist' as const,
+            alreadyPresent: existingSciSet.has(normalizeTaxonString(sci)),
+          };
+        });
+      return {
+        ok: true,
+        items,
+        message: `${items.length} espèce(s) trouvée(s) sur iNaturalist.`,
+      };
+    }
+
+    // GBIF Backbone Taxonomy (API publique gratuite, zéro clé requise)
+    const gbifUrl =
+      `https://api.gbif.org/v1/species/search?q=${encodeURIComponent(q)}` +
+      `&rank=SPECIES&status=ACCEPTED&datasetKey=d7dddbf4-2cf0-4f39-9b2a-bb099caae36c&limit=${limit}`;
+    const resp = await fetch(gbifUrl, {
+      headers: { Accept: 'application/json', 'User-Agent': 'SYSCoDi-TaxonClient/1.0' },
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      return { ok: false, items: [], message: `Erreur GBIF HTTP ${resp.status}.` };
+    }
+    const data: any = await resp.json();
+    const raw = Array.isArray(data?.results) ? data.results : [];
+    const seen = new Set<string>();
+    const items: ExternalTaxonCandidate[] = [];
+
+    for (const r of raw) {
+      const sci = String(r.canonicalName || r.species || r.scientificName || '').trim();
+      if (!sci) continue;
+      const norm = normalizeTaxonString(sci);
+      if (seen.has(norm)) continue;
+      seen.add(norm);
+
+      const vernaculars = Array.isArray(r.vernacularNames) ? r.vernacularNames : [];
+      const frEntry = vernaculars.find((v: any) => {
+        const lang = String(v?.language || '').toLowerCase();
+        return lang === 'fra' || lang === 'fr' || lang === 'fre';
+      });
+      const fallbackEntry = vernaculars.find((v: any) => v?.vernacularName);
+      const frenchName = String(frEntry?.vernacularName || fallbackEntry?.vernacularName || sci).trim();
+
+      items.push({
+        scientificName: sci,
+        frenchName,
+        taxonClass: r.class ? String(r.class) : null,
+        taxonOrder: r.order ? String(r.order) : null,
+        taxonFamily: r.family ? String(r.family) : null,
+        externalTaxonId: String(r.key || r.nubKey || ''),
+        source: 'gbif',
+        alreadyPresent: existingSciSet.has(norm),
+      });
+    }
+
+    return {
+      ok: true,
+      items,
+      message: `${items.length} espèce(s) trouvée(s) sur GBIF Backbone.`,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      items: [],
+      message: err?.message || 'Impossible de contacter la base taxonomique externe.',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function upsertAiTaxonomyEntry(
+  input: {
+    scientificName: string;
+    frenchName: string;
+    aliases?: string | null;
+    groupe?: string;
+    taxonClass?: string | null;
+    taxonOrder?: string | null;
+    taxonFamily?: string | null;
+    source?: string;
+    externalTaxonId?: string | null;
+    chassable?: boolean;
+  },
+  actorName?: string | null
+): Promise<void> {
+  await ensureAiSpeciesTables();
+  const sci = input.scientificName.trim();
+  const fr = input.frenchName.trim() || sci;
+  if (!sci) throw new Error('Le nom scientifique est obligatoire.');
+
+  await pg.query(
+    `
+      INSERT INTO ai_species_taxonomy (
+        scientific_name, french_name, aliases, groupe,
+        taxon_class, taxon_order, taxon_family,
+        source, external_taxon_id, chassable, active, added_by_name, updated_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, true, $11, NOW())
+      ON CONFLICT (scientific_name) DO UPDATE SET
+        french_name = EXCLUDED.french_name,
+        aliases = COALESCE(EXCLUDED.aliases, ai_species_taxonomy.aliases),
+        groupe = COALESCE(NULLIF(EXCLUDED.groupe, ''), ai_species_taxonomy.groupe),
+        taxon_class = COALESCE(EXCLUDED.taxon_class, ai_species_taxonomy.taxon_class),
+        taxon_order = COALESCE(EXCLUDED.taxon_order, ai_species_taxonomy.taxon_order),
+        taxon_family = COALESCE(EXCLUDED.taxon_family, ai_species_taxonomy.taxon_family),
+        active = true,
+        updated_at = NOW()
+    `,
+    [
+      sci,
+      fr,
+      input.aliases?.trim() || null,
+      (input.groupe || 'faune').trim(),
+      input.taxonClass?.trim() || null,
+      input.taxonOrder?.trim() || null,
+      input.taxonFamily?.trim() || null,
+      (input.source || 'manual').trim(),
+      input.externalTaxonId?.trim() || null,
+      Boolean(input.chassable),
+      actorName || 'SuperAdmin',
+    ]
+  );
+}
+
+export async function importWestAfricaTaxonomyPreset(actorName?: string | null): Promise<{
+  inserted: number;
+  totalPreset: number;
+}> {
+  await ensureAiSpeciesTables();
+  let inserted = 0;
+  for (const sp of WEST_AFRICA_WILDLIFE_PRESET) {
+    const res = await pg.query(
+      `
+        INSERT INTO ai_species_taxonomy (
+          scientific_name, french_name, groupe,
+          taxon_class, taxon_order, taxon_family,
+          source, chassable, active, added_by_name
+        ) VALUES ($1, $2, $3, $4, $5, $6, 'preset_wa', $7, true, $8)
+        ON CONFLICT (scientific_name) DO NOTHING
+        RETURNING id
+      `,
+      [
+        sp.scientificName,
+        sp.frenchName,
+        sp.groupe,
+        sp.taxonClass,
+        sp.taxonOrder,
+        sp.taxonFamily,
+        sp.chassable,
+        actorName || 'SuperAdmin',
+      ]
+    );
+    if (res.rows?.length) inserted += 1;
+  }
+  return { inserted, totalPreset: WEST_AFRICA_WILDLIFE_PRESET.length };
+}
+
+export async function updateAiTaxonomyEntry(
+  id: number,
+  patch: { frenchName?: string; aliases?: string | null; groupe?: string; active?: boolean; chassable?: boolean }
+): Promise<void> {
+  await ensureAiSpeciesTables();
+  const sets: string[] = [];
+  const params: any[] = [];
+  if (patch.frenchName !== undefined) {
+    params.push(patch.frenchName.trim());
+    sets.push(`french_name = $${params.length}`);
+  }
+  if (patch.aliases !== undefined) {
+    params.push(patch.aliases?.trim() || null);
+    sets.push(`aliases = $${params.length}`);
+  }
+  if (patch.groupe !== undefined) {
+    params.push(patch.groupe.trim() || 'faune');
+    sets.push(`groupe = $${params.length}`);
+  }
+  if (patch.active !== undefined) {
+    params.push(Boolean(patch.active));
+    sets.push(`active = $${params.length}`);
+  }
+  if (patch.chassable !== undefined) {
+    params.push(Boolean(patch.chassable));
+    sets.push(`chassable = $${params.length}`);
+  }
+  if (sets.length === 0) return;
+  params.push(id);
+  sets.push('updated_at = NOW()');
+  await pg.query(`UPDATE ai_species_taxonomy SET ${sets.join(', ')} WHERE id = $${params.length}`, params);
+}
+
+export async function deleteAiTaxonomyEntry(id: number): Promise<void> {
+  await ensureAiSpeciesTables();
+  await pg.query(`DELETE FROM ai_species_taxonomy WHERE id = $1`, [id]);
 }
