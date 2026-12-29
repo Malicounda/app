@@ -1,6 +1,14 @@
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
 import { resolveApiUrl } from '@/utils/environment';
 
+const ATTACHMENT_CACHE_NAME = 'scodi-msg-attachments-v1';
+const MAX_CACHED_ATTACHMENTS = 180;
+
+// Cache en mémoire des blob: URLs actifs (persiste toute la session SPA)
+const memoryBlobUrlCache = new Map<string, string>();
+// Promesses de téléchargement en cours pour éviter tout double appel réseau simultané
+const inFlightDownloads = new Map<string, Promise<string>>();
+
 /** URL API authentifiée pour télécharger / prévisualiser une pièce jointe message. */
 export function buildMessageAttachmentUrl(
   messageId: number,
@@ -16,6 +24,178 @@ export function buildMessageAttachmentUrl(
   return url;
 }
 
+/** Clé canonique stable pour le cache persistant (indépendante du domaine et du paramètre ?download=1). */
+export function normalizeAttachmentCacheKey(url: string): string {
+  try {
+    const parsed = new URL(url, typeof window !== 'undefined' ? window.location.origin : 'https://syscodi.org');
+    return `https://scodi-attachment-cache.local${parsed.pathname}`;
+  } catch {
+    const cleanPath = String(url || '').split('?')[0].trim();
+    return `https://scodi-attachment-cache.local${cleanPath.startsWith('/') ? cleanPath : `/${cleanPath}`}`;
+  }
+}
+
+function isCacheStorageAvailable(): boolean {
+  return typeof window !== 'undefined' && 'caches' in window && typeof window.caches?.open === 'function';
+}
+
+async function readBlobFromPersistentCache(cacheKey: string): Promise<Blob | null> {
+  if (!isCacheStorageAvailable()) return null;
+  try {
+    const cache = await window.caches.open(ATTACHMENT_CACHE_NAME);
+    const match = await cache.match(cacheKey);
+    if (!match) return null;
+    const blob = await match.blob();
+    if (!blob || blob.size === 0) return null;
+    return blob;
+  } catch {
+    return null;
+  }
+}
+
+async function writeBlobToPersistentCache(cacheKey: string, blob: Blob, contentType?: string): Promise<void> {
+  if (!isCacheStorageAvailable() || !blob || blob.size === 0) return;
+  try {
+    const cache = await window.caches.open(ATTACHMENT_CACHE_NAME);
+    const headers = new Headers();
+    headers.set('Content-Type', contentType || blob.type || 'application/octet-stream');
+    headers.set('X-Scodi-Cached-At', String(Date.now()));
+    await cache.put(cacheKey, new Response(blob, { status: 200, headers }));
+
+    // Purger les entrées les plus anciennes au-delà du plafond pour préserver le stockage mobile
+    const keys = await cache.keys();
+    if (keys.length > MAX_CACHED_ATTACHMENTS) {
+      const overflow = keys.length - MAX_CACHED_ATTACHMENTS;
+      for (let i = 0; i < overflow; i += 1) {
+        await cache.delete(keys[i]);
+      }
+    }
+  } catch {
+    // Quota plein ou stockage privé : le cache mémoire reste opérationnel
+  }
+}
+
+/** Vérification synchrone instantanée du cache mémoire (0 ms). */
+export function peekCachedMessageAttachmentUrl(url: string): string | null {
+  if (!url) return null;
+  return memoryBlobUrlCache.get(normalizeAttachmentCacheKey(url)) ?? null;
+}
+
+/**
+ * Lit une pièce jointe déjà téléchargée depuis le cache mémoire ou le Cache Storage persistant
+ * sans effectuer aucune requête réseau.
+ */
+export async function getCachedMessageAttachmentUrl(url: string): Promise<string | null> {
+  if (!url) return null;
+  const cacheKey = normalizeAttachmentCacheKey(url);
+  const existing = memoryBlobUrlCache.get(cacheKey);
+  if (existing) return existing;
+
+  const blob = await readBlobFromPersistentCache(cacheKey);
+  if (!blob) return null;
+
+  const objectUrl = URL.createObjectURL(blob);
+  memoryBlobUrlCache.set(cacheKey, objectUrl);
+  return objectUrl;
+}
+
+/** Pré-enregistre un fichier/photo dans le cache persistant (ex. juste après envoi par l'utilisateur). */
+export async function precacheMessageAttachmentBlob(url: string, blob: Blob): Promise<string | null> {
+  if (!url || !blob || blob.size === 0) return null;
+  const cacheKey = normalizeAttachmentCacheKey(url);
+  const existing = memoryBlobUrlCache.get(cacheKey);
+  const objectUrl = existing || URL.createObjectURL(blob);
+  memoryBlobUrlCache.set(cacheKey, objectUrl);
+  await writeBlobToPersistentCache(cacheKey, blob, blob.type);
+  return objectUrl;
+}
+
+/**
+ * Télécharge une pièce jointe authentifiée (avec suivi de progression si disponible),
+ * la stocke dans le cache persistant local et retourne son blob: URL.
+ * Si déjà en cache local, retourne immédiatement sans aucun appel réseau.
+ */
+export async function fetchAndCacheMessageAttachmentUrl(
+  url: string,
+  onProgress?: (progress: number | null) => void
+): Promise<string> {
+  if (!url) throw new Error('Adresse de pièce jointe invalide.');
+  const cacheKey = normalizeAttachmentCacheKey(url);
+
+  const cachedUrl = await getCachedMessageAttachmentUrl(url);
+  if (cachedUrl) {
+    onProgress?.(100);
+    return cachedUrl;
+  }
+
+  const running = inFlightDownloads.get(cacheKey);
+  if (running) {
+    return running;
+  }
+
+  const task = (async () => {
+    const res = await authenticatedFetch(url);
+    if (!res.ok) {
+      let msg = 'Impossible de charger la pièce jointe.';
+      try {
+        const j = await res.json();
+        msg = j?.message || msg;
+      } catch {
+        try {
+          const t = await res.text();
+          if (t && t.length < 240) msg = t;
+        } catch {
+          // ignore
+        }
+      }
+      throw new Error(msg);
+    }
+
+    const contentType = res.headers.get('content-type') || 'application/octet-stream';
+    const contentLengthHeader = res.headers.get('content-length');
+    const totalBytes = contentLengthHeader ? Number(contentLengthHeader) : 0;
+
+    let blob: Blob;
+    if (res.body && typeof res.body.getReader === 'function' && totalBytes > 0 && onProgress) {
+      const reader = res.body.getReader();
+      const chunks: BlobPart[] = [];
+      let received = 0;
+      onProgress(5);
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(value);
+          received += value.byteLength;
+          const pct = Math.min(99, Math.max(5, Math.round((received / totalBytes) * 100)));
+          onProgress(pct);
+        }
+      }
+      blob = new Blob(chunks, { type: contentType });
+    } else {
+      onProgress?.(null);
+      blob = await res.blob();
+    }
+
+    if (!blob || blob.size === 0) {
+      throw new Error('Fichier vide');
+    }
+
+    await writeBlobToPersistentCache(cacheKey, blob, contentType);
+    const objectUrl = URL.createObjectURL(blob);
+    memoryBlobUrlCache.set(cacheKey, objectUrl);
+    onProgress?.(100);
+    return objectUrl;
+  })();
+
+  inFlightDownloads.set(cacheKey, task);
+  try {
+    return await task;
+  } finally {
+    inFlightDownloads.delete(cacheKey);
+  }
+}
+
 function isNativeApkRuntime(): boolean {
   if (typeof window === 'undefined') return false;
   const isCapacitor = Boolean((window as any).Capacitor?.isNativePlatform?.());
@@ -28,7 +208,7 @@ function isNativeApkRuntime(): boolean {
  * Enregistre / télécharge une pièce jointe message sur téléphone (APK), Web et Desktop
  * sans jamais exposer de JWT dans l'URL :
  * - APK : jeton serveur opaque 120s ouvert dans le gestionnaire système (puis repli partage natif)
- * - Web / Desktop : téléchargement blob authentifié
+ * - Web / Desktop : téléchargement blob authentifié (réutilise le cache local si déjà présent)
  */
 export async function downloadMessageAttachment(params: {
   messageId: number;
@@ -71,9 +251,14 @@ export async function downloadMessageAttachment(params: {
 
     // 2. Repli : partage / enregistrement natif Android (Galerie / Photos)
     const downloadUrl = buildMessageAttachmentUrl(messageId, { isGroup, download: true });
-    const res = await authenticatedFetch(downloadUrl);
-    if (!res.ok) throw new Error('Téléchargement impossible.');
-    const blob = await res.blob();
+    const cacheKey = normalizeAttachmentCacheKey(downloadUrl);
+    let blob = await readBlobFromPersistentCache(cacheKey);
+    if (!blob) {
+      const res = await authenticatedFetch(downloadUrl);
+      if (!res.ok) throw new Error('Téléchargement impossible.');
+      blob = await res.blob();
+      await writeBlobToPersistentCache(cacheKey, blob, mime || blob.type);
+    }
     if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
       const file = new File([blob], safeName, { type: mime || blob.type || 'application/octet-stream' });
       if (!navigator.canShare || navigator.canShare({ files: [file] })) {
@@ -84,11 +269,16 @@ export async function downloadMessageAttachment(params: {
     throw new Error('Enregistrement impossible sur cet appareil.');
   }
 
-  // Web / Desktop Electron
+  // Web / Desktop Electron (réutilise le cache persistant si disponible)
   const downloadUrl = buildMessageAttachmentUrl(messageId, { isGroup, download: true });
-  const res = await authenticatedFetch(downloadUrl);
-  if (!res.ok) throw new Error('Téléchargement impossible.');
-  const blob = await res.blob();
+  const cacheKey = normalizeAttachmentCacheKey(downloadUrl);
+  let blob = await readBlobFromPersistentCache(cacheKey);
+  if (!blob) {
+    const res = await authenticatedFetch(downloadUrl);
+    if (!res.ok) throw new Error('Téléchargement impossible.');
+    blob = await res.blob();
+    await writeBlobToPersistentCache(cacheKey, blob, mime || blob.type);
+  }
   const blobUrl = URL.createObjectURL(blob);
   try {
     const a = document.createElement('a');

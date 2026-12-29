@@ -45,6 +45,7 @@ import {
 import { startHarvestOutboxWorker } from "@/lib/harvestOutboxWorker";
 import { LogoutPendingGuardDialog } from "@/components/carnet/LogoutPendingGuardDialog";
 import { SplashScreen } from "@/components/ui/SplashScreen";
+import ChasseApkLoader from "@/components/ui/ChasseApkLoader";
 import PageLoader from "@/components/ui/PageLoader";
 import NetworkStatusBanner from "@/components/ui/NetworkStatusBanner";
 
@@ -258,14 +259,16 @@ function Router() {
   // Plus aucune logique de redirection globale ici pour éviter les conflits.
 
   if (isLoading) {
-    // Sur APK mobile au démarrage à froid uniquement, le splash natif Android couvre déjà l'écran.
-    // Sur Desktop Electron, Web et lors de toute connexion/déconnexion (authInitialized),
-    // afficher systématiquement l'écran de chargement SCODI pour éviter toute page blanche.
+    // Sur APK SN Chasse uniquement : remplacer la page blanche de démarrage / réouverture
+    // par le blason WebP SN Chasse entouré de son anneau circulaire de chargement.
+    if (isChasseAPK()) {
+      return <ChasseApkLoader />;
+    }
+    // Sur les autres APK mobiles au démarrage à froid, conserver le comportement existant.
     const isNativeMobileBoot =
       !authInitialized &&
       typeof navigator !== 'undefined' &&
-      (navigator.userAgent.includes('ChasseAPK') ||
-        navigator.userAgent.includes('AlerteAPK') ||
+      (navigator.userAgent.includes('AlerteAPK') ||
         navigator.userAgent.includes('CitesAPK') ||
         Boolean((window as any)?.Capacitor?.isNativePlatform?.()));
     if (isNativeMobileBoot) {

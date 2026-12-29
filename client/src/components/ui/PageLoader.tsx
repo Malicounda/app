@@ -1,9 +1,15 @@
+import ChasseApkLoader from "@/components/ui/ChasseApkLoader";
+import { isChasseAPK } from "@/utils/environment";
+
 /**
  * Indicateur de chargement discret façon application native / bancaire :
- * - Barre de progression fine en haut de la zone de contenu (sans pulsation agressive ni saut de mise en page)
- * - Hauteur minimale stable pour éviter tout décalage visuel
+ * - Sur APK SN Chasse uniquement : blason WebP circulaire + anneau de chargement
+ * - Sur Web / Desktop / autres APK : barre de progression fine en haut de la zone de contenu
  */
 export default function PageLoader() {
+  if (isChasseAPK()) {
+    return <ChasseApkLoader />;
+  }
   return (
     <div
       className="relative w-full min-h-[70vh] flex flex-col items-center justify-center"

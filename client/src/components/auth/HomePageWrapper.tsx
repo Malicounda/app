@@ -4,6 +4,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { getHomePage } from '@/utils/navigation';
 import { setPreference } from '@/utils/preferences';
 import ApkFirstRunIntro from '@/components/mobile/ApkFirstRunIntro';
+import ChasseApkLoader from '@/components/ui/ChasseApkLoader';
 import HomePage from '@/pages/HomePage';
 
 const APK_INTRO_STORAGE_KEY = 'syscodi_apk_intro_done';
@@ -83,8 +84,11 @@ export default function HomePageWrapper() {
     }
   }, [isAuthenticated, user, isLoading, isApk, isChasseApk, isCitesApk, introDone, setLocation]);
 
-  // Fond blanc neutre (aucune transition verte Capacitor)
+  // Fond blanc neutre (ou blason circulaire WebP pour l'APK SN Chasse uniquement)
   if (isLoading) {
+    if (isChasseApk) {
+      return <ChasseApkLoader />;
+    }
     return (
       <div className="min-h-screen bg-white flex items-center justify-center">
         <div className="animate-spin rounded-full h-10 w-10 border-4 border-slate-200 border-t-emerald-700" />
@@ -100,6 +104,9 @@ export default function HomePageWrapper() {
       if (!introDone) {
         return <ApkFirstRunIntro onContinue={handleIntroContinue} />;
       }
+      if (isChasseApk) {
+        return <ChasseApkLoader />;
+      }
       return <div className="min-h-screen bg-white" />;
     }
 
@@ -108,6 +115,10 @@ export default function HomePageWrapper() {
         <HomePage />
       </div>
     );
+  }
+
+  if (isChasseApk) {
+    return <ChasseApkLoader />;
   }
 
   return (

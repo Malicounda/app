@@ -8,9 +8,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { authenticatedFetch } from '@/lib/authenticatedFetch';
 import { guessAttachmentMime, isImageMime, repairAttachmentFileName } from '@/lib/attachmentMime';
-import { buildMessageAttachmentUrl, downloadMessageAttachment } from '@/lib/messageAttachments';
+import {
+  buildMessageAttachmentUrl,
+  downloadMessageAttachment,
+  fetchAndCacheMessageAttachmentUrl,
+  peekCachedMessageAttachmentUrl,
+} from '@/lib/messageAttachments';
 import { ArrowLeft, Check, Download, FileText, Loader2, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -31,7 +35,7 @@ type Props = {
 };
 
 function useAuthBlob(url: string, enabled: boolean) {
-  const [blobUrl, setBlobUrl] = useState('');
+  const [blobUrl, setBlobUrl] = useState(() => (enabled && url ? peekCachedMessageAttachmentUrl(url) || '' : ''));
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -39,41 +43,37 @@ function useAuthBlob(url: string, enabled: boolean) {
     if (!enabled || !url) {
       setBlobUrl('');
       setError(null);
+      setLoading(false);
       return;
     }
-    let objectUrl = '';
+
+    const immediate = peekCachedMessageAttachmentUrl(url);
+    if (immediate) {
+      setBlobUrl(immediate);
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
+    let cancelled = false;
     setLoading(true);
     setError(null);
-    authenticatedFetch(url)
-      .then(async (res) => {
-        if (!res.ok) {
-          let msg = "Impossible de charger la pièce jointe.";
-          try {
-            const j = await res.json();
-            msg = j?.message || msg;
-          } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
-            try {
-              msg = await res.text();
-             } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
-              /* ignore */
-             }
-          }
-          throw new Error(msg);
-        }
-        return res.blob();
-      })
-      .then((blob) => {
-        if (!blob.size) throw new Error('Fichier vide');
-        objectUrl = URL.createObjectURL(blob);
-        setBlobUrl(objectUrl);
+    fetchAndCacheMessageAttachmentUrl(url)
+      .then((resolvedUrl) => {
+        if (cancelled) return;
+        setBlobUrl(resolvedUrl);
       })
       .catch((e) => {
+        if (cancelled) return;
         setError(e?.message || 'Chargement impossible');
         setBlobUrl('');
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
     return () => {
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
+      cancelled = true;
     };
   }, [url, enabled]);
 

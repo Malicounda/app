@@ -1,6 +1,7 @@
 import React from 'react';
-import { getAppLogo } from '@/utils/environment';
+import { getAppLogo, isChasseAPK } from '@/utils/environment';
 import logoScodiInline from '@/assets/logo-scodi.png?inline';
+import ChasseApkLoader from '@/components/ui/ChasseApkLoader';
 
 const RESOLVED_SPLASH_LOGO =
   typeof logoScodiInline === 'string' && logoScodiInline.length > 0
@@ -12,6 +13,9 @@ interface SplashScreenProps {
 }
 
 export function SplashScreen({ message = "Chargement..." }: SplashScreenProps) {
+  if (isChasseAPK()) {
+    return <ChasseApkLoader />;
+  }
   return (
     <div className="fixed inset-0 z-[9999] flex flex-col items-center justify-center bg-slate-50">
       <div className="flex flex-col items-center justify-center space-y-6 max-w-sm w-full px-6 text-center">

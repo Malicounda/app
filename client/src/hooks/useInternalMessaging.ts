@@ -6,6 +6,7 @@ import { dismissSystemNotification } from "./use-notifications";
 import { createOfflineMessage, queueOfflineDeleteMessage, queueOfflineMarkMessageRead, cancelPendingMessage } from "@/lib/offlineCrud";
 import { DatabaseManager } from "@/lib/pwaUtils";
 import { useAuth } from "@/contexts/AuthContext";
+import { buildMessageAttachmentUrl, precacheMessageAttachmentBlob } from "@/lib/messageAttachments";
 
 export interface InternalMessagingTarget {
   role: string;
@@ -514,6 +515,15 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
             ...message,
             isGroupMessage: message?.isGroupMessage === true,
           })) as InternalMessageRecord[];
+          if (attachment) {
+            created.forEach((msg) => {
+              const msgId = Number(msg?.id);
+              if (Number.isFinite(msgId) && msgId > 0) {
+                const attUrl = buildMessageAttachmentUrl(msgId, { isGroup: Boolean(msg.isGroupMessage) });
+                void precacheMessageAttachmentBlob(attUrl, attachment).catch(() => {});
+              }
+            });
+          }
         }
 
         setSent((prev) => {
@@ -644,10 +654,20 @@ export function useInternalMessaging(options: UseInternalMessagingOptions = {}) 
               attachmentSize: attachment ? attachment.size : undefined,
             }] as InternalMessageRecord[];
           }
-          return (Array.isArray(data) ? data : [data]).map((message) => ({
+          const normalizedGroup = (Array.isArray(data) ? data : [data]).map((message) => ({
             ...message,
             isGroupMessage: true,
           })) as InternalMessageRecord[];
+          if (attachment) {
+            normalizedGroup.forEach((msg) => {
+              const msgId = Number(msg?.id);
+              if (Number.isFinite(msgId) && msgId > 0) {
+                const attUrl = buildMessageAttachmentUrl(msgId, { isGroup: true });
+                void precacheMessageAttachmentBlob(attUrl, attachment).catch(() => {});
+              }
+            });
+          }
+          return normalizedGroup;
         });
         const responses = await Promise.all(promises);
         const flattened = sortMessagesByDate(responses.flat());

@@ -95,6 +95,53 @@
   <!-- Conteneur React (pré-rendu statiquement pour les pages publiques lors du build) -->
   <div id="root"></div>
 
+  <!-- Écran de chargement instantané (0 ms) réservé exclusivement à l'APK SN Chasse (ouverture / réouverture) -->
+  <script>
+    (function () {
+      try {
+        if (!navigator || !navigator.userAgent || navigator.userAgent.indexOf('ChasseAPK') === -1) return;
+        var style = document.createElement('style');
+        style.id = 'chasse-apk-boot-style';
+        style.textContent =
+          '@keyframes chasseApkBootSpin{0%{transform:rotate(0deg)}100%{transform:rotate(360deg)}}' +
+          '#chasse-apk-boot-loader{position:fixed;inset:0;z-index:99999;background:#ffffff;display:flex;align-items:center;justify-content:center;transition:opacity .22s ease}' +
+          '#chasse-apk-boot-loader .cab-wrap{position:relative;width:136px;height:136px;display:flex;align-items:center;justify-content:center}' +
+          '#chasse-apk-boot-loader .cab-track{position:absolute;inset:0;border-radius:9999px;border:3.5px solid rgba(4,120,87,.15)}' +
+          '#chasse-apk-boot-loader .cab-ring{position:absolute;inset:0;border-radius:9999px;border:3.5px solid transparent;border-top-color:#047857;border-right-color:rgba(5,150,105,.75);animation:chasseApkBootSpin .95s linear infinite}' +
+          '#chasse-apk-boot-loader .cab-logo{width:114px;height:114px;border-radius:9999px;overflow:hidden;background:#ffffff;display:flex;align-items:center;justify-content:center}' +
+          '#chasse-apk-boot-loader .cab-logo img{width:100%;height:100%;object-fit:contain;display:block}';
+        document.head.appendChild(style);
+
+        var overlay = document.createElement('div');
+        overlay.id = 'chasse-apk-boot-loader';
+        overlay.setAttribute('role', 'status');
+        overlay.setAttribute('aria-label', 'Chargement de SN Chasse');
+        overlay.innerHTML =
+          '<div class="cab-wrap">' +
+            '<div class="cab-track"></div>' +
+            '<div class="cab-ring"></div>' +
+            '<div class="cab-logo"><img src="/chasse-apk-loader.webp" alt="SN Chasse" width="114" height="114" decoding="sync" fetchpriority="high" /></div>' +
+          '</div>';
+        document.body.appendChild(overlay);
+
+        var removeBootLoader = function () {
+          var el = document.getElementById('chasse-apk-boot-loader');
+          if (!el || el.dataset.hiding === '1') return;
+          el.dataset.hiding = '1';
+          el.style.opacity = '0';
+          setTimeout(function () {
+            if (el && el.parentNode) el.parentNode.removeChild(el);
+            var st = document.getElementById('chasse-apk-boot-style');
+            if (st && st.parentNode) st.parentNode.removeChild(st);
+          }, 240);
+        };
+
+        window.hideSplashScreen = removeBootLoader;
+        setTimeout(removeBootLoader, 10000);
+      } catch (e) {}
+    })();
+  </script>
+
   <!-- Le script sera injecté automatiquement par Vite -->
   <script type="module" src="/src/main.tsx"></script>
 </body>

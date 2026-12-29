@@ -334,12 +334,15 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
         />
       )}
 
-      {/* Entête verte plein écran pour les agents Alerte */}
+      {/* Entête verte plein écran pour les agents Alerte et Chasseurs/Guides */}
       {chromeless && (
         <nav 
           id="app-header"
-          className="fixed top-0 left-0 right-0 flex items-center justify-between px-4 py-3 bg-green-900 text-white z-[100] min-h-[52px]"
-          style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top, 0px))' }}
+          className="fixed top-0 left-0 right-0 flex items-center justify-between px-4 py-0 bg-green-900 text-white z-[100]"
+          style={{
+            paddingTop: 'var(--app-safe-top, env(safe-area-inset-top, 0px))',
+            height: 'calc(52px + var(--app-safe-top, env(safe-area-inset-top, 0px)))',
+          }}
         >
           {/* Gauche : Drapeau + descriptions */}
           <div className="flex items-center gap-2 min-w-0 shrink">
@@ -413,7 +416,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
         className={hideSidebarAndNav ? "flex flex-1 min-h-0 overflow-hidden" : "flex flex-1 min-h-0 overflow-hidden md:grid md:grid-cols-[auto,1fr]"}
         style={{ 
           ...(!chromeless && !hideAmodiataireChrome && !hidePilotageChrome ? { height: 'calc(100dvh - var(--fixed-top, 56px))' } : { height: '100dvh' }),
-          paddingTop: chromeless && (location !== '/sms' || isHunterOrGuide) ? 'calc(52px + env(safe-area-inset-top, 0px))' : undefined
+          paddingTop: chromeless && (location !== '/sms' || isHunterOrGuide) ? 'calc(52px + var(--app-safe-top, env(safe-area-inset-top, 0px)))' : undefined
         }}
       >
         {/* Sidebar desktop: FIXED (240px étendue / 64px mini-rail sous 1100px ou rétractée) */}

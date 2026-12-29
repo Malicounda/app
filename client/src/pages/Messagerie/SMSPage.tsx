@@ -826,7 +826,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
   if (isAlerteUser) {
     return (
       <div
-        className="fixed inset-0 flex flex-col overflow-hidden bg-slate-50"
+        className="fixed inset-0 flex flex-col overflow-hidden bg-[#114b26]"
         style={{
           paddingTop: 'calc(52px + var(--app-safe-top, env(safe-area-inset-top, 0px)))',
           paddingBottom:
@@ -841,7 +841,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
             {/* ===== VIEW: Conversation List ===== */}
             {phoneView === 'list' && (
               <>
-                <div className="bg-[#114b26] text-white px-4 py-3 shrink-0 flex items-center justify-between relative">
+                <div className="bg-[#114b26] text-white px-4 py-3 shrink-0 flex items-center justify-between relative border-t border-white/10">
                   {isSelectionMode ? (
                     <>
                       <div className="flex items-center gap-3">
@@ -1003,7 +1003,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
             {/* ===== VIEW: Chat Conversation ===== */}
             {phoneView === 'chat' && selectedConversation && (
               <>
-                <div className="bg-[#114b26] text-white px-3 py-3 shrink-0 flex items-center gap-3 relative justify-between">
+                <div className="bg-[#114b26] text-white px-3 py-3 shrink-0 flex items-center gap-3 relative justify-between border-t border-white/10">
                   <div className="flex items-center gap-3 min-w-0 flex-1">
                     <button onClick={() => { setPhoneView('list'); setSelectedContactKey(null); setTempConversation(null); }} className="h-8 w-8 rounded-full hover:bg-white/20 flex items-center justify-center transition-colors"><ArrowLeft className="h-5 w-5" /></button>
                     <ContactAvatar size="sm" variant="header" isGroup={selectedConversation.contactInitial === 'G'} />
@@ -1278,7 +1278,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
             {/* ===== VIEW: New Message ===== */}
             {phoneView === 'new' && (
               <>
-                <div className="bg-[#114b26] text-white px-3 py-3 shrink-0 flex items-center justify-between">
+                <div className="bg-[#114b26] text-white px-3 py-3 shrink-0 flex items-center justify-between border-t border-white/10">
                   <div className="flex items-center gap-3">
                     <button onClick={() => setPhoneView('list')} className="h-8 w-8 rounded-full hover:bg-white/20 flex items-center justify-center transition-colors"><ArrowLeft className="h-5 w-5" /></button>
                     <div className="text-sm font-semibold">Nouveau message</div>

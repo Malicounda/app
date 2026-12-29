@@ -1,14 +1,17 @@
-import { authenticatedFetch } from '@/lib/authenticatedFetch';
 import { guessAttachmentMime, isImageMime, repairAttachmentFileName } from '@/lib/attachmentMime';
+import {
+  fetchAndCacheMessageAttachmentUrl,
+  getCachedMessageAttachmentUrl,
+  peekCachedMessageAttachmentUrl,
+} from '@/lib/messageAttachments';
 import {
   buildLongPressProps,
   clearLongPressTimer,
   consumeLongPressClick,
   createLongPressState,
 } from '@/lib/longPress';
-import { FileText, Image as ImageIcon } from 'lucide-react';
+import { ArrowDown, Check, FileText, Image as ImageIcon, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { resolveApiUrl } from '@/utils/environment';
 
 const formatFileSize = (bytes?: number | null) => {
   if (!bytes) return null;
@@ -17,65 +20,75 @@ const formatFileSize = (bytes?: number | null) => {
   return `${(bytes / (1024 * 1024)).toFixed(1)} Mo`;
 };
 
-// Cache global en mémoire pour éviter de re-télécharger les images 
-// à chaque aller-retour dans la discussion
-const blobCache = new Map<string, string>();
+/**
+ * Anneau de chargement circulaire style WhatsApp (déterministe si le % est connu, sinon rotation continue).
+ */
+function WhatsAppProgressRing({
+  progress,
+  size = 44,
+  strokeWidth = 3,
+  light = true,
+}: {
+  progress: number | null;
+  size?: number;
+  strokeWidth?: number;
+  light?: boolean;
+}) {
+  const radius = (size - strokeWidth) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const isDeterminate = typeof progress === 'number' && progress > 0 && progress < 100;
+  const dashOffset = isDeterminate
+    ? circumference - (progress / 100) * circumference
+    : circumference * 0.72;
 
-function AuthInlineImage({ url, alt, className }: { url: string; alt: string; className?: string }) {
-  const [src, setSrc] = useState('');
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (blobCache.has(url)) {
-      setSrc(blobCache.get(url)!);
-      return;
-    }
-
-    let objectUrl = '';
-    setError(null);
-    setSrc('');
-    authenticatedFetch(url)
-      .then(async (res) => {
-        if (!res.ok) {
-          let msg = "Impossible de charger la pièce jointe.";
-          try {
-            const j = await res.json();
-            msg = j?.message || msg;
-          } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
-            try {
-              msg = await res.text();
-             } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
-              /* ignore */
-             }
-          }
-          throw new Error(msg);
-        }
-        return res.blob();
-      })
-      .then((blob) => {
-        if (!blob.size) throw new Error('Fichier vide');
-        objectUrl = URL.createObjectURL(blob);
-        blobCache.set(url, objectUrl);
-        setSrc(objectUrl);
-      })
-      .catch((e) => {
-        setError(e?.message || 'Chargement impossible');
-      });
-  }, [url]);
-
-  if (error) {
-    return (
-      <p className="text-[10px] text-red-200 px-1 py-2 text-center leading-tight">{error}</p>
-    );
-  }
-  if (!src) {
-    return (
-      <div className="h-24 flex items-center justify-center text-[10px] opacity-70 animate-pulse">
-        Chargement…
-      </div>
-    );
-  }
-  return <img src={src} alt={alt} className={className} />;
+  return (
+    <div
+      className="relative flex items-center justify-center shrink-0"
+      style={{ width: size, height: size }}
+      aria-label="Téléchargement en cours"
+    >
+      <svg
+        width={size}
+        height={size}
+        viewBox={`0 0 ${size} ${size}`}
+        className={isDeterminate ? '-rotate-90 transition-all duration-150' : 'animate-spin'}
+        style={!isDeterminate ? { animationDuration: '0.9s' } : undefined}
+      >
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="none"
+          stroke={light ? 'rgba(255,255,255,0.28)' : 'rgba(21,128,61,0.2)'}
+          strokeWidth={strokeWidth}
+        />
+        <circle
+          cx={size / 2}
+          cy={size / 2}
+          r={radius}
+          fill="none"
+          stroke={light ? '#ffffff' : '#15803d'}
+          strokeWidth={strokeWidth}
+          strokeLinecap="round"
+          strokeDasharray={circumference}
+          strokeDashoffset={dashOffset}
+        />
+      </svg>
+      {isDeterminate ? (
+        <span
+          className={`absolute text-[9px] font-bold tabular-nums ${
+            light ? 'text-white' : 'text-emerald-800'
+          }`}
+        >
+          {progress}%
+        </span>
+      ) : (
+        <ArrowDown
+          className={`absolute w-3.5 h-3.5 ${light ? 'text-white/90' : 'text-emerald-700'}`}
+        />
+      )}
+    </div>
+  );
 }
 
 export type ChatAttachmentBlockProps = {
@@ -87,7 +100,6 @@ export type ChatAttachmentBlockProps = {
   onOpen: () => void;
   onLongPress?: () => void;
 };
-
 
 export default function ChatAttachmentBlock({
   url,
@@ -106,10 +118,90 @@ export default function ChatAttachmentBlock({
   const isImage = isImageMime(resolvedMime);
   const sizeLabel = formatFileSize(size);
 
+  // Vérification synchrone immédiate du cache mémoire (évite tout flash au re-rendu)
+  const [cachedSrc, setCachedSrc] = useState<string | null>(() =>
+    url ? peekCachedMessageAttachmentUrl(url) : null
+  );
+  const [checkingCache, setCheckingCache] = useState<boolean>(() =>
+    Boolean(url && !peekCachedMessageAttachmentUrl(url))
+  );
+  const [downloading, setDownloading] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  // Vérifier le cache persistant (Cache Storage API) au montage - 0 requête réseau
+  useEffect(() => {
+    if (!url) {
+      setCachedSrc(null);
+      setCheckingCache(false);
+      return;
+    }
+
+    const mem = peekCachedMessageAttachmentUrl(url);
+    if (mem) {
+      setCachedSrc(mem);
+      setCheckingCache(false);
+      setError(null);
+      return;
+    }
+
+    let cancelled = false;
+    setCheckingCache(true);
+    setError(null);
+
+    getCachedMessageAttachmentUrl(url)
+      .then((foundUrl) => {
+        if (cancelled) return;
+        setCachedSrc(foundUrl);
+      })
+      .catch(() => {
+        if (!cancelled) setCachedSrc(null);
+      })
+      .finally(() => {
+        if (!cancelled) setCheckingCache(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [url]);
+
+  const handleStartDownload = async (openAfterDownload: boolean) => {
+    if (!url || downloading) return;
+    setDownloading(true);
+    setDownloadProgress(null);
+    setError(null);
+    try {
+      const loadedUrl = await fetchAndCacheMessageAttachmentUrl(url, (pct) => {
+        setDownloadProgress(pct);
+      });
+      setCachedSrc(loadedUrl);
+      if (openAfterDownload) {
+        onOpen();
+      }
+    } catch (e: any) {
+      setError(e?.message || 'Téléchargement impossible');
+    } finally {
+      setDownloading(false);
+      setDownloadProgress(null);
+    }
+  };
+
+  const handlePrimaryClick = () => {
+    if (downloading) return;
+    if (cachedSrc) {
+      // Déjà en cache local : ouverture instantanée en plein écran
+      onOpen();
+      return;
+    }
+    // Pas encore téléchargé : téléchargement à la demande style WhatsApp (image affichée dans la bulle, fichier ouvert)
+    void handleStartDownload(!isImage);
+  };
+
   const cardClass =
     variant === 'sent'
-      ? 'mt-1 rounded-lg overflow-hidden border border-green-500/30 bg-green-700/40 hover:bg-green-700/60 active:scale-[0.98] transition-colors cursor-pointer select-none'
-      : 'mt-1 rounded-lg overflow-hidden border border-gray-200 bg-gray-50 hover:bg-gray-100 active:scale-[0.98] transition-colors cursor-pointer select-none';
+      ? 'mt-1 rounded-xl overflow-hidden border border-green-500/35 bg-green-700/45 hover:bg-green-700/60 active:scale-[0.99] transition-colors cursor-pointer select-none'
+      : 'mt-1 rounded-xl overflow-hidden border border-slate-200 bg-slate-50 hover:bg-slate-100 active:scale-[0.99] transition-colors cursor-pointer select-none';
 
   const longPressHandlers = buildLongPressProps(lpRef.current, onLongPress, {
     stopPropagation: true,
@@ -124,46 +216,156 @@ export default function ChatAttachmentBlock({
       onClick={(e) => {
         e.stopPropagation();
         if (consumeLongPressClick(lpRef.current)) return;
-        onOpen();
+        handlePrimaryClick();
       }}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
           e.preventDefault();
           e.stopPropagation();
-          onOpen();
+          handlePrimaryClick();
         }
       }}
       className={cardClass}
     >
       {isImage && url ? (
-        <AuthInlineImage
-          url={url}
-          alt={displayName}
-          className="max-h-40 w-full object-cover rounded-t-lg pointer-events-none select-none"
-        />
+        cachedSrc ? (
+          <img
+            src={cachedSrc}
+            alt={displayName}
+            className="max-h-48 w-full min-w-[180px] object-cover rounded-t-xl pointer-events-none select-none bg-black/5"
+          />
+        ) : (
+          /* Aperçu style WhatsApp avant téléchargement (avec petite flèche + taille + anneau circulaire au chargement) */
+          <div
+            className={`relative h-36 w-52 sm:w-56 flex flex-col items-center justify-center gap-2 overflow-hidden ${
+              variant === 'sent'
+                ? 'bg-gradient-to-br from-emerald-900/75 via-emerald-800/70 to-green-950/80'
+                : 'bg-gradient-to-br from-slate-200/90 via-slate-100 to-emerald-50/80'
+            }`}
+          >
+            {/* Motif discret en arrière-plan pour évoquer une image non téléchargée */}
+            <ImageIcon
+              className={`w-16 h-16 absolute opacity-10 pointer-events-none ${
+                variant === 'sent' ? 'text-white' : 'text-slate-600'
+              }`}
+            />
+
+            {checkingCache ? (
+              <div className="h-11 w-11 rounded-full bg-black/30 flex items-center justify-center">
+                <WhatsAppProgressRing progress={null} size={36} strokeWidth={2.5} light />
+              </div>
+            ) : downloading ? (
+              <div className="relative z-10 flex flex-col items-center gap-1.5">
+                <div className="h-12 w-12 rounded-full bg-black/45 backdrop-blur-xs flex items-center justify-center shadow-md">
+                  <WhatsAppProgressRing progress={downloadProgress} size={42} strokeWidth={3} light />
+                </div>
+                <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-black/45 text-white">
+                  Téléchargement...
+                </span>
+              </div>
+            ) : (
+              <div className="relative z-10 flex flex-col items-center gap-1.5">
+                <div className="flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-black/50 hover:bg-black/65 backdrop-blur-xs text-white shadow-md transition-colors">
+                  {error ? (
+                    <RotateCcw className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <ArrowDown className="w-4 h-4 shrink-0" />
+                  )}
+                  <span className="text-xs font-semibold whitespace-nowrap">
+                    {error ? 'Réessayer' : sizeLabel || 'Télécharger'}
+                  </span>
+                </div>
+                <span
+                  className={`text-[10px] font-medium px-2 text-center leading-tight ${
+                    error
+                      ? variant === 'sent'
+                        ? 'text-red-200'
+                        : 'text-red-600'
+                      : variant === 'sent'
+                        ? 'text-green-100/90'
+                        : 'text-slate-600'
+                  }`}
+                >
+                  {error || 'Appuyez pour charger la photo'}
+                </span>
+              </div>
+            )}
+          </div>
+        )
       ) : null}
+
+      {/* Pied de carte : nom du fichier, taille et icône flèche / anneau de chargement pour les fichiers */}
       <div className={`flex items-center gap-2 p-2 ${isImage ? 'border-t border-black/5' : ''}`}>
         {isImage ? (
-          <ImageIcon className={`w-4 h-4 shrink-0 ${variant === 'sent' ? 'text-green-100' : 'text-gray-500'}`} />
+          <ImageIcon className={`w-4 h-4 shrink-0 ${variant === 'sent' ? 'text-green-100' : 'text-slate-500'}`} />
         ) : (
-          <FileText className={`w-4 h-4 shrink-0 ${variant === 'sent' ? 'text-green-100' : 'text-gray-500'}`} />
+          <FileText className={`w-4 h-4 shrink-0 ${variant === 'sent' ? 'text-green-100' : 'text-emerald-700'}`} />
         )}
-        <div className="flex flex-col min-w-0">
+
+        <div className="flex flex-col min-w-0 flex-1">
           <span
-            className={`text-xs font-medium truncate w-32 md:w-48 ${
-              variant === 'sent' ? 'text-white' : 'text-gray-700'
+            className={`text-xs font-medium truncate max-w-[140px] sm:max-w-[190px] ${
+              variant === 'sent' ? 'text-white' : 'text-slate-700'
             }`}
           >
             {displayName}
           </span>
-          {sizeLabel ? (
-            <span
-              className={`text-[9px] ${variant === 'sent' ? 'text-green-200' : 'text-gray-400'}`}
-            >
-              {sizeLabel}
-            </span>
-          ) : null}
+          <span
+            className={`text-[10px] truncate ${
+              error && !isImage
+                ? variant === 'sent'
+                  ? 'text-red-200'
+                  : 'text-red-600'
+                : variant === 'sent'
+                  ? 'text-green-200'
+                  : 'text-slate-400'
+            }`}
+          >
+            {error && !isImage
+              ? error
+              : downloading && !isImage
+                ? 'Téléchargement...'
+                : cachedSrc
+                  ? [sizeLabel, 'En cache'].filter(Boolean).join(' - ')
+                  : sizeLabel || 'Pièce jointe'}
+          </span>
         </div>
+
+        {/* Bouton flèche / anneau de chargement pour les fichiers (ou indicateur prêt pour tout fichier en cache) */}
+        {!isImage && (
+          <div className="shrink-0 ml-1">
+            {downloading || checkingCache ? (
+              <WhatsAppProgressRing
+                progress={downloadProgress}
+                size={30}
+                strokeWidth={2.5}
+                light={variant === 'sent'}
+              />
+            ) : cachedSrc ? (
+              <span
+                title="En cache local"
+                className={`h-7 w-7 rounded-full flex items-center justify-center ${
+                  variant === 'sent'
+                    ? 'bg-white/15 text-green-100'
+                    : 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                }`}
+              >
+                <Check className="w-3.5 h-3.5" />
+              </span>
+            ) : (
+              <span
+                title="Télécharger pour visualiser"
+                className={`h-7 w-7 rounded-full flex items-center justify-center ${
+                  variant === 'sent'
+                    ? 'bg-black/25 text-white border border-white/25'
+                    : 'bg-white text-emerald-700 border border-slate-300 shadow-2xs'
+                }`}
+              >
+                {error ? <RotateCcw className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />}
+              </span>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );
