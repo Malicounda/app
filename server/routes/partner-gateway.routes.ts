@@ -10,6 +10,7 @@ import { readMessageAttachment } from '../lib/messageAttachmentStorage.js';
 import { checkDistributedRateLimit } from '../lib/redisClient.js';
 import { resolveStoredBinary } from '../lib/objectStorage.js';
 import { resolveSpeciesDefaultPhoto } from '../lib/speciesPhotoFallback.js';
+import { ensureAiSpeciesTables } from '../lib/speciesAiService.js';
 import {
   DATA_CATALOG,
   FORBIDDEN_CATALOG_COLUMNS,
@@ -1198,17 +1199,36 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
         LIMIT ${limit} OFFSET ${offset}
       `));
     } else if (mod.key === 'declarations') {
+      await ensureAiSpeciesTables().catch(() => {});
+      // N'exposer aux partenaires QUE les prélèvements officiellement validés (exclure en attente, rejetés et signalements IA non arbitrés)
       const cntRows = extractRows(await db.execute(sql`
         WITH all_decl AS (
           SELECT ha.id
           FROM hunting_activities ha
-          ${hunterUserScope ? sql`WHERE ha.hunter_id = ${hunterUserScope}` : sql``}
+          WHERE NOT EXISTS (
+            SELECT 1 FROM prelevement_ai_analyses pa
+            WHERE pa.record_source = 'activity'
+              AND pa.record_id = ha.id
+              AND pa.status = 'completed'
+              AND pa.match_status = 'no_animal'
+              AND COALESCE(pa.quarantine_cleared, false) = false
+          )
+          ${hunterUserScope ? sql`AND ha.hunter_id = ${hunterUserScope}` : sql``}
           UNION ALL
           SELECT de.id
           FROM declaration_especes de
-          WHERE NOT EXISTS (
-            SELECT 1 FROM hunting_activities ha2 WHERE ha2.source_id = de.id
-          )
+          WHERE COALESCE(de.status, 'pending') = 'approved'
+            AND NOT EXISTS (
+              SELECT 1 FROM hunting_activities ha2 WHERE ha2.source_id = de.id
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM prelevement_ai_analyses pa
+              WHERE pa.record_source = 'declaration'
+                AND pa.record_id = de.id
+                AND pa.status = 'completed'
+                AND pa.match_status = 'no_animal'
+                AND COALESCE(pa.quarantine_cleared, false) = false
+            )
           ${hunterUserScope ? sql`AND de.hunter_id = ${hunterUserScope}` : sql``}
         )
         SELECT COUNT(*)::int AS total FROM all_decl
@@ -1248,7 +1268,15 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
               e.id ASC
             LIMIT 1
           ) esp ON TRUE
-          ${hunterUserScope ? sql`WHERE ha.hunter_id = ${hunterUserScope}` : sql``}
+          WHERE NOT EXISTS (
+            SELECT 1 FROM prelevement_ai_analyses pa
+            WHERE pa.record_source = 'activity'
+              AND pa.record_id = ha.id
+              AND pa.status = 'completed'
+              AND pa.match_status = 'no_animal'
+              AND COALESCE(pa.quarantine_cleared, false) = false
+          )
+          ${hunterUserScope ? sql`AND ha.hunter_id = ${hunterUserScope}` : sql``}
           UNION ALL
           SELECT
             de.id,
@@ -1261,7 +1289,7 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
             de.region,
             de.departement,
             de.created_at AS "huntingDate",
-            COALESCE(de.status, 'pending')::text AS status,
+            'approved'::text AS status,
             (de.photo_data IS NOT NULL OR esp.id IS NOT NULL) AS "_hasPhoto",
             COALESCE(NULLIF(TRIM(de.photo_name), ''), esp.photo_name, 'espece-' || COALESCE(esp.id::text, de.id::text) || '.jpg') AS "_photoName",
             COALESCE(NULLIF(TRIM(de.photo_mime), ''), esp.photo_mime, 'image/jpeg') AS "_photoMime",
@@ -1282,9 +1310,18 @@ router.get('/data/:moduleKey', async (req: Request, res: Response) => {
               e.id ASC
             LIMIT 1
           ) esp ON TRUE
-          WHERE NOT EXISTS (
-            SELECT 1 FROM hunting_activities ha2 WHERE ha2.source_id = de.id
-          )
+          WHERE COALESCE(de.status, 'pending') = 'approved'
+            AND NOT EXISTS (
+              SELECT 1 FROM hunting_activities ha2 WHERE ha2.source_id = de.id
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM prelevement_ai_analyses pa
+              WHERE pa.record_source = 'declaration'
+                AND pa.record_id = de.id
+                AND pa.status = 'completed'
+                AND pa.match_status = 'no_animal'
+                AND COALESCE(pa.quarantine_cleared, false) = false
+            )
           ${hunterUserScope ? sql`AND de.hunter_id = ${hunterUserScope}` : sql``}
         )
         SELECT
@@ -1664,11 +1701,20 @@ router.get('/media/:moduleKey/:recordRef', async (req: Request, res: Response) =
     let fileName = `${mod.key}-${recordRef}.jpg`;
 
     if (mod.key === 'declarations' && refPrefix === 'ha') {
+      await ensureAiSpeciesTables().catch(() => {});
       const rows = extractRows(await db.execute(sql`
-        SELECT photo_data, photo_mime, photo_name, hunter_id, species_id, species_name, scientific_name, source_type, source_id
-        FROM hunting_activities
-        WHERE id = ${numericId}
-        ${hunterUserScope ? sql`AND hunter_id = ${hunterUserScope}` : sql``}
+        SELECT ha.photo_data, ha.photo_mime, ha.photo_name, ha.hunter_id, ha.species_id, ha.species_name, ha.scientific_name, ha.source_type, ha.source_id
+        FROM hunting_activities ha
+        WHERE ha.id = ${numericId}
+          AND NOT EXISTS (
+            SELECT 1 FROM prelevement_ai_analyses pa
+            WHERE pa.record_source = 'activity'
+              AND pa.record_id = ha.id
+              AND pa.status = 'completed'
+              AND pa.match_status = 'no_animal'
+              AND COALESCE(pa.quarantine_cleared, false) = false
+          )
+        ${hunterUserScope ? sql`AND ha.hunter_id = ${hunterUserScope}` : sql``}
         LIMIT 1
       `));
       const row = rows[0];
@@ -1706,11 +1752,21 @@ router.get('/media/:moduleKey/:recordRef', async (req: Request, res: Response) =
         }
       }
     } else if (mod.key === 'declarations' && refPrefix === 'de') {
+      await ensureAiSpeciesTables().catch(() => {});
       const rows = extractRows(await db.execute(sql`
-        SELECT photo_data, photo_mime, photo_name, hunter_id, espece_id, nom_espece, nom_scientifique
-        FROM declaration_especes
-        WHERE id = ${numericId}
-        ${hunterUserScope ? sql`AND hunter_id = ${hunterUserScope}` : sql``}
+        SELECT de.photo_data, de.photo_mime, de.photo_name, de.hunter_id, de.espece_id, de.nom_espece, de.nom_scientifique
+        FROM declaration_especes de
+        WHERE de.id = ${numericId}
+          AND COALESCE(de.status, 'pending') = 'approved'
+          AND NOT EXISTS (
+            SELECT 1 FROM prelevement_ai_analyses pa
+            WHERE pa.record_source = 'declaration'
+              AND pa.record_id = de.id
+              AND pa.status = 'completed'
+              AND pa.match_status = 'no_animal'
+              AND COALESCE(pa.quarantine_cleared, false) = false
+          )
+        ${hunterUserScope ? sql`AND de.hunter_id = ${hunterUserScope}` : sql``}
         LIMIT 1
       `));
       const row = rows[0];

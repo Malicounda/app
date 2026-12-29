@@ -20,8 +20,10 @@ import { z } from 'zod';
 import {
   analyzePhotoBufferWithAi,
   analyzePrelevementById,
+  clearPrelevementAiQuarantine,
   enqueuePrelevementAiAnalysis,
   getAiSpeciesConfigPublic,
+  getCorrectionLogPhotoBinary,
   listPrelevementCorrectionLogs,
   loadAiAnalysesMapForRecords,
   recordPrelevementCorrectionLog,
@@ -589,13 +591,58 @@ router.get('/admin/prelevements', async (req, res) => {
       getAiSpeciesConfigPublic().catch(() => null),
     ]);
 
+    // Enrichir dynamiquement Région / Département / Arrondissement / Commune / Localité depuis GPS (cache mémoire 10 min)
+    const coordKeysToResolve = new Map<string, { lat: number; lon: number }>();
+    for (const item of merged) {
+      if (
+        item.lat != null &&
+        item.lon != null &&
+        (!item.region || !item.departement || !item.arrondissement || !item.commune)
+      ) {
+        const k = `${item.lat.toFixed(4)},${item.lon.toFixed(4)}`;
+        if (!coordKeysToResolve.has(k) && coordKeysToResolve.size < 120) {
+          coordKeysToResolve.set(k, { lat: item.lat, lon: item.lon });
+        }
+      }
+    }
+    const resolvedGeoByCoord = new Map<
+      string,
+      { region: string | null; departement: string | null; arrondissement: string | null; commune: string | null; localite: string | null }
+    >();
+    if (coordKeysToResolve.size > 0) {
+      const entries = Array.from(coordKeysToResolve.entries());
+      await Promise.all(
+        entries.map(async ([k, { lat, lon }]) => {
+          try {
+            const areas = await resolveAdministrativeAreas(lat, lon);
+            resolvedGeoByCoord.set(k, areas);
+          } catch {}
+        })
+      );
+    }
+
     const enrichedItems = merged.map((item) => {
       const key = `${item.recordSource}-${item.id}`;
+      const ai = aiMap.get(key) ?? null;
+      const geo =
+        item.lat != null && item.lon != null
+          ? resolvedGeoByCoord.get(`${item.lat.toFixed(4)},${item.lon.toFixed(4)}`)
+          : undefined;
+      const isAiQuarantined = Boolean(ai?.isAiQuarantined);
+      const effectiveStatus =
+        isAiQuarantined && item.status !== 'rejected' ? 'ai_pending' : item.status;
       return {
         ...item,
+        region: item.region || geo?.region || null,
+        departement: item.departement || geo?.departement || null,
+        arrondissement: item.arrondissement || geo?.arrondissement || null,
+        commune: item.commune || geo?.commune || null,
+        localite: geo?.localite || null,
+        status: effectiveStatus,
+        aiPendingReview: isAiQuarantined,
         hunterSequenceNumber: hunterSeqMap.get(key) ?? null,
         guideSequenceNumber: guideSeqMap.get(key) ?? null,
-        aiAnalysis: aiMap.get(key) ?? null,
+        aiAnalysis: ai,
       };
     });
 
@@ -621,10 +668,98 @@ router.get('/admin/prelevements/correction-logs', async (req, res) => {
     const search = typeof req.query.search === 'string' ? req.query.search : undefined;
     const onlyAiAssisted = String(req.query.onlyAiAssisted || '').toLowerCase() === 'true';
     const items = await listPrelevementCorrectionLogs({ limit, search, onlyAiAssisted });
-    return res.json({ items });
+    return res.json({
+      items: items.map((it) => ({
+        ...it,
+        beforePhotoUrl: `/api/hunting-activities/admin/prelevements/correction-logs/${it.id}/photo/before`,
+        afterPhotoUrl: `/api/hunting-activities/admin/prelevements/correction-logs/${it.id}/photo/after`,
+      })),
+    });
   } catch (error: any) {
     console.error('❌ [GET /hunting-activities/admin/prelevements/correction-logs]', error);
     return res.status(500).json({ message: 'Impossible de charger le journal des corrections.' });
+  }
+});
+
+// GET /api/hunting-activities/admin/prelevements/correction-logs/:id/photo/:side - Aperçu Avant / Après pour Admin/Agent
+router.get('/admin/prelevements/correction-logs/:id/photo/:side', async (req, res) => {
+  try {
+    const currentUser = req.user as any;
+    if (!canManagePrelevements(currentUser)) {
+      return res.status(403).json({ message: 'Accès réservé aux administrateurs et agents.' });
+    }
+    const logId = Number(req.params.id);
+    const side = String(req.params.side || '').toLowerCase();
+    if (!Number.isInteger(logId) || logId <= 0 || (side !== 'before' && side !== 'after')) {
+      return res.status(400).json({ message: 'Paramètres photo invalides.' });
+    }
+    const result = await getCorrectionLogPhotoBinary(logId, side as 'before' | 'after');
+    if (!result) {
+      return res.status(404).json({ message: 'Photo introuvable.' });
+    }
+    res.setHeader('Content-Type', result.mime || 'image/webp');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    return res.send(result.buffer);
+  } catch (error: any) {
+    console.error('❌ [GET /hunting-activities/admin/prelevements/correction-logs/:id/photo/:side]', error);
+    return res.status(500).json({ message: 'Impossible de charger cette photo.' });
+  }
+});
+
+// POST /api/hunting-activities/admin/prelevements/:recordSource/:id/approve-ai - Lever la mise en attente IA (valider officiellement)
+router.post('/admin/prelevements/:recordSource/:id/approve-ai', async (req, res) => {
+  try {
+    const currentUser = req.user as any;
+    if (!canManagePrelevements(currentUser)) {
+      return res.status(403).json({ message: 'Accès réservé aux administrateurs et agents.' });
+    }
+    const recordSource = String(req.params.recordSource || '').toLowerCase();
+    const recordId = Number(req.params.id);
+    if (!['activity', 'declaration'].includes(recordSource) || !Number.isInteger(recordId) || recordId <= 0) {
+      return res.status(400).json({ message: 'Paramètres de prélèvement invalides.' });
+    }
+
+    await clearPrelevementAiQuarantine(
+      recordSource as 'activity' | 'declaration',
+      recordId,
+      currentUser?.id != null ? Number(currentUser.id) : null
+    );
+
+    let affectedHunterId: number | null = null;
+    let affectedGuideId: number | null = null;
+    if (recordSource === 'activity') {
+      const r: any[] = (await db.execute(
+        sql`SELECT hunter_id, source_type, source_id FROM hunting_activities WHERE id = ${recordId} LIMIT 1`
+      )) as any[];
+      if (r?.[0]?.hunter_id != null) affectedHunterId = Number(r[0].hunter_id);
+      if (r?.[0]?.source_type === 'guide_declaration' && r?.[0]?.source_id) {
+        const d: any[] = (await db.execute(
+          sql`SELECT guide_id FROM declaration_especes WHERE id = ${Number(r[0].source_id)} LIMIT 1`
+        )) as any[];
+        if (d?.[0]?.guide_id != null) affectedGuideId = Number(d[0].guide_id);
+      }
+    } else {
+      const d: any[] = (await db.execute(
+        sql`SELECT hunter_id, guide_id FROM declaration_especes WHERE id = ${recordId} LIMIT 1`
+      )) as any[];
+      if (d?.[0]?.hunter_id != null) affectedHunterId = Number(d[0].hunter_id);
+      if (d?.[0]?.guide_id != null) affectedGuideId = Number(d[0].guide_id);
+    }
+
+    void emitCarnetUpdated((req as any).app, {
+      hunterId: affectedHunterId,
+      guideId: affectedGuideId,
+      action: 'approved',
+      activityId: recordId,
+    });
+
+    return res.json({
+      success: true,
+      message: 'Prélèvement validé officiellement : mise en attente IA levée.',
+    });
+  } catch (error: any) {
+    console.error('❌ [POST /hunting-activities/admin/prelevements/:recordSource/:id/approve-ai]', error);
+    return res.status(500).json({ message: 'Impossible de valider ce prélèvement.' });
   }
 });
 
@@ -1632,7 +1767,26 @@ router.get('/hunter/:hunterId', async (req, res) => {
     }));
 
     // Fusionner validées + en attente avec tri canonique et numérotation dense 1..N
-    const allActivities = assignDenseSequenceNumbers([...validatedActivities, ...pendingActivities]);
+    const combinedRaw = [...validatedActivities, ...pendingActivities];
+    const aiQuarantineMap = await loadAiAnalysesMapForRecords(
+      combinedRaw.map((a) => ({
+        recordSource: a.is_validated_activity ? 'activity' : 'declaration',
+        id: Number(a.id),
+      }))
+    );
+    const withAiQuarantine = combinedRaw.map((a) => {
+      const src = a.is_validated_activity ? 'activity' : 'declaration';
+      const ai = aiQuarantineMap.get(`${src}-${a.id}`);
+      if (ai?.isAiQuarantined) {
+        return {
+          ...a,
+          status: 'ai_pending',
+          is_validated_activity: false,
+        };
+      }
+      return a;
+    });
+    const allActivities = assignDenseSequenceNumbers(withAiQuarantine);
 
     const rawLimit = req.query.limit ? Number(req.query.limit) : null;
     const rawCursor = typeof req.query.cursor === 'string' ? req.query.cursor : null;

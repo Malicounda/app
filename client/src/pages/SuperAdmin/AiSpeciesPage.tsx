@@ -195,7 +195,7 @@ interface CorrectionLogItem {
 const DEFAULT_CONFIG_VALUES = {
   mode: 'bioclip_local' as AiMode,
   visionProvider: 'gemini' as VisionProvider,
-  visionModel: 'gemini-2.5-flash',
+  visionModel: 'gemini-2.5-flash-lite',
   visionBaseUrl: '',
   bioclipUrl: 'http://127.0.0.1:8091',
   autoAnalyzeOnSubmit: true,
@@ -205,7 +205,7 @@ const DEFAULT_CONFIG_VALUES = {
 };
 
 const DEFAULT_MODELS: Record<VisionProvider, string> = {
-  gemini: 'gemini-2.5-flash',
+  gemini: 'gemini-2.5-flash-lite',
   openai: 'gpt-4o-mini',
   openai_compatible: 'llama3.2-vision',
 };
@@ -221,12 +221,12 @@ const BUILTIN_MODEL_PRESETS: Array<CustomAiModelEntry & { builtin: true }> = [
     builtin: true,
   },
   {
-    id: 'builtin-gemini-flash',
-    name: 'Google Gemini 2.5 Flash',
+    id: 'builtin-gemini-flash-lite',
+    name: 'Google Gemini 2.5 Flash-Lite',
     engineType: 'gemini',
-    modelId: 'gemini-2.5-flash',
+    modelId: 'gemini-2.5-flash-lite',
     endpointUrl: 'https://generativelanguage.googleapis.com',
-    notes: 'API Vision rapide haute précision',
+    notes: 'API Vision Google recommandée pour les clés récentes',
     builtin: true,
   },
   {
@@ -302,7 +302,7 @@ export default function AiSpeciesPage() {
   const [enabled, setEnabled] = useState(false);
   const [mode, setMode] = useState<AiMode>('bioclip_local');
   const [visionProvider, setVisionProvider] = useState<VisionProvider>('gemini');
-  const [visionModel, setVisionModel] = useState('gemini-2.5-flash');
+  const [visionModel, setVisionModel] = useState('gemini-2.5-flash-lite');
   const [visionBaseUrl, setVisionBaseUrl] = useState('');
   const [visionApiKeyDraft, setVisionApiKeyDraft] = useState('');
   const [bioclipUrl, setBioclipUrl] = useState('http://127.0.0.1:8091');
@@ -2064,45 +2064,12 @@ export default function AiSpeciesPage() {
                       <span className="text-xs text-muted-foreground">Aucune photo initiale</span>
                     )}
                   </div>
-                  <div className="text-xs space-y-1.5">
-                    <div>
-                      <div className="font-semibold text-foreground">
-                        {previewLog.originalSpeciesName || 'Inconnue'}
-                      </div>
-                      <div className="italic text-muted-foreground">
-                        {previewLog.originalScientificName || '-'}
-                      </div>
+                  <div className="text-xs space-y-0.5">
+                    <div className="font-semibold text-foreground">
+                      {previewLog.originalSpeciesName || 'Inconnue'}
                     </div>
-
-                    <div className="pt-1.5 border-t border-slate-200/80 space-y-1">
-                      <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="text-muted-foreground">Correspondance IA avant correction</span>
-                        {previewLog.aiMatchStatus === 'no_animal' ? (
-                          <Badge className="bg-red-100 text-red-800 border border-red-200 text-[10px] px-1.5 py-0">
-                            Photo non conforme (0 %)
-                          </Badge>
-                        ) : previewLog.aiSuggestedSpeciesFr ? (
-                          <Badge className="bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] px-1.5 py-0 font-semibold">
-                            {previewLog.aiSuggestedSpeciesFr} - {previewLog.aiConfidencePct ?? 0} %
-                          </Badge>
-                        ) : (
-                          <span className="text-muted-foreground font-medium">Aucune analyse</span>
-                        )}
-                      </div>
-                      {previewLog.aiSuggestedSpeciesFr && previewLog.aiMatchStatus !== 'no_animal' && (
-                        <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
-                          <div
-                            className={`h-full rounded-full ${
-                              (previewLog.aiConfidencePct ?? 0) >= 80
-                                ? 'bg-emerald-600'
-                                : (previewLog.aiConfidencePct ?? 0) >= 60
-                                  ? 'bg-amber-500'
-                                  : 'bg-slate-500'
-                            }`}
-                            style={{ width: `${Math.max(4, Math.min(100, previewLog.aiConfidencePct ?? 0))}%` }}
-                          />
-                        </div>
-                      )}
+                    <div className="italic text-muted-foreground">
+                      {previewLog.originalScientificName || '-'}
                     </div>
                   </div>
                 </div>
@@ -2132,17 +2099,77 @@ export default function AiSpeciesPage() {
                       <span className="text-xs text-muted-foreground">Aucune photo finale</span>
                     )}
                   </div>
-                  <div className="text-xs space-y-0.5">
-                    <div className="font-semibold text-foreground flex items-center gap-1.5">
-                      <span>{previewLog.correctedSpeciesName || '-'}</span>
-                      {previewLog.appliedAiSuggestion && (
-                        <Badge variant="secondary" className="text-[10px]">
-                          Assistée IA
-                        </Badge>
-                      )}
+                  <div className="text-xs space-y-2">
+                    <div>
+                      <div className="font-semibold text-foreground flex items-center gap-1.5">
+                        <span>{previewLog.correctedSpeciesName || '-'}</span>
+                        {previewLog.appliedAiSuggestion && (
+                          <Badge variant="secondary" className="text-[10px]">
+                            Assistée IA
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="italic text-muted-foreground">
+                        {previewLog.correctedScientificName || '-'}
+                      </div>
                     </div>
-                    <div className="italic text-muted-foreground">
-                      {previewLog.correctedScientificName || '-'}
+
+                    {/* Barre de progression professionnelle de correspondance IA */}
+                    <div className="rounded-lg border border-emerald-200/80 bg-white/90 p-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-medium text-slate-600">Correspondance IA</span>
+                        {previewLog.aiMatchStatus === 'no_animal' ? (
+                          <Badge className="bg-red-100 text-red-800 border border-red-200 text-[10px] px-1.5 py-0">
+                            Photo non conforme (0 %)
+                          </Badge>
+                        ) : previewLog.aiSuggestedSpeciesFr ? (
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 tabular-nums">
+                            <span className="truncate max-w-[130px] text-slate-600 font-normal">
+                              {previewLog.aiSuggestedSpeciesFr}
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                (previewLog.aiConfidencePct ?? 0) >= 80
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : (previewLog.aiConfidencePct ?? 0) >= 60
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-slate-100 text-slate-700'
+                              }`}
+                            >
+                              {previewLog.aiConfidencePct ?? 0} %
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground font-medium">Aucune analyse</span>
+                        )}
+                      </div>
+                      {previewLog.aiSuggestedSpeciesFr && previewLog.aiMatchStatus !== 'no_animal' && (
+                        <div className="space-y-1">
+                          <div className="relative h-2.5 w-full rounded-full bg-slate-200/90 overflow-hidden shadow-inner">
+                            <div
+                              className={`h-full rounded-full transition-all duration-500 ${
+                                (previewLog.aiConfidencePct ?? 0) >= 80
+                                  ? 'bg-gradient-to-r from-emerald-500 to-emerald-600'
+                                  : (previewLog.aiConfidencePct ?? 0) >= 60
+                                    ? 'bg-gradient-to-r from-amber-400 to-amber-500'
+                                    : 'bg-gradient-to-r from-slate-400 to-slate-500'
+                              }`}
+                              style={{ width: `${Math.max(4, Math.min(100, previewLog.aiConfidencePct ?? 0))}%` }}
+                            />
+                          </div>
+                          <div className="flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
+                            <span>0 %</span>
+                            <span className="font-medium text-slate-500">
+                              {(previewLog.aiConfidencePct ?? 0) >= 80
+                                ? 'Confiance élevée'
+                                : (previewLog.aiConfidencePct ?? 0) >= 60
+                                  ? 'Confiance modérée'
+                                  : 'Confiance faible'}
+                            </span>
+                            <span>100 %</span>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                 </div>

@@ -21,7 +21,7 @@ import {
 } from '../../../../shared/carnetOfflineHelpers';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { format, isValid, parseISO } from 'date-fns';
-import { Camera, Eye, Feather, FileText, X, ZoomIn } from 'lucide-react';
+import { Camera, Eye, Feather, FileText, Hourglass, X, ZoomIn } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 
@@ -330,8 +330,10 @@ export default function HuntingActivities() {
 
   // Convertir les activités unifiées au format attendu par l'interface
   const activities: HuntingActivity[] = useMemo(() => consolidatedRawActivities.map((activity: any) => {
-    let calculatedType: 'validated' | 'pending' | 'rejected' | 'direct' = 'direct';
-    if (activity.is_validated_activity || activity.status === 'approved') {
+    let calculatedType: 'validated' | 'pending' | 'ai_pending' | 'rejected' | 'direct' = 'direct';
+    if (activity.status === 'ai_pending') {
+      calculatedType = 'ai_pending';
+    } else if (activity.is_validated_activity || activity.status === 'approved') {
       calculatedType = 'validated';
     } else if (activity.status === 'rejected') {
       calculatedType = 'rejected';
@@ -695,6 +697,14 @@ export default function HuntingActivities() {
                                           : undefined
                                       }
                                     />
+                                  ) : activity.type === 'ai_pending' ? (
+                                    <Badge
+                                      variant="outline"
+                                      className="bg-amber-100 text-amber-900 border-amber-300 inline-flex items-center gap-1"
+                                    >
+                                      <Hourglass className="h-3 w-3 text-amber-600 shrink-0" />
+                                      <span>Envoyé - En attente</span>
+                                    </Badge>
                                   ) : activity.type === 'validated' ? (
                                     <Badge className="bg-green-600 text-white border-green-700">
                                       ✓ Envoyé · Validée
@@ -704,8 +714,12 @@ export default function HuntingActivities() {
                                       ✗ Rejetée
                                     </Badge>
                                   ) : activity.type === 'pending' ? (
-                                    <Badge variant="outline" className="bg-emerald-50 text-emerald-800 border-emerald-300">
-                                      ✓ Envoyé (en attente validation)
+                                    <Badge
+                                      variant="outline"
+                                      className="bg-amber-50 text-amber-900 border-amber-300 inline-flex items-center gap-1"
+                                    >
+                                      <Hourglass className="h-3 w-3 text-amber-600 shrink-0" />
+                                      <span>Envoyé - En attente</span>
                                     </Badge>
                                   ) : (
                                     <Badge variant="outline" className="bg-emerald-50 text-emerald-800 border-emerald-300">

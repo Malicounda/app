@@ -108,6 +108,8 @@ export interface PrelevementAiAnalysisRecord {
   durationMs: number;
   errorMessage: string | null;
   analyzedAt: string;
+  quarantineCleared?: boolean;
+  isAiQuarantined?: boolean;
 }
 
 export interface PrelevementCorrectionLogInput {
@@ -382,6 +384,9 @@ export async function ensureAiSpeciesTables(): Promise<void> {
           CREATE INDEX IF NOT EXISTS idx_prelevement_correction_logs_record ON prelevement_correction_logs (record_source, record_id);
 
           ALTER TABLE ai_species_config ADD COLUMN IF NOT EXISTS custom_models_json JSONB NOT NULL DEFAULT '[]'::jsonb;
+          ALTER TABLE prelevement_ai_analyses ADD COLUMN IF NOT EXISTS quarantine_cleared BOOLEAN NOT NULL DEFAULT false;
+          ALTER TABLE prelevement_ai_analyses ADD COLUMN IF NOT EXISTS quarantine_cleared_at TIMESTAMPTZ;
+          ALTER TABLE prelevement_ai_analyses ADD COLUMN IF NOT EXISTS quarantine_cleared_by INTEGER;
           ALTER TABLE prelevement_correction_logs ADD COLUMN IF NOT EXISTS region VARCHAR(120);
           ALTER TABLE prelevement_correction_logs ADD COLUMN IF NOT EXISTS original_photo_data TEXT;
           ALTER TABLE prelevement_correction_logs ADD COLUMN IF NOT EXISTS original_photo_mime VARCHAR(80);
@@ -503,7 +508,7 @@ async function getInternalAiConfig(): Promise<InternalAiConfig> {
     visionProvider: (['gemini', 'openai', 'openai_compatible'].includes(String(r.vision_provider))
       ? String(r.vision_provider)
       : 'gemini') as AiVisionProvider,
-    visionModel: String(r.vision_model || 'gemini-2.5-flash'),
+    visionModel: String(r.vision_model || 'gemini-2.5-flash-lite'),
     visionBaseUrl: String(r.vision_base_url || ''),
     visionApiKey: decryptedKey,
     bioclipUrl: String(r.bioclip_url || 'http://127.0.0.1:8091').replace(/\/+$/, ''),
@@ -865,41 +870,59 @@ async function runVisionApiClassification(
   const timeout = setTimeout(() => controller.abort(), 30_000);
   try {
     if (cfg.visionProvider === 'gemini') {
-      const model = cfg.visionModel || 'gemini-2.5-flash';
+      const requestedModel = cfg.visionModel || 'gemini-2.5-flash-lite';
       const baseUrl = (cfg.visionBaseUrl || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
-      const url = `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey || '')}`;
-      let resp: globalThis.Response;
-      try {
-        resp = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  { text: prompt },
-                  { inline_data: { mime_type: safeMime, data: b64 } },
-                ],
+      const callGeminiModel = async (targetModel: string) => {
+        const url = `${baseUrl}/v1beta/models/${encodeURIComponent(targetModel)}:generateContent?key=${encodeURIComponent(apiKey || '')}`;
+        try {
+          return await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [
+                {
+                  parts: [
+                    { text: prompt },
+                    { inline_data: { mime_type: safeMime, data: b64 } },
+                  ],
+                },
+              ],
+              generationConfig: {
+                temperature: 0.1,
+                responseMimeType: 'application/json',
               },
-            ],
-            generationConfig: {
-              temperature: 0.1,
-              responseMimeType: 'application/json',
-            },
-          }),
-          signal: controller.signal,
-        });
-      } catch (err: any) {
-        throw new Error(formatFetchError(err, 'API Gemini Vision', baseUrl));
-      }
+            }),
+            signal: controller.signal,
+          });
+        } catch (err: any) {
+          throw new Error(formatFetchError(err, 'API Gemini Vision', baseUrl));
+        }
+      };
+
+      let activeModel = requestedModel;
+      let resp = await callGeminiModel(activeModel);
       if (!resp.ok) {
         const errTxt = await resp.text().catch(() => '');
-        throw new Error(`Gemini HTTP ${resp.status}: ${errTxt.slice(0, 220)}`);
+        // Si Google a retiré gemini-2.5-flash pour les nouvelles clés, basculer automatiquement sur gemini-2.5-flash-lite
+        if (
+          resp.status === 404 &&
+          activeModel !== 'gemini-2.5-flash-lite' &&
+          /no longer available|not found|gemini-2\.5-flash-lite/i.test(errTxt)
+        ) {
+          activeModel = 'gemini-2.5-flash-lite';
+          resp = await callGeminiModel(activeModel);
+          if (!resp.ok) {
+            const retryErr = await resp.text().catch(() => '');
+            throw new Error(`Gemini HTTP ${resp.status}: ${retryErr.slice(0, 220)}`);
+          }
+        } else {
+          throw new Error(`Gemini HTTP ${resp.status}: ${errTxt.slice(0, 220)}`);
+        }
       }
       const data: any = await resp.json();
       const text = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
       const parsed = extractJsonObjectFromText(text);
-      return normalizeRawJsonResult(parsed, 'gemini', model);
+      return normalizeRawJsonResult(parsed, 'gemini', activeModel);
     }
 
     // OpenAI ou fournisseur compatible OpenAI (OpenRouter, Groq, Ollama /v1/chat/completions)
@@ -1188,16 +1211,29 @@ export async function testAiSpeciesConnection(override?: {
       try {
         if (cfg.visionProvider === 'gemini') {
           const baseUrl = (cfg.visionBaseUrl || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
-          const model = cfg.visionModel || 'gemini-2.5-flash';
+          const model = cfg.visionModel || 'gemini-2.5-flash-lite';
+          // Tester un vrai appel minimal generateContent pour détecter un modèle retiré (404) au lieu d'un simple GET métadonnées
           const resp = await fetch(
-            `${baseUrl}/v1beta/models/${encodeURIComponent(model)}?key=${encodeURIComponent(cfg.visionApiKey || '')}`,
-            { signal: controller.signal }
+            `${baseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.visionApiKey || '')}`,
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{ parts: [{ text: 'ok' }] }],
+                generationConfig: { maxOutputTokens: 4 },
+              }),
+              signal: controller.signal,
+            }
           );
           if (resp.ok) {
             visionStatus = `OK (Gemini ${model})`;
           } else {
             const txt = await resp.text().catch(() => '');
-            visionStatus = `Erreur HTTP ${resp.status} ${txt.slice(0, 120)}`;
+            if (resp.status === 404 && /gemini-2\.5-flash-lite|no longer available/i.test(txt)) {
+              visionStatus = `Modèle ${model} retiré par Google : utilisez gemini-2.5-flash-lite`;
+            } else {
+              visionStatus = `Erreur HTTP ${resp.status} ${txt.slice(0, 140)}`;
+            }
           }
         } else {
           const baseUrl = (
@@ -1281,7 +1317,33 @@ function mapAnalysisDbRow(r: any): PrelevementAiAnalysisRecord {
     durationMs: Number(r.duration_ms || 0),
     errorMessage: r.error_message ?? null,
     analyzedAt: r.analyzed_at ? new Date(r.analyzed_at).toISOString() : new Date().toISOString(),
+    quarantineCleared: Boolean(r.quarantine_cleared),
+    isAiQuarantined:
+      r.status !== 'failed' &&
+      String(r.match_status || '') === 'no_animal' &&
+      !Boolean(r.quarantine_cleared),
   };
+}
+
+export async function clearPrelevementAiQuarantine(
+  recordSource: 'activity' | 'declaration',
+  recordId: number,
+  clearedByUserId?: number | null
+): Promise<boolean> {
+  await ensureAiSpeciesTables();
+  const res = await pg.query(
+    `
+      UPDATE prelevement_ai_analyses
+      SET
+        quarantine_cleared = true,
+        quarantine_cleared_at = NOW(),
+        quarantine_cleared_by = $3
+      WHERE record_source = $1 AND record_id = $2
+      RETURNING id
+    `,
+    [recordSource, recordId, clearedByUserId ?? null]
+  );
+  return Boolean(res.rows && res.rows.length > 0);
 }
 
 export async function analyzePrelevementById(
@@ -1361,6 +1423,9 @@ export async function analyzePrelevementById(
           reasoning_fr = EXCLUDED.reasoning_fr,
           duration_ms = EXCLUDED.duration_ms,
           error_message = NULL,
+          quarantine_cleared = false,
+          quarantine_cleared_at = NULL,
+          quarantine_cleared_by = NULL,
           triggered_by_user_id = EXCLUDED.triggered_by_user_id,
           analyzed_at = NOW()
         RETURNING *

@@ -56,6 +56,7 @@ import {
   ClipboardList,
   Download,
   Edit,
+  Eye,
   FileSpreadsheet,
   Hourglass,
   Loader2,
@@ -103,6 +104,8 @@ export interface PrelevementAiAnalysis {
   reasoningFr: string | null;
   errorMessage: string | null;
   analyzedAt: string;
+  quarantineCleared?: boolean;
+  isAiQuarantined?: boolean;
 }
 
 export interface PrelevementRecord {
@@ -133,7 +136,9 @@ export interface PrelevementRecord {
   departement?: string | null;
   commune?: string | null;
   arrondissement?: string | null;
+  localite?: string | null;
   status: string;
+  aiPendingReview?: boolean;
   reviewNotes?: string | null;
   reviewedAt?: string | null;
   declaredByRole: "guide" | "hunter";
@@ -226,6 +231,8 @@ export default function HuntersPrelevementsModal({
   });
   const [journalOpen, setJournalOpen] = useState(false);
   const [journalSearch, setJournalSearch] = useState("");
+  const [previewCorrectionLog, setPreviewCorrectionLog] = useState<any | null>(null);
+  const [locationDetailItem, setLocationDetailItem] = useState<PrelevementRecord | null>(null);
   const [verifyingKey, setVerifyingKey] = useState<string | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [savingPhotoOnly, setSavingPhotoOnly] = useState(false);
@@ -798,16 +805,34 @@ export default function HuntersPrelevementsModal({
   });
 
   const validateMutation = useMutation({
-    mutationFn: async ({ item, notes }: { item: PrelevementRecord; notes: string }) =>
-      apiRequest({
+    mutationFn: async ({ item, notes }: { item: PrelevementRecord; notes: string }) => {
+      const isAiOnlyApproval =
+        item.recordSource === "activity" ||
+        (item.status === "ai_pending" && item.recordSource !== "declaration");
+      if (isAiOnlyApproval) {
+        return apiRequest({
+          url: `/api/hunting-activities/admin/prelevements/${item.recordSource}/${item.id}/approve-ai`,
+          method: "POST",
+          data: { notes: notes.trim() || undefined },
+        });
+      }
+      const res = await apiRequest({
         url: `/api/hunting-activities/admin/prelevements/declaration/${item.id}/validate`,
         method: "POST",
         data: { notes: notes.trim() || undefined },
-      }),
+      });
+      if (item.aiPendingReview || item.status === "ai_pending") {
+        await apiRequest({
+          url: `/api/hunting-activities/admin/prelevements/declaration/${item.id}/approve-ai`,
+          method: "POST",
+        }).catch(() => {});
+      }
+      return res;
+    },
     onSuccess: (_data, variables) => {
       toast({
         title: "Prélèvement validé officiellement",
-        description: "La déclaration est désormais validée, ajoutée au carnet du chasseur et comptabilisée dans les KPI.",
+        description: "Le prélèvement est désormais validé sur le carnet du déclarant et accessible aux flux autorisés.",
       });
       const hId = variables.item.hunterId;
       setValidatingItem(null);
@@ -1236,9 +1261,37 @@ export default function HuntersPrelevementsModal({
                               const resolvedPhoto = row.photoUrl ? resolveApiUrl(row.photoUrl) : null;
                               const showThumb = Boolean(resolvedPhoto && !failedThumbKeys[rowKey]);
                               const isRejected = row.status === "rejected";
-                              const isPending = row.status === "pending";
-                              const canAgentValidate = row.recordSource === "declaration" && (isRejected || isPending);
+                              const isAiPending =
+                                row.status === "ai_pending" ||
+                                Boolean(row.aiPendingReview) ||
+                                Boolean(row.aiAnalysis?.isAiQuarantined);
+                              const isPending = row.status === "pending" || isAiPending;
+                              const canAgentValidate =
+                                isAiPending || (row.recordSource === "declaration" && (isRejected || isPending));
                               const canMessage = Boolean(row.hunterUserId || row.guideUserId);
+                              const optionalLocalite = (() => {
+                                if (row.localite && row.localite.trim()) return row.localite.trim();
+                                const rawLoc = String(row.location || "").trim();
+                                if (!rawLoc || /^gps\b/i.test(rawLoc) || /^-?\d+\.\d+\s*,\s*-?\d+\.\d+/.test(rawLoc)) {
+                                  return null;
+                                }
+                                return rawLoc;
+                              })();
+                              const primaryLocationLabel =
+                                row.region ||
+                                row.departement ||
+                                row.arrondissement ||
+                                row.commune ||
+                                optionalLocalite ||
+                                (row.isInAmodieeZone ? row.amodieeZoneName || "Zone amodiée" : "-");
+                              const hasExtraLocationInfo = Boolean(
+                                row.region ||
+                                  row.departement ||
+                                  row.arrondissement ||
+                                  row.commune ||
+                                  optionalLocalite ||
+                                  row.isInAmodieeZone
+                              );
                               return (
                                 <tr
                                   key={rowKey}
@@ -1339,15 +1392,37 @@ export default function HuntersPrelevementsModal({
                                     {formatDateFr(row.huntingDate)}
                                   </td>
                                   <td className="py-2 px-2 border-r border-slate-100 align-middle">
-                                    <div className="space-y-0.5 max-w-[175px]">
-                                      <div className="text-slate-800 truncate" title={row.location || ""}>
-                                        {row.location || [row.region, row.departement].filter(Boolean).join(" / ") || "-"}
-                                      </div>
-                                      {row.isInAmodieeZone && (
-                                        <span className="inline-flex items-center gap-1 rounded bg-purple-50 border border-purple-200 px-1.5 py-0.5 text-[10px] font-semibold text-purple-800">
+                                    <div className="flex items-center gap-1.5 max-w-[185px] min-w-0">
+                                      <span
+                                        className="text-slate-800 font-medium truncate flex-1 min-w-0"
+                                        title={[
+                                          row.region && `Région : ${row.region}`,
+                                          row.departement && `Département : ${row.departement}`,
+                                          row.arrondissement && `Arrondissement : ${row.arrondissement}`,
+                                          row.commune && `Commune : ${row.commune}`,
+                                          optionalLocalite && `Localité : ${optionalLocalite}`,
+                                          row.isInAmodieeZone && `Zone amodiée : ${row.amodieeZoneName || "Oui"}`,
+                                        ]
+                                          .filter(Boolean)
+                                          .join(" | ")}
+                                      >
+                                        {primaryLocationLabel}
+                                      </span>
+                                      {hasExtraLocationInfo && (
+                                        <button
+                                          type="button"
+                                          onClick={() => setLocationDetailItem(row)}
+                                          className={`inline-flex items-center gap-0.5 h-6 px-1.5 rounded-md border text-[10px] font-semibold shrink-0 transition-colors whitespace-nowrap ${
+                                            row.isInAmodieeZone
+                                              ? "border-purple-200 bg-purple-50 text-purple-800 hover:bg-purple-100"
+                                              : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-emerald-50 hover:border-emerald-300 hover:text-emerald-800"
+                                          }`}
+                                          title="Voir Région, Département, Arrondissement, Commune et Localité"
+                                          aria-label="Voir la localisation détaillée"
+                                        >
                                           <MapPin className="h-3 w-3 shrink-0" />
-                                          Zone amodiée : {row.amodieeZoneName || "Oui"}
-                                        </span>
+                                          <span>Détails</span>
+                                        </button>
                                       )}
                                     </div>
                                   </td>
@@ -1360,15 +1435,21 @@ export default function HuntersPrelevementsModal({
                                     <div className="inline-flex items-center gap-1.5">
                                       <Badge
                                         variant="outline"
-                                        className={`w-fit text-[10px] whitespace-nowrap ${
+                                        className={`w-fit text-[10px] whitespace-nowrap inline-flex items-center gap-1 ${
                                           isRejected
                                             ? "bg-red-100 text-red-800 border-red-300 font-semibold"
                                             : isPending
-                                            ? "bg-amber-50 text-amber-800 border-amber-200"
+                                            ? "bg-amber-100 text-amber-900 border-amber-300 font-semibold"
                                             : "bg-emerald-50 text-emerald-700 border-emerald-200"
                                         }`}
+                                        title={
+                                          isAiPending
+                                            ? "En attente temporaire suite au signalement IA (non exposé aux partenaires tant que non validé)"
+                                            : undefined
+                                        }
                                       >
-                                        {isRejected ? "Rejeté" : isPending ? "En attente" : "Validé"}
+                                        {isPending && <Hourglass className="h-3 w-3 text-amber-600 shrink-0" />}
+                                        <span>{isRejected ? "Rejeté" : isPending ? "En attente" : "Validé"}</span>
                                       </Badge>
                                       {(isRejected || Boolean(row.reviewNotes)) && (
                                         <button
@@ -2541,18 +2622,19 @@ export default function HuntersPrelevementsModal({
                   <th className="text-left px-2.5 py-2 font-semibold">Proposition IA</th>
                   <th className="text-left px-2.5 py-2 font-semibold">Correction retenue</th>
                   <th className="text-left px-2.5 py-2 font-semibold">Agent</th>
+                  <th className="text-right px-2.5 py-2 font-semibold">Aperçu</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
                 {correctionLogsLoading ? (
                   <tr>
-                    <td colSpan={6} className="px-3 py-8 text-center text-slate-500">
+                    <td colSpan={7} className="px-3 py-8 text-center text-slate-500">
                       Chargement du journal...
                     </td>
                   </tr>
                 ) : (correctionLogsData?.items || []).length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="px-3 py-8 text-center text-slate-500">
+                    <td colSpan={7} className="px-3 py-8 text-center text-slate-500">
                       Aucune correction enregistrée pour le moment.
                     </td>
                   </tr>
@@ -2580,7 +2662,11 @@ export default function HuntersPrelevementsModal({
                         </div>
                       </td>
                       <td className="px-2.5 py-2">
-                        {log.aiSuggestedSpeciesFr ? (
+                        {log.aiMatchStatus === "no_animal" ? (
+                          <Badge className="bg-red-100 text-red-800 border border-red-200 text-[10px]">
+                            Photo non conforme
+                          </Badge>
+                        ) : log.aiSuggestedSpeciesFr ? (
                           <>
                             <div className="font-medium text-emerald-800">
                               {log.aiSuggestedSpeciesFr} ({log.aiConfidencePct ?? 0} %)
@@ -2610,12 +2696,261 @@ export default function HuntersPrelevementsModal({
                         <div className="font-medium text-slate-800">{log.correctedByName || "-"}</div>
                         <div className="text-[10.5px] text-slate-500">{log.correctedByRole || "-"}</div>
                       </td>
+                      <td className="px-2.5 py-2 text-right">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon"
+                          onClick={() => setPreviewCorrectionLog(log)}
+                          className="h-7 w-7 border-emerald-200 text-emerald-700 hover:bg-emerald-50"
+                          title="Prévisualiser Avant / Après"
+                          aria-label="Prévisualiser Avant / Après"
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                        </Button>
+                      </td>
                     </tr>
                   ))
                 )}
               </tbody>
             </table>
           </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale Aperçu Avant / Après depuis le Journal explicite (Admin / Agent) */}
+      <Dialog open={Boolean(previewCorrectionLog)} onOpenChange={(o) => !o && setPreviewCorrectionLog(null)}>
+        <DialogContent className="w-[calc(100%-2rem)] sm:max-w-3xl max-h-[88vh] overflow-y-auto rounded-2xl p-5">
+          <DialogHeader>
+            <DialogTitle className="text-base">Aperçu Avant / Après de la correction</DialogTitle>
+            <DialogDescription className="text-xs">
+              {previewCorrectionLog?.hunterName || "-"} - Permis {previewCorrectionLog?.permitNumber || "-"} - Région :{" "}
+              {previewCorrectionLog?.region || "Non renseignée"}
+            </DialogDescription>
+          </DialogHeader>
+
+          {previewCorrectionLog && (
+            <div className="space-y-4 pt-1">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Badge variant="outline" className="bg-white text-slate-800 border-slate-300">
+                      Avant (Déclaré initialement)
+                    </Badge>
+                    <span className="text-[11px] text-slate-500">
+                      Qté {previewCorrectionLog.originalQuantity ?? 1}
+                    </span>
+                  </div>
+                  <div className="h-48 rounded-lg border border-slate-200 bg-white flex items-center justify-center overflow-hidden p-1.5">
+                    {previewCorrectionLog.beforePhotoUrl ? (
+                      <AuthenticatedImage
+                        src={resolveApiUrl(previewCorrectionLog.beforePhotoUrl)}
+                        alt={previewCorrectionLog.originalSpeciesName || "Photo avant"}
+                        loading="eager"
+                        className="max-h-full max-w-full w-auto h-auto object-contain rounded"
+                        fallback={<span className="text-xs text-slate-400">Aucune photo initiale</span>}
+                      />
+                    ) : (
+                      <span className="text-xs text-slate-400">Aucune photo initiale</span>
+                    )}
+                  </div>
+                  <div className="text-xs space-y-0.5">
+                    <div className="font-semibold text-slate-900">
+                      {previewCorrectionLog.originalSpeciesName || "Inconnue"}
+                    </div>
+                    <div className="italic text-slate-500">
+                      {previewCorrectionLog.originalScientificName || "-"}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <Badge className="bg-emerald-100 text-emerald-900 border border-emerald-300">
+                      Après (Correction retenue)
+                    </Badge>
+                    <span className="text-[11px] text-slate-500">
+                      {previewCorrectionLog.photoWasReplaced ? "Photo remplacée" : "Photo conservée"}
+                    </span>
+                  </div>
+                  <div className="h-48 rounded-lg border border-emerald-200 bg-white flex items-center justify-center overflow-hidden p-1.5">
+                    {previewCorrectionLog.afterPhotoUrl ? (
+                      <AuthenticatedImage
+                        src={resolveApiUrl(previewCorrectionLog.afterPhotoUrl)}
+                        alt={previewCorrectionLog.correctedSpeciesName || "Photo après"}
+                        loading="eager"
+                        className="max-h-full max-w-full w-auto h-auto object-contain rounded"
+                        fallback={<span className="text-xs text-slate-400">Aucune photo finale</span>}
+                      />
+                    ) : (
+                      <span className="text-xs text-slate-400">Aucune photo finale</span>
+                    )}
+                  </div>
+                  <div className="text-xs space-y-2">
+                    <div>
+                      <div className="font-semibold text-slate-900 flex items-center gap-1.5">
+                        <span>{previewCorrectionLog.correctedSpeciesName || "-"}</span>
+                        {previewCorrectionLog.appliedAiSuggestion && (
+                          <Badge variant="secondary" className="text-[10px]">
+                            Assistée IA
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="italic text-slate-500">
+                        {previewCorrectionLog.correctedScientificName || "-"}
+                      </div>
+                    </div>
+
+                    <div className="rounded-lg border border-emerald-200/80 bg-white/90 p-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px]">
+                        <span className="font-medium text-slate-600">Correspondance IA</span>
+                        {previewCorrectionLog.aiMatchStatus === "no_animal" ? (
+                          <Badge className="bg-red-100 text-red-800 border border-red-200 text-[10px] px-1.5 py-0">
+                            Photo non conforme (0 %)
+                          </Badge>
+                        ) : previewCorrectionLog.aiSuggestedSpeciesFr ? (
+                          <span className="inline-flex items-center gap-1.5 font-semibold text-slate-800 tabular-nums">
+                            <span className="truncate max-w-[130px] text-slate-600 font-normal">
+                              {previewCorrectionLog.aiSuggestedSpeciesFr}
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                (previewCorrectionLog.aiConfidencePct ?? 0) >= 80
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : (previewCorrectionLog.aiConfidencePct ?? 0) >= 60
+                                    ? "bg-amber-100 text-amber-800"
+                                    : "bg-slate-100 text-slate-700"
+                              }`}
+                            >
+                              {previewCorrectionLog.aiConfidencePct ?? 0} %
+                            </span>
+                          </span>
+                        ) : (
+                          <span className="text-slate-500 font-medium">Aucune analyse</span>
+                        )}
+                      </div>
+                      {previewCorrectionLog.aiSuggestedSpeciesFr &&
+                        previewCorrectionLog.aiMatchStatus !== "no_animal" && (
+                          <div className="space-y-1">
+                            <div className="relative h-2.5 w-full rounded-full bg-slate-200/90 overflow-hidden shadow-inner">
+                              <div
+                                className={`h-full rounded-full transition-all duration-500 ${
+                                  (previewCorrectionLog.aiConfidencePct ?? 0) >= 80
+                                    ? "bg-gradient-to-r from-emerald-500 to-emerald-600"
+                                    : (previewCorrectionLog.aiConfidencePct ?? 0) >= 60
+                                      ? "bg-gradient-to-r from-amber-400 to-amber-500"
+                                      : "bg-gradient-to-r from-slate-400 to-slate-500"
+                                }`}
+                                style={{
+                                  width: `${Math.max(4, Math.min(100, previewCorrectionLog.aiConfidencePct ?? 0))}%`,
+                                }}
+                              />
+                            </div>
+                            <div className="flex items-center justify-between text-[10px] text-slate-400 tabular-nums">
+                              <span>0 %</span>
+                              <span className="font-medium text-slate-500">
+                                {(previewCorrectionLog.aiConfidencePct ?? 0) >= 80
+                                  ? "Confiance élevée"
+                                  : (previewCorrectionLog.aiConfidencePct ?? 0) >= 60
+                                    ? "Confiance modérée"
+                                    : "Confiance faible"}
+                              </span>
+                              <span>100 %</span>
+                            </div>
+                          </div>
+                        )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button type="button" variant="secondary" onClick={() => setPreviewCorrectionLog(null)}>
+              Fermer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale Localisation administrative complète (Région, Département, Arrondissement, Commune, Localité, Zone amodiée) */}
+      <Dialog open={Boolean(locationDetailItem)} onOpenChange={(o) => !o && setLocationDetailItem(null)}>
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-md rounded-2xl p-5">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <MapPin className="h-4 w-4 text-emerald-700 shrink-0" />
+              <span>Localisation et Zone</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              {locationDetailItem?.speciesName} - {locationDetailItem?.hunterName} ({locationDetailItem?.permitNumber})
+            </DialogDescription>
+          </DialogHeader>
+
+          {locationDetailItem && (() => {
+            const rawLoc = String(locationDetailItem.location || "").trim();
+            const cleanOptionalLocalite =
+              locationDetailItem.localite?.trim() ||
+              (rawLoc && !/^gps\b/i.test(rawLoc) && !/^-?\d+\.\d+\s*,\s*-?\d+\.\d+/.test(rawLoc)
+                ? rawLoc
+                : null);
+            return (
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 divide-y divide-slate-200 text-xs">
+                <div className="px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="text-slate-500 font-medium">Région</span>
+                  <span className="font-semibold text-slate-900 text-right">
+                    {locationDetailItem.region || "-"}
+                  </span>
+                </div>
+                <div className="px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="text-slate-500 font-medium">Département</span>
+                  <span className="font-semibold text-slate-900 text-right">
+                    {locationDetailItem.departement || "-"}
+                  </span>
+                </div>
+                <div className="px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="text-slate-500 font-medium">Arrondissement</span>
+                  <span className="font-semibold text-slate-900 text-right">
+                    {locationDetailItem.arrondissement || "-"}
+                  </span>
+                </div>
+                <div className="px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="text-slate-500 font-medium">Commune</span>
+                  <span className="font-semibold text-slate-900 text-right">
+                    {locationDetailItem.commune || "-"}
+                  </span>
+                </div>
+                <div className="px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="text-slate-500 font-medium">Localité (optionnelle)</span>
+                  <span className="font-semibold text-slate-900 text-right">
+                    {cleanOptionalLocalite || "-"}
+                  </span>
+                </div>
+                {locationDetailItem.isInAmodieeZone && (
+                  <div className="px-3 py-2 flex items-center justify-between gap-2 bg-purple-50/70">
+                    <span className="text-purple-800 font-medium">Zone amodiée</span>
+                    <span className="font-semibold text-purple-900 text-right">
+                      {locationDetailItem.amodieeZoneName || "Oui"}
+                    </span>
+                  </div>
+                )}
+                <div className="px-3 py-2 flex items-center justify-between gap-2">
+                  <span className="text-slate-500 font-medium">Coordonnées GPS</span>
+                  <span className="font-mono text-slate-800 text-right">
+                    {locationDetailItem.lat != null && locationDetailItem.lon != null
+                      ? `${locationDetailItem.lat.toFixed(5)}, ${locationDetailItem.lon.toFixed(5)}`
+                      : "-"}
+                  </span>
+                </div>
+              </div>
+            );
+          })()}
+
+          <DialogFooter>
+            <Button type="button" variant="secondary" size="sm" onClick={() => setLocationDetailItem(null)}>
+              Fermer
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

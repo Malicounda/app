@@ -10,6 +10,7 @@ import {
   getCarnetActivityKey,
   parseCarnetTimestampMs,
 } from '../../shared/carnetOfflineHelpers.js';
+import { loadAiAnalysesMapForRecords } from '../lib/speciesAiService.js';
 
 const router = Router();
 router.use(isAuthenticated, checkDomain('CHASSE'));
@@ -335,7 +336,26 @@ async function loadHunterActivitiesRaw(hunterId: number, since?: Date | null): P
     is_guide_declaration: String(row.source_type) === 'guide_declaration',
   }));
 
-  return [...validated, ...pending];
+  const combined = [...validated, ...pending];
+  const aiMap = await loadAiAnalysesMapForRecords(
+    combined.map((item) => ({
+      recordSource: item.is_validated_activity ? 'activity' : 'declaration',
+      id: Number(item.id),
+    }))
+  );
+
+  return combined.map((item) => {
+    const src = item.is_validated_activity ? 'activity' : 'declaration';
+    const ai = aiMap.get(`${src}-${item.id}`);
+    if (ai?.isAiQuarantined) {
+      return {
+        ...item,
+        status: 'ai_pending',
+        is_validated_activity: false,
+      };
+    }
+    return item;
+  });
 }
 
 async function loadGuideActivitiesRaw(guideId: number, userId: number, since?: Date | null): Promise<any[]> {
@@ -366,6 +386,7 @@ async function loadGuideActivitiesRaw(guideId: number, userId: number, since?: D
         COALESCE(de.photo_mime, ha.photo_mime) AS photo_mime,
         COALESCE(de.photo_name, ha.photo_name) AS photo_name,
         LEFT(md5(COALESCE(de.photo_name, ha.photo_name, '') || '|' || COALESCE(octet_length(COALESCE(de.photo_data, ha.photo_data))::text, '0') || '|' || COALESCE(de.nom_espece, ha.species_name, '') || '|' || COALESCE(de.created_at::text, '')), 10) AS photo_version,
+        ha.id AS linked_activity_id,
         ha.activity_number AS activity_number,
         COALESCE(NULLIF(TRIM(de.region), ''), NULLIF(TRIM(ha.region), '')) AS region_name,
         COALESCE(NULLIF(TRIM(de.departement), ''), NULLIF(TRIM(ha.departement), '')) AS departement_name,
@@ -396,7 +417,7 @@ async function loadGuideActivitiesRaw(guideId: number, userId: number, since?: D
     `)
   );
 
-  return rows.map((row: any) => {
+  const mapped = rows.map((row: any) => {
     const statusNorm = String(row.status || 'pending').toLowerCase();
     const isValidated = statusNorm === 'approved' || Boolean(row.activity_number);
     return {
@@ -430,7 +451,30 @@ async function loadGuideActivitiesRaw(guideId: number, userId: number, since?: D
       is_validated_activity: isValidated,
       is_guide_declaration: true,
       review_notes: row.review_notes || null,
+      _linkedActivityId: row.linked_activity_id != null ? Number(row.linked_activity_id) : null,
     };
+  });
+
+  const aiRefs: Array<{ recordSource: 'activity' | 'declaration'; id: number }> = [];
+  for (const item of mapped) {
+    aiRefs.push({ recordSource: 'declaration', id: Number(item.id) });
+    if (item._linkedActivityId) {
+      aiRefs.push({ recordSource: 'activity', id: item._linkedActivityId });
+    }
+  }
+  const aiMap = await loadAiAnalysesMapForRecords(aiRefs);
+
+  return mapped.map(({ _linkedActivityId, ...item }) => {
+    const aiDecl = aiMap.get(`declaration-${item.id}`);
+    const aiAct = _linkedActivityId ? aiMap.get(`activity-${_linkedActivityId}`) : null;
+    if (aiDecl?.isAiQuarantined || aiAct?.isAiQuarantined) {
+      return {
+        ...item,
+        status: 'ai_pending',
+        is_validated_activity: false,
+      };
+    }
+    return item;
   });
 }
 
