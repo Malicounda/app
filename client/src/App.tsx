@@ -130,6 +130,7 @@ const SousSecteurDashboard = lazy(() => import("@/pages/sous-secteur/SousSecteur
 const AffectationsPage = lazy(() => import("@/pages/SuperAdmin/AffectationsPage"));
 const SuperAdminAgentsPage = lazy(() => import("@/pages/SuperAdmin/AgentsPage"));
 const AiSpeciesPage = lazy(() => import("@/pages/SuperAdmin/AiSpeciesPage"));
+const OtaChannelsPage = lazy(() => import("@/pages/SuperAdmin/OtaChannelsPage"));
 const DomainesPage = lazy(() => import("@/pages/SuperAdmin/DomainesPage"));
 const RolesMetierPage = lazy(() => import("@/pages/SuperAdmin/RolesMetierPage"));
 const ThemePage = lazy(() => import("@/pages/SuperAdmin/ThemePage"));
@@ -990,6 +991,13 @@ function Router() {
             </ProtectedRoute>
           </ChasseRoute>
         </Route>
+        <Route path="/superadmin/mises-a-jour">
+          <ChasseRoute>
+            <ProtectedRoute adminOnly superAdminOnly>
+              <OtaChannelsPage />
+            </ProtectedRoute>
+          </ChasseRoute>
+        </Route>
         <Route path="/superadmin/api-center">
           <ChasseRoute>
             <ProtectedRoute adminOnly superAdminOnly>
@@ -1513,6 +1521,7 @@ function AppContent() {
       import("@/pages/SuperAdmin/RolesMetierPage").catch(() => {});
       import("@/pages/SuperAdmin/ThemePage").catch(() => {});
       import("@/pages/SuperAdmin/ApkHistoryPage").catch(() => {});
+      import("@/pages/SuperAdmin/OtaChannelsPage").catch(() => {});
       import("@/pages/SuperAdmin/DatabaseExplorerPage").catch(() => {});
       import("@/pages/SuperAdmin/MessagesPage").catch(() => {});
       import("@/pages/ConfigSysteme/Accounts").catch(() => {});

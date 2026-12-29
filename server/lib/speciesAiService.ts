@@ -126,6 +126,7 @@ export interface PrelevementCorrectionLogInput {
   originalPhotoMime?: string | null;
   correctedPhotoData?: string | null;
   correctedPhotoMime?: string | null;
+  originalAiFlagStatus?: string | null;
   originalSpeciesName?: string | null;
   originalScientificName?: string | null;
   originalQuantity?: number | null;
@@ -392,6 +393,26 @@ export async function ensureAiSpeciesTables(): Promise<void> {
           ALTER TABLE prelevement_correction_logs ADD COLUMN IF NOT EXISTS original_photo_mime VARCHAR(80);
           ALTER TABLE prelevement_correction_logs ADD COLUMN IF NOT EXISTS corrected_photo_data TEXT;
           ALTER TABLE prelevement_correction_logs ADD COLUMN IF NOT EXISTS corrected_photo_mime VARCHAR(80);
+          ALTER TABLE prelevement_correction_logs ADD COLUMN IF NOT EXISTS original_ai_flag_status VARCHAR(32);
+
+          -- Colonnes immuables de traçabilité photo d'origine (préserve la photo signalée même après remplacement via sablier ou édition)
+          ALTER TABLE hunting_activities ADD COLUMN IF NOT EXISTS initial_photo_data TEXT;
+          ALTER TABLE hunting_activities ADD COLUMN IF NOT EXISTS initial_photo_mime VARCHAR(80);
+          ALTER TABLE hunting_activities ADD COLUMN IF NOT EXISTS initial_photo_name VARCHAR(255);
+          ALTER TABLE hunting_activities ADD COLUMN IF NOT EXISTS initial_photo_flag_status VARCHAR(32);
+          ALTER TABLE hunting_activities ADD COLUMN IF NOT EXISTS initial_photo_archived_at TIMESTAMPTZ;
+          ALTER TABLE hunting_activities ADD COLUMN IF NOT EXISTS pending_photo_prev_data TEXT;
+          ALTER TABLE hunting_activities ADD COLUMN IF NOT EXISTS pending_photo_prev_mime VARCHAR(80);
+          ALTER TABLE hunting_activities ADD COLUMN IF NOT EXISTS pending_photo_replaced BOOLEAN NOT NULL DEFAULT false;
+
+          ALTER TABLE declaration_especes ADD COLUMN IF NOT EXISTS initial_photo_data TEXT;
+          ALTER TABLE declaration_especes ADD COLUMN IF NOT EXISTS initial_photo_mime VARCHAR(80);
+          ALTER TABLE declaration_especes ADD COLUMN IF NOT EXISTS initial_photo_name VARCHAR(255);
+          ALTER TABLE declaration_especes ADD COLUMN IF NOT EXISTS initial_photo_flag_status VARCHAR(32);
+          ALTER TABLE declaration_especes ADD COLUMN IF NOT EXISTS initial_photo_archived_at TIMESTAMPTZ;
+          ALTER TABLE declaration_especes ADD COLUMN IF NOT EXISTS pending_photo_prev_data TEXT;
+          ALTER TABLE declaration_especes ADD COLUMN IF NOT EXISTS pending_photo_prev_mime VARCHAR(80);
+          ALTER TABLE declaration_especes ADD COLUMN IF NOT EXISTS pending_photo_replaced BOOLEAN NOT NULL DEFAULT false;
         END $$;
       `);
       aiTablesReady = true;
@@ -1590,7 +1611,7 @@ export async function recordPrelevementCorrectionLog(
         INSERT INTO prelevement_correction_logs (
           record_source, record_id, hunter_id, hunter_name, guide_id, guide_name,
           permit_number, region, photo_name,
-          original_photo_data, original_photo_mime, corrected_photo_data, corrected_photo_mime,
+          original_photo_data, original_photo_mime, corrected_photo_data, corrected_photo_mime, original_ai_flag_status,
           original_species_name, original_scientific_name, original_quantity, original_sex, original_hunting_date,
           corrected_species_name, corrected_scientific_name, corrected_quantity, corrected_sex, corrected_hunting_date,
           ai_suggested_species_fr, ai_suggested_scientific_name, ai_confidence_pct, ai_match_status,
@@ -1599,12 +1620,12 @@ export async function recordPrelevementCorrectionLog(
         ) VALUES (
           $1, $2, $3, $4, $5, $6,
           $7, $8, $9,
-          $10, $11, $12, $13,
-          $14, $15, $16, $17, $18,
-          $19, $20, $21, $22, $23,
-          $24, $25, $26, $27,
-          $28, $29,
-          $30, $31, $32
+          $10, $11, $12, $13, $14,
+          $15, $16, $17, $18, $19,
+          $20, $21, $22, $23, $24,
+          $25, $26, $27, $28,
+          $29, $30,
+          $31, $32, $33
         )
         RETURNING id
       `,
@@ -1622,6 +1643,7 @@ export async function recordPrelevementCorrectionLog(
         input.originalPhotoMime ?? null,
         input.correctedPhotoData ?? null,
         input.correctedPhotoMime ?? null,
+        input.originalAiFlagStatus ?? null,
         input.originalSpeciesName ?? null,
         input.originalScientificName ?? null,
         input.originalQuantity ?? null,
@@ -1716,9 +1738,14 @@ export async function listPrelevementCorrectionLogs(filters?: {
         COALESCE(l.ai_suggested_scientific_name, pa.primary_scientific_name) AS resolved_ai_sci,
         COALESCE(l.ai_confidence_pct, pa.confidence_pct) AS resolved_ai_conf,
         COALESCE(l.ai_match_status, pa.match_status) AS resolved_ai_status,
-        (l.original_photo_data IS NOT NULL OR ha.photo_data IS NOT NULL OR de.photo_data IS NOT NULL) AS has_before_photo,
-        (l.corrected_photo_data IS NOT NULL OR ha.photo_data IS NOT NULL OR de.photo_data IS NOT NULL) AS has_after_photo,
-        (l.original_photo_data IS NOT NULL AND l.corrected_photo_data IS NOT NULL AND l.original_photo_data <> l.corrected_photo_data) AS photo_was_replaced
+        COALESCE(l.original_ai_flag_status, ha.initial_photo_flag_status, de.initial_photo_flag_status) AS resolved_original_flag_status,
+        (COALESCE(l.original_photo_data, ha.initial_photo_data, de.initial_photo_data, ha.photo_data, de.photo_data) IS NOT NULL) AS has_before_photo,
+        (COALESCE(l.corrected_photo_data, ha.photo_data, de.photo_data) IS NOT NULL) AS has_after_photo,
+        (
+          COALESCE(l.original_photo_data, ha.initial_photo_data, de.initial_photo_data) IS NOT NULL
+          AND COALESCE(l.corrected_photo_data, ha.photo_data, de.photo_data) IS NOT NULL
+          AND COALESCE(l.original_photo_data, ha.initial_photo_data, de.initial_photo_data) <> COALESCE(l.corrected_photo_data, ha.photo_data, de.photo_data)
+        ) AS photo_was_replaced
       FROM prelevement_correction_logs l
       LEFT JOIN hunting_activities ha ON l.record_source = 'activity' AND ha.id = l.record_id
       LEFT JOIN declaration_especes de ON l.record_source = 'declaration' AND de.id = l.record_id
@@ -1744,6 +1771,7 @@ export async function listPrelevementCorrectionLogs(filters?: {
     hasBeforePhoto: Boolean(r.has_before_photo),
     hasAfterPhoto: Boolean(r.has_after_photo),
     photoWasReplaced: Boolean(r.photo_was_replaced),
+    originalAiFlagStatus: r.resolved_original_flag_status || null,
     beforePhotoUrl: `/api/superadmin/ai-species/correction-logs/${Number(r.id)}/photo/before`,
     afterPhotoUrl: `/api/superadmin/ai-species/correction-logs/${Number(r.id)}/photo/after`,
     originalSpeciesName: r.original_species_name || null,
@@ -1781,6 +1809,8 @@ export async function getCorrectionLogPhotoBinary(
         l.original_species_name, l.corrected_species_name,
         l.original_photo_data, l.original_photo_mime,
         l.corrected_photo_data, l.corrected_photo_mime,
+        ha.initial_photo_data AS ha_initial_photo_data, ha.initial_photo_mime AS ha_initial_photo_mime,
+        de.initial_photo_data AS de_initial_photo_data, de.initial_photo_mime AS de_initial_photo_mime,
         ha.photo_data AS ha_photo_data, ha.photo_mime AS ha_photo_mime,
         de.photo_data AS de_photo_data, de.photo_mime AS de_photo_mime
       FROM prelevement_correction_logs l
@@ -1796,14 +1826,16 @@ export async function getCorrectionLogPhotoBinary(
 
   const liveData = r.record_source === 'declaration' ? r.de_photo_data : r.ha_photo_data;
   const liveMime = r.record_source === 'declaration' ? r.de_photo_mime : r.ha_photo_mime;
+  const archivedInitialData = r.record_source === 'declaration' ? r.de_initial_photo_data : r.ha_initial_photo_data;
+  const archivedInitialMime = r.record_source === 'declaration' ? r.de_initial_photo_mime : r.ha_initial_photo_mime;
 
   const chosenData =
     side === 'before'
-      ? r.original_photo_data || liveData
+      ? r.original_photo_data || archivedInitialData || liveData
       : r.corrected_photo_data || liveData;
   const chosenMime =
     side === 'before'
-      ? r.original_photo_mime || liveMime || 'image/webp'
+      ? r.original_photo_mime || archivedInitialMime || liveMime || 'image/webp'
       : r.corrected_photo_mime || liveMime || 'image/webp';
 
   if (chosenData) {

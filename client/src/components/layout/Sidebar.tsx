@@ -35,7 +35,7 @@ import { useNavMenuPolicy } from '@/hooks/useNavMenuPolicy';
 import { cn } from '@/lib/utils';
 import { getUserSubType, isUserSuperAdmin } from '@/utils/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { FileText, Activity, Server, Database, Archive, SlidersHorizontal, Globe, MonitorSmartphone, Sparkles } from 'lucide-react';
+import { FileText, Activity, Server, Database, Archive, SlidersHorizontal, Globe, MonitorSmartphone, Sparkles, Rocket } from 'lucide-react';
 import { useAppearanceStore } from '@/stores/useAppearanceStore';
 import { resolvePageIconForPath, usePageIcons } from '@/lib/domainIcons';
 import { Children, cloneElement, isValidElement, type ComponentProps, type ReactElement, useCallback, useEffect, useState } from 'react';
@@ -755,6 +755,19 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
                     <Sparkles className="h-5 w-5 text-amber-400" />
                     <div className="mt-1 text-[10px] leading-tight text-slate-300 font-medium">IA Espèces</div>
                   </Link>
+                  <Link
+                    href="/superadmin/mises-a-jour"
+                    onClick={handleLinkClick}
+                    className={cn(
+                      "rounded-md border p-2 flex flex-col items-center justify-center text-center transition-colors",
+                      location === '/superadmin/mises-a-jour'
+                        ? "border-emerald-500/70 bg-emerald-950/60"
+                        : "border-[#3d4947] bg-[#222a3d] hover:bg-[#2d3449]"
+                    )}
+                  >
+                    <Rocket className="h-5 w-5 text-sky-400" />
+                    <div className="mt-1 text-[10px] leading-tight text-slate-300 font-medium">Mises à jour</div>
+                  </Link>
                 </div>
               </div>
             )}
@@ -781,6 +794,17 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
                     <Sparkles className={cn('text-amber-400', iconSize)} />
                   </span>
                   <span className={labelCls}>IA Espèces</span>
+                </Link>
+                <Link
+                  href="/superadmin/mises-a-jour"
+                  onClick={handleLinkClick}
+                  className={location === '/superadmin/mises-a-jour' ? activeLinkStyle : linkStyle}
+                  title="Mises à jour par canal"
+                >
+                  <span className={iconWrapCls}>
+                    <Rocket className={cn('text-sky-400', iconSize)} />
+                  </span>
+                  <span className={labelCls}>Mises à jour</span>
                 </Link>
               </>
             )}

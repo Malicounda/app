@@ -21,6 +21,7 @@ import {
   analyzePhotoBufferWithAi,
   analyzePrelevementById,
   clearPrelevementAiQuarantine,
+  ensureAiSpeciesTables,
   enqueuePrelevementAiAnalysis,
   getAiSpeciesConfigPublic,
   getCorrectionLogPhotoBinary,
@@ -949,6 +950,7 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
       originalPhotoMime: string | null;
       correctedPhotoData: string | null;
       correctedPhotoMime: string | null;
+      originalAiFlagStatus: string | null;
       originalSpeciesName: string | null;
       originalScientificName: string | null;
       originalQuantity: number | null;
@@ -961,9 +963,27 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
       correctedHuntingDate: string | null;
     } | null = null;
 
+    await ensureAiSpeciesTables();
+
+    const isPhotoOnlyUpdate = Boolean(req.body?.photoOnly) && Boolean(uploadedStoredPhotoData);
+
+    // Capturer le verdict IA actuel AVANT toute suppression d'analyse obsolète
+    let currentAiMatchStatus: string | null = null;
+    try {
+      const aiCheckRows: any[] = (await db.execute(sql`
+        SELECT match_status FROM prelevement_ai_analyses
+        WHERE record_source = ${recordSource} AND record_id = ${recordId}
+        LIMIT 1
+      `)) as any[];
+      currentAiMatchStatus = aiCheckRows?.[0]?.match_status ? String(aiCheckRows[0].match_status) : null;
+    } catch {}
+
     if (recordSource === 'activity') {
       const existingRows: any[] = (await db.execute(sql`
-        SELECT id, hunter_id, permit_number, photo_data, photo_mime, photo_name, source_type, source_id, species_id, species_name, scientific_name,
+        SELECT id, hunter_id, permit_number, photo_data, photo_mime, photo_name,
+               initial_photo_data, initial_photo_mime, initial_photo_name, initial_photo_flag_status,
+               pending_photo_prev_data, pending_photo_prev_mime, pending_photo_replaced,
+               source_type, source_id, species_id, species_name, scientific_name,
                sex, quantity, lat, lon, location, hunting_date, region, departement, commune, arrondissement
         FROM hunting_activities
         WHERE id = ${recordId}
@@ -974,6 +994,23 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
         return res.status(404).json({ message: 'Prélèvement introuvable.' });
       }
       affectedHunterId = existing.hunter_id != null ? Number(existing.hunter_id) : null;
+
+      // Préservation immuable (write-once) de la toute première photo déclarée/signalée
+      const shouldArchiveInitial = Boolean(uploadedStoredPhotoData) && !existing.initial_photo_data && Boolean(existing.photo_data);
+      const nextInitialPhotoData = shouldArchiveInitial ? existing.photo_data : (existing.initial_photo_data || null);
+      const nextInitialPhotoMime = shouldArchiveInitial ? existing.photo_mime : (existing.initial_photo_mime || null);
+      const nextInitialPhotoName = shouldArchiveInitial ? existing.photo_name : (existing.initial_photo_name || null);
+      const nextInitialFlagStatus = shouldArchiveInitial
+        ? (currentAiMatchStatus || null)
+        : (existing.initial_photo_flag_status || null);
+
+      const nextPendingReplaced = isPhotoOnlyUpdate ? true : false;
+      const nextPendingPrevData = isPhotoOnlyUpdate
+        ? (existing.pending_photo_prev_data || existing.photo_data || null)
+        : null;
+      const nextPendingPrevMime = isPhotoOnlyUpdate
+        ? (existing.pending_photo_prev_mime || existing.photo_mime || null)
+        : null;
 
       const nextSpeciesId = speciesId !== undefined ? (speciesId ? Number(speciesId) || existing.species_id : existing.species_id) : existing.species_id;
       const nextSpeciesName = cleanSpeciesName ?? existing.species_name;
@@ -1005,6 +1042,17 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
           departement = ${nextDept},
           commune = ${nextCommune},
           arrondissement = ${nextArr},
+          initial_photo_data = COALESCE(initial_photo_data, ${nextInitialPhotoData}),
+          initial_photo_mime = COALESCE(initial_photo_mime, ${nextInitialPhotoMime}),
+          initial_photo_name = COALESCE(initial_photo_name, ${nextInitialPhotoName}),
+          initial_photo_flag_status = COALESCE(initial_photo_flag_status, ${nextInitialFlagStatus}),
+          initial_photo_archived_at = CASE
+            WHEN initial_photo_archived_at IS NULL AND ${nextInitialPhotoData}::text IS NOT NULL THEN NOW()
+            ELSE initial_photo_archived_at
+          END,
+          pending_photo_replaced = ${nextPendingReplaced},
+          pending_photo_prev_data = ${nextPendingPrevData},
+          pending_photo_prev_mime = ${nextPendingPrevMime},
           photo_data = COALESCE(${uploadedStoredPhotoData ?? null}, photo_data),
           photo_mime = COALESCE(${uploadedPhotoMime ?? null}, photo_mime),
           photo_name = COALESCE(${uploadedPhotoName ?? null}, photo_name)
@@ -1027,6 +1075,17 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
             departement = ${nextDept},
             commune = ${nextCommune},
             arrondissement = ${nextArr},
+            initial_photo_data = COALESCE(initial_photo_data, ${nextInitialPhotoData}),
+            initial_photo_mime = COALESCE(initial_photo_mime, ${nextInitialPhotoMime}),
+            initial_photo_name = COALESCE(initial_photo_name, ${nextInitialPhotoName}),
+            initial_photo_flag_status = COALESCE(initial_photo_flag_status, ${nextInitialFlagStatus}),
+            initial_photo_archived_at = CASE
+              WHEN initial_photo_archived_at IS NULL AND ${nextInitialPhotoData}::text IS NOT NULL THEN NOW()
+              ELSE initial_photo_archived_at
+            END,
+            pending_photo_replaced = ${nextPendingReplaced},
+            pending_photo_prev_data = ${nextPendingPrevData},
+            pending_photo_prev_mime = ${nextPendingPrevMime},
             photo_data = COALESCE(${uploadedStoredPhotoData ?? null}, photo_data),
             photo_mime = COALESCE(${uploadedPhotoMime ?? null}, photo_mime),
             photo_name = COALESCE(${uploadedPhotoName ?? null}, photo_name)
@@ -1037,14 +1096,27 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
           affectedGuideId = Number(declRows[0].guide_id);
         }
       }
+
+      const resolvedBeforePhotoData =
+        nextInitialPhotoData ||
+        (existing.pending_photo_replaced ? existing.pending_photo_prev_data : null) ||
+        existing.photo_data ||
+        null;
+      const resolvedBeforePhotoMime =
+        nextInitialPhotoMime ||
+        (existing.pending_photo_replaced ? existing.pending_photo_prev_mime : null) ||
+        existing.photo_mime ||
+        null;
+
       correctionAuditPayload = {
         permitNumber: existing.permit_number || null,
         region: nextRegion || existing.region || null,
         photoName: uploadedPhotoName || existing.photo_name || null,
-        originalPhotoData: existing.photo_data || null,
-        originalPhotoMime: existing.photo_mime || null,
+        originalPhotoData: resolvedBeforePhotoData,
+        originalPhotoMime: resolvedBeforePhotoMime,
         correctedPhotoData: uploadedStoredPhotoData || existing.photo_data || null,
         correctedPhotoMime: uploadedPhotoMime || existing.photo_mime || null,
+        originalAiFlagStatus: nextInitialFlagStatus || currentAiMatchStatus || null,
         originalSpeciesName: existing.species_name || null,
         originalScientificName: existing.scientific_name || null,
         originalQuantity: existing.quantity != null ? Number(existing.quantity) : null,
@@ -1058,7 +1130,10 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
       };
     } else {
       const existingRows: any[] = (await db.execute(sql`
-        SELECT id, hunter_id, guide_id, permit_number, photo_data, photo_mime, photo_name, espece_id, nom_espece, nom_scientifique,
+        SELECT id, hunter_id, guide_id, permit_number, photo_data, photo_mime, photo_name,
+               initial_photo_data, initial_photo_mime, initial_photo_name, initial_photo_flag_status,
+               pending_photo_prev_data, pending_photo_prev_mime, pending_photo_replaced,
+               espece_id, nom_espece, nom_scientifique,
                sexe, quantity, lat, lon, location, created_at, region, departement, commune, arrondissement
         FROM declaration_especes
         WHERE id = ${recordId}
@@ -1070,6 +1145,23 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
       }
       affectedHunterId = existing.hunter_id != null ? Number(existing.hunter_id) : null;
       affectedGuideId = existing.guide_id != null ? Number(existing.guide_id) : null;
+
+      // Préservation immuable (write-once) de la toute première photo déclarée/signalée
+      const shouldArchiveInitial = Boolean(uploadedStoredPhotoData) && !existing.initial_photo_data && Boolean(existing.photo_data);
+      const nextInitialPhotoData = shouldArchiveInitial ? existing.photo_data : (existing.initial_photo_data || null);
+      const nextInitialPhotoMime = shouldArchiveInitial ? existing.photo_mime : (existing.initial_photo_mime || null);
+      const nextInitialPhotoName = shouldArchiveInitial ? existing.photo_name : (existing.initial_photo_name || null);
+      const nextInitialFlagStatus = shouldArchiveInitial
+        ? (currentAiMatchStatus || null)
+        : (existing.initial_photo_flag_status || null);
+
+      const nextPendingReplaced = isPhotoOnlyUpdate ? true : false;
+      const nextPendingPrevData = isPhotoOnlyUpdate
+        ? (existing.pending_photo_prev_data || existing.photo_data || null)
+        : null;
+      const nextPendingPrevMime = isPhotoOnlyUpdate
+        ? (existing.pending_photo_prev_mime || existing.photo_mime || null)
+        : null;
 
       const nextSpeciesId = speciesId !== undefined ? (speciesId ? Number(speciesId) || existing.espece_id : existing.espece_id) : existing.espece_id;
       const nextSpeciesName = cleanSpeciesName ?? existing.nom_espece;
@@ -1105,6 +1197,17 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
           departement = ${nextDept},
           commune = ${nextCommune},
           arrondissement = ${nextArr},
+          initial_photo_data = COALESCE(initial_photo_data, ${nextInitialPhotoData}),
+          initial_photo_mime = COALESCE(initial_photo_mime, ${nextInitialPhotoMime}),
+          initial_photo_name = COALESCE(initial_photo_name, ${nextInitialPhotoName}),
+          initial_photo_flag_status = COALESCE(initial_photo_flag_status, ${nextInitialFlagStatus}),
+          initial_photo_archived_at = CASE
+            WHEN initial_photo_archived_at IS NULL AND ${nextInitialPhotoData}::text IS NOT NULL THEN NOW()
+            ELSE initial_photo_archived_at
+          END,
+          pending_photo_replaced = ${nextPendingReplaced},
+          pending_photo_prev_data = ${nextPendingPrevData},
+          pending_photo_prev_mime = ${nextPendingPrevMime},
           photo_data = COALESCE(${uploadedStoredPhotoData ?? null}, photo_data),
           photo_mime = COALESCE(${uploadedPhotoMime ?? null}, photo_mime),
           photo_name = COALESCE(${uploadedPhotoName ?? null}, photo_name),
@@ -1151,20 +1254,43 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
           departement = ${nextDept},
           commune = ${nextCommune},
           arrondissement = ${nextArr},
+          initial_photo_data = COALESCE(initial_photo_data, ${nextInitialPhotoData}),
+          initial_photo_mime = COALESCE(initial_photo_mime, ${nextInitialPhotoMime}),
+          initial_photo_name = COALESCE(initial_photo_name, ${nextInitialPhotoName}),
+          initial_photo_flag_status = COALESCE(initial_photo_flag_status, ${nextInitialFlagStatus}),
+          initial_photo_archived_at = CASE
+            WHEN initial_photo_archived_at IS NULL AND ${nextInitialPhotoData}::text IS NOT NULL THEN NOW()
+            ELSE initial_photo_archived_at
+          END,
+          pending_photo_replaced = ${nextPendingReplaced},
+          pending_photo_prev_data = ${nextPendingPrevData},
+          pending_photo_prev_mime = ${nextPendingPrevMime},
           photo_data = COALESCE(${uploadedStoredPhotoData ?? null}, photo_data),
           photo_mime = COALESCE(${uploadedPhotoMime ?? null}, photo_mime),
           photo_name = COALESCE(${uploadedPhotoName ?? null}, photo_name)
         WHERE source_type = 'guide_declaration' AND source_id = ${recordId}
       `).catch(() => {});
 
+      const resolvedBeforePhotoData =
+        nextInitialPhotoData ||
+        (existing.pending_photo_replaced ? existing.pending_photo_prev_data : null) ||
+        existing.photo_data ||
+        null;
+      const resolvedBeforePhotoMime =
+        nextInitialPhotoMime ||
+        (existing.pending_photo_replaced ? existing.pending_photo_prev_mime : null) ||
+        existing.photo_mime ||
+        null;
+
       correctionAuditPayload = {
         permitNumber: existing.permit_number || null,
         region: nextRegion || existing.region || null,
         photoName: uploadedPhotoName || existing.photo_name || null,
-        originalPhotoData: existing.photo_data || null,
-        originalPhotoMime: existing.photo_mime || null,
+        originalPhotoData: resolvedBeforePhotoData,
+        originalPhotoMime: resolvedBeforePhotoMime,
         correctedPhotoData: uploadedStoredPhotoData || existing.photo_data || null,
         correctedPhotoMime: uploadedPhotoMime || existing.photo_mime || null,
+        originalAiFlagStatus: nextInitialFlagStatus || currentAiMatchStatus || null,
         originalSpeciesName: existing.nom_espece || null,
         originalScientificName: existing.nom_scientifique || null,
         originalQuantity: existing.quantity != null ? Number(existing.quantity) : null,
@@ -1232,8 +1358,6 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
       }
     }
 
-    const isPhotoOnlyUpdate = Boolean(req.body?.photoOnly) && Boolean(uploadedStoredPhotoData);
-
     if (uploadedStoredPhotoData) {
       // Effacer l'ancienne analyse IA obsolète liée à l'ancienne photo
       await db.execute(sql`
@@ -1271,6 +1395,7 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
         originalPhotoMime: correctionAuditPayload.originalPhotoMime,
         correctedPhotoData: correctionAuditPayload.correctedPhotoData,
         correctedPhotoMime: correctionAuditPayload.correctedPhotoMime,
+        originalAiFlagStatus: correctionAuditPayload.originalAiFlagStatus,
         originalSpeciesName: correctionAuditPayload.originalSpeciesName,
         originalScientificName: correctionAuditPayload.originalScientificName,
         originalQuantity: correctionAuditPayload.originalQuantity,

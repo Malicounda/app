@@ -2,7 +2,7 @@ import { isCapacitorNative, isChasseAPK, isCitesAPK } from '@/utils/environment'
 import { OTA_BASE_URL, OTA_BUILTIN_BUNDLE_ID } from './otaBuildInfo';
 import { reportApkCrash } from './apkCrashReporter';
 
-export type OtaChannel = 'alerte' | 'chasse' | 'cites';
+export type OtaChannel = string;
 
 export interface OtaManifest {
   bundleId: string;
@@ -40,10 +40,19 @@ function isLiveUpdateSupported(): boolean {
   return Boolean(cap?.isNativePlatform?.());
 }
 
-/** Détermine le canal OTA de l'APK courant (`alerte`, `chasse` ou `cites`). */
+/** Détermine dynamiquement le canal OTA de l'APK courant (`alerte`, `chasse`, `cites`, ou futur `<nom>APK`). */
 export function getOtaChannel(): OtaChannel {
   if (isCitesAPK()) return 'cites';
-  return isChasseAPK() ? 'chasse' : 'alerte';
+  if (isChasseAPK()) return 'chasse';
+  if (typeof navigator !== 'undefined') {
+    const ua = navigator.userAgent || '';
+    const customMatch = ua.match(/\b([A-Za-z0-9_-]+)APK\b/);
+    if (customMatch?.[1]) {
+      const normalized = customMatch[1].toLowerCase().replace(/[^a-z0-9_-]/g, '');
+      if (normalized && normalized !== 'alerte') return normalized;
+    }
+  }
+  return 'alerte';
 }
 
 function isValidManifest(raw: unknown): raw is OtaManifest {
@@ -103,7 +112,7 @@ async function fetchOtaManifest(channel: OtaChannel): Promise<OtaManifest | null
       headers: { Accept: 'application/json' },
       signal: controller.signal,
     });
-    if (!response.ok) return null;
+    if (!response.ok || response.status === 204) return null;
     const data: unknown = await response.json();
     if (!isValidManifest(data)) {
       console.warn('[OTA] Manifeste invalide ignoré');

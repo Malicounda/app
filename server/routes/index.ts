@@ -68,6 +68,9 @@ import superadminSecurityEventsRoutes from './superadmin-security-events.routes.
 import superadminVpsRoutes from './superadmin-vps.routes.js';
 import superadminDevicesRoutes, { adminBuildsRouter } from './superadmin-devices.routes.js';
 import superadminAiSpeciesRoutes from './superadmin-ai-species.routes.js';
+import otaPublicRoutes from './ota-public.routes.js';
+import superadminOtaChannelsRoutes from './superadmin-ota-channels.routes.js';
+import { syncCurrentBuildToOtaCatalog } from '../lib/otaChannelsService.js';
 import {
   clientDiagnosticsPublicRoutes,
   superadminApkDiagnosticsRoutes,
@@ -241,6 +244,12 @@ export function createApiRouter(): Router {
   // Routes Pilotage IA d'identification des espèces et journal des corrections (SuperAdmin uniquement)
   api.use('/superadmin/ai-species', superadminAiSpeciesRoutes);
 
+  // Distribution OTA dynamique par canal (manifest.json et archives ZIP)
+  api.use('/ota', otaPublicRoutes);
+
+  // Pilotage SuperAdmin des mises à jour OTA par canal (APK, Desktop, Web)
+  api.use('/superadmin/ota-channels', superadminOtaChannelsRoutes);
+
   // Endpoint release CI/CD et SuperAdmin pour enregistrer les hashs SHA-256 (app.asar / APK)
   api.use('/admin/builds', adminBuildsRouter);
 
@@ -273,6 +282,18 @@ export default function registerRoutes(app: Express): void {
     res.setHeader('X-API-Version', isPartnerV1 ? 'v1' : 'legacy');
     next();
   }, apiRouter);
+
+  // Montage direct /ota pour accès hors Nginx (développement ou proxy direct)
+  app.use('/ota', otaPublicRoutes);
+
+  // Enregistrer silencieusement le build courant dans le catalogue OTA au démarrage du serveur
+  if (process.env.NODE_ENV !== 'test') {
+    setTimeout(() => {
+      void syncCurrentBuildToOtaCatalog().catch((err) => {
+        console.warn('[OTA] Synchronisation initiale du catalogue ignorée:', err?.message || err);
+      });
+    }, 1500);
+  }
 
   // Routes alias pour le proxy Vite (développement uniquement)
   if (process.env.NODE_ENV === 'development') {

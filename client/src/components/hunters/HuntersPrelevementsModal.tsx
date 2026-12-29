@@ -2733,10 +2733,22 @@ export default function HuntersPrelevementsModal({
             <div className="space-y-4 pt-1">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <Badge variant="outline" className="bg-white text-slate-800 border-slate-300">
-                      Avant (Déclaré initialement)
-                    </Badge>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <Badge variant="outline" className="bg-white text-slate-800 border-slate-300">
+                        Avant (Déclaré initialement)
+                      </Badge>
+                      {previewCorrectionLog.originalAiFlagStatus === "no_animal" && (
+                        <Badge className="bg-red-100 text-red-800 border border-red-200 text-[10px] px-1.5 py-0">
+                          Photo signalée
+                        </Badge>
+                      )}
+                      {previewCorrectionLog.originalAiFlagStatus === "mismatch" && (
+                        <Badge className="bg-amber-100 text-amber-800 border border-amber-200 text-[10px] px-1.5 py-0">
+                          Signalée (écart)
+                        </Badge>
+                      )}
+                    </div>
                     <span className="text-[11px] text-slate-500">
                       Qté {previewCorrectionLog.originalQuantity ?? 1}
                     </span>

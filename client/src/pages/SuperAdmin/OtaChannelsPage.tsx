@@ -1,0 +1,1406 @@
+import { useCallback, useDeferredValue, useEffect, useMemo, useState } from 'react';
+import { authenticatedFetch } from '@/lib/authenticatedFetch';
+import { useToast } from '@/hooks/use-toast';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
+import { Switch } from '@/components/ui/switch';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  BarChart3,
+  CheckCircle2,
+  ClipboardList,
+  Copy,
+  Globe,
+  HardDriveDownload,
+  History,
+  Loader2,
+  Monitor,
+  Package,
+  Pause,
+  Play,
+  Plus,
+  Rocket,
+  RotateCcw,
+  Search,
+  Settings2,
+  Smartphone,
+  Trash2,
+} from 'lucide-react';
+
+type PlatformType = 'apk' | 'desktop' | 'web';
+
+interface OtaChannelItem {
+  channelKey: string;
+  appLabel: string;
+  platformType: PlatformType;
+  domainCode: string;
+  activeBundleId: string | null;
+  activeVersion: string | null;
+  activeChecksum: string | null;
+  activePublishedAt: string | null;
+  previousBundleId: string | null;
+  minVersionCode: number;
+  autoPublish: boolean;
+  mandatory: boolean;
+  paused: boolean;
+  releaseNotes: string | null;
+  isBuiltin: boolean;
+  updatedByName: string | null;
+  updatedAt: string;
+  manifestUrl: string;
+}
+
+interface OtaBundleItem {
+  bundleId: string;
+  version: string;
+  minVersionCode: number;
+  checksum: string;
+  zipFilename: string;
+  zipSizeBytes: number;
+  notes: string | null;
+  publishedAt: string;
+  createdAt: string;
+  fileAvailable: boolean;
+}
+
+interface OtaAuditItem {
+  id: number;
+  channelKey: string;
+  action: string;
+  fromBundleId: string | null;
+  toBundleId: string | null;
+  actorName: string | null;
+  details: Record<string, any>;
+  createdAt: string;
+}
+
+interface OtaOverviewResponse {
+  channels: OtaChannelItem[];
+  bundles: OtaBundleItem[];
+  auditLogs: OtaAuditItem[];
+  stats: {
+    totalChannels: number;
+    activeChannels: number;
+    pausedChannels: number;
+    manualChannels: number;
+    totalBundles: number;
+    latestBundleId: string | null;
+  };
+}
+
+function formatDateFr(iso?: string | null): string {
+  if (!iso) return '-';
+  try {
+    return new Date(iso).toLocaleString('fr-FR', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '-';
+  }
+}
+
+function formatSizeMo(bytes?: number | null): string {
+  if (!bytes || bytes <= 0) return '-';
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} Ko`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} Mo`;
+}
+
+function formatActionLabel(action: string): string {
+  switch (action) {
+    case 'publish':
+      return 'Publication ciblée';
+    case 'auto_sync':
+      return 'Sync automatique';
+    case 'rollback':
+      return 'Rollback';
+    case 'pause':
+      return 'Mise en pause';
+    case 'resume':
+      return 'Reprise';
+    case 'config':
+      return 'Configuration';
+    case 'create_channel':
+      return 'Création canal';
+    case 'delete_channel':
+      return 'Suppression canal';
+    default:
+      return action;
+  }
+}
+
+function PlatformIcon({ type, className = 'w-4 h-4' }: { type: PlatformType; className?: string }) {
+  if (type === 'apk') return <Smartphone className={className} />;
+  if (type === 'desktop') return <Monitor className={className} />;
+  return <Globe className={className} />;
+}
+
+function platformLabel(type: PlatformType): string {
+  if (type === 'apk') return 'APK Mobile';
+  if (type === 'desktop') return 'Desktop Electron';
+  return 'Web';
+}
+
+export default function OtaChannelsPage() {
+  const { toast } = useToast();
+  const [loading, setLoading] = useState(true);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [overview, setOverview] = useState<OtaOverviewResponse | null>(null);
+
+  const [activeTab, setActiveTab] = useState<'channels' | 'bundles' | 'audit'>('channels');
+  const [platformFilter, setPlatformFilter] = useState<'all' | PlatformType>('all');
+  const [search, setSearch] = useState('');
+  const deferredSearch = useDeferredValue(search);
+
+  // Modales
+  const [statsOpen, setStatsOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [configChannel, setConfigChannel] = useState<OtaChannelItem | null>(null);
+  const [publishTarget, setPublishTarget] = useState<{
+    mode: 'single' | 'batch';
+    selectedChannels: string[];
+    bundleId: string;
+    releaseNotes: string;
+    mandatory: boolean;
+    unpause: boolean;
+  } | null>(null);
+  const [rollbackTarget, setRollbackTarget] = useState<OtaChannelItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<OtaChannelItem | null>(null);
+
+  // Formulaire création canal
+  const [newKey, setNewKey] = useState('');
+  const [newLabel, setNewLabel] = useState('');
+  const [newPlatform, setNewPlatform] = useState<PlatformType>('apk');
+  const [newDomain, setNewDomain] = useState('CHASSE');
+  const [newMinVc, setNewMinVc] = useState('1');
+  const [newAutoPublish, setNewAutoPublish] = useState(false);
+  const [newMandatory, setNewMandatory] = useState(false);
+  const [newNotes, setNewNotes] = useState('');
+
+  // Formulaire édition canal
+  const [editLabel, setEditLabel] = useState('');
+  const [editDomain, setEditDomain] = useState('');
+  const [editMinVc, setEditMinVc] = useState('5');
+  const [editAutoPublish, setEditAutoPublish] = useState(true);
+  const [editMandatory, setEditMandatory] = useState(false);
+  const [editPaused, setEditPaused] = useState(false);
+  const [editNotes, setEditNotes] = useState('');
+
+  const loadOverview = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await authenticatedFetch('/api/superadmin/ota-channels/overview');
+      if (!res.ok) throw new Error('Chargement impossible');
+      const data = (await res.json()) as OtaOverviewResponse;
+      setOverview(data);
+    } catch (err: any) {
+      toast({
+        title: 'Erreur',
+        description: err?.message || 'Impossible de charger les canaux de mise à jour.',
+        variant: 'destructive',
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    void loadOverview();
+  }, [loadOverview]);
+
+  const openConfigModal = (ch: OtaChannelItem) => {
+    setConfigChannel(ch);
+    setEditLabel(ch.appLabel);
+    setEditDomain(ch.domainCode);
+    setEditMinVc(String(ch.minVersionCode));
+    setEditAutoPublish(ch.autoPublish);
+    setEditMandatory(ch.mandatory);
+    setEditPaused(ch.paused);
+    setEditNotes(ch.releaseNotes || '');
+  };
+
+  const handleSyncBuild = async () => {
+    setBusyAction('sync');
+    try {
+      const res = await authenticatedFetch('/api/superadmin/ota-channels/sync-build', {
+        method: 'POST',
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.message || 'Erreur de synchronisation.');
+      if (json.overview) setOverview(json.overview);
+      toast({
+        title: 'Catalogue synchronisé',
+        description: json.message || 'Build courant vérifié.',
+      });
+    } catch (err: any) {
+      toast({
+        title: 'Synchronisation impossible',
+        description: err?.message || 'Erreur lors de la lecture du build.',
+        variant: 'destructive',
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCreateChannel = async () => {
+    if (!newKey.trim() || !newLabel.trim()) {
+      toast({
+        title: 'Champs requis',
+        description: 'Indiquez une clé technique et un nom d\'application.',
+        variant: 'destructive',
+      });
+      return;
+    }
+    setBusyAction('create');
+    try {
+      const res = await authenticatedFetch('/api/superadmin/ota-channels/channels', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          channelKey: newKey.trim().toLowerCase(),
+          appLabel: newLabel.trim(),
+          platformType: newPlatform,
+          domainCode: newDomain.trim().toUpperCase() || 'GLOBAL',
+          minVersionCode: Number(newMinVc) || 1,
+          autoPublish: newAutoPublish,
+          mandatory: newMandatory,
+          releaseNotes: newNotes.trim() || null,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.message || 'Création impossible.');
+      if (json.overview) setOverview(json.overview);
+      setCreateOpen(false);
+      setNewKey('');
+      setNewLabel('');
+      setNewNotes('');
+      toast({ title: 'Canal créé', description: json.message });
+    } catch (err: any) {
+      toast({
+        title: 'Création impossible',
+        description: err?.message || 'Vérifiez la clé du canal.',
+        variant: 'destructive',
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleSaveConfig = async () => {
+    if (!configChannel) return;
+    setBusyAction(`cfg:${configChannel.channelKey}`);
+    try {
+      const res = await authenticatedFetch(
+        `/api/superadmin/ota-channels/channels/${encodeURIComponent(configChannel.channelKey)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            appLabel: editLabel.trim(),
+            domainCode: editDomain.trim().toUpperCase(),
+            minVersionCode: Number(editMinVc) || 1,
+            autoPublish: editAutoPublish,
+            mandatory: editMandatory,
+            paused: editPaused,
+            releaseNotes: editNotes.trim() || null,
+          }),
+        }
+      );
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.message || 'Enregistrement impossible.');
+      if (json.overview) setOverview(json.overview);
+      setConfigChannel(null);
+      toast({ title: 'Canal mis à jour', description: json.message });
+    } catch (err: any) {
+      toast({
+        title: 'Erreur',
+        description: err?.message || 'Impossible de modifier ce canal.',
+        variant: 'destructive',
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleTogglePause = async (ch: OtaChannelItem) => {
+    setBusyAction(`pause:${ch.channelKey}`);
+    try {
+      const res = await authenticatedFetch(
+        `/api/superadmin/ota-channels/channels/${encodeURIComponent(ch.channelKey)}`,
+        {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ paused: !ch.paused }),
+        }
+      );
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.message || 'Action impossible.');
+      if (json.overview) setOverview(json.overview);
+      toast({
+        title: !ch.paused ? 'Canal mis en pause' : 'Canal réactivé',
+        description: !ch.paused
+          ? `${ch.appLabel} ne recevra plus de mise à jour OTA tant qu'il est en pause.`
+          : `${ch.appLabel} diffuse de nouveau son bundle actif.`,
+      });
+    } catch (err: any) {
+      toast({ title: 'Erreur', description: err?.message || 'Action impossible.', variant: 'destructive' });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleConfirmPublish = async () => {
+    if (!publishTarget || !publishTarget.bundleId || publishTarget.selectedChannels.length === 0) return;
+    setBusyAction('publish');
+    try {
+      const res = await authenticatedFetch('/api/superadmin/ota-channels/publish-batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          channelKeys: publishTarget.selectedChannels,
+          bundleId: publishTarget.bundleId,
+          releaseNotes: publishTarget.releaseNotes.trim() || undefined,
+          mandatory: publishTarget.mandatory,
+          unpause: publishTarget.unpause,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.message || 'Publication impossible.');
+      if (json.overview) setOverview(json.overview);
+      setPublishTarget(null);
+      toast({ title: 'Mise à jour publiée', description: json.message });
+    } catch (err: any) {
+      toast({ title: 'Erreur', description: err?.message || 'Publication impossible.', variant: 'destructive' });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleConfirmRollback = async () => {
+    if (!rollbackTarget) return;
+    setBusyAction(`rollback:${rollbackTarget.channelKey}`);
+    try {
+      const res = await authenticatedFetch(
+        `/api/superadmin/ota-channels/channels/${encodeURIComponent(rollbackTarget.channelKey)}/rollback`,
+        { method: 'POST' }
+      );
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.message || 'Rollback impossible.');
+      if (json.overview) setOverview(json.overview);
+      setRollbackTarget(null);
+      toast({ title: 'Rollback effectué', description: json.message });
+    } catch (err: any) {
+      toast({ title: 'Erreur', description: err?.message || 'Rollback impossible.', variant: 'destructive' });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setBusyAction(`del:${deleteTarget.channelKey}`);
+    try {
+      const res = await authenticatedFetch(
+        `/api/superadmin/ota-channels/channels/${encodeURIComponent(deleteTarget.channelKey)}`,
+        { method: 'DELETE' }
+      );
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.message || 'Suppression impossible.');
+      if (json.overview) setOverview(json.overview);
+      setDeleteTarget(null);
+      toast({ title: 'Canal supprimé', description: json.message });
+    } catch (err: any) {
+      toast({ title: 'Erreur', description: err?.message || 'Suppression impossible.', variant: 'destructive' });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const copyManifestUrl = async (url: string) => {
+    try {
+      await navigator.clipboard.writeText(url);
+      toast({ title: 'Lien copié', description: url });
+    } catch {
+      toast({ title: 'Copie impossible', description: url, variant: 'destructive' });
+    }
+  };
+
+  const filteredChannels = useMemo(() => {
+    const list = overview?.channels || [];
+    const q = deferredSearch.trim().toLowerCase();
+    return list.filter((ch) => {
+      if (platformFilter !== 'all' && ch.platformType !== platformFilter) return false;
+      if (!q) return true;
+      return (
+        ch.appLabel.toLowerCase().includes(q) ||
+        ch.channelKey.toLowerCase().includes(q) ||
+        ch.domainCode.toLowerCase().includes(q) ||
+        (ch.activeBundleId || '').toLowerCase().includes(q)
+      );
+    });
+  }, [overview?.channels, platformFilter, deferredSearch]);
+
+  const bundles = overview?.bundles || [];
+  const auditLogs = overview?.auditLogs || [];
+  const stats = overview?.stats;
+
+  return (
+    <div className="space-y-4 max-w-full min-w-0">
+      {/* Ligne d'en-tête directe sur le fond neutre (Règles 17 et 20) */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-xs text-muted-foreground">
+            Diffusion souveraine et ciblée des mises à jour par application (APK mobiles, Desktop Electron et Web).
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void handleSyncBuild()}
+            disabled={busyAction === 'sync'}
+            className="gap-1.5 whitespace-nowrap shrink-0"
+          >
+            {busyAction === 'sync' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <HardDriveDownload className="w-3.5 h-3.5" />
+            )}
+            <span>Détecter le build</span>
+          </Button>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setStatsOpen(true)}
+            className="gap-1.5 whitespace-nowrap shrink-0"
+          >
+            <BarChart3 className="w-3.5 h-3.5" />
+            <span>Analyse</span>
+          </Button>
+
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => setCreateOpen(true)}
+            className="gap-1.5 bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap shrink-0"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Nouveau canal</span>
+          </Button>
+        </div>
+      </div>
+
+      {/* Barre d'onglets autonome */}
+      <div className="bg-card border border-border rounded-lg p-1.5 flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setActiveTab('channels')}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            activeTab === 'channels'
+              ? 'bg-emerald-50 text-emerald-900 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-200 dark:border-emerald-800'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
+          }`}
+        >
+          <Rocket className="w-3.5 h-3.5" />
+          <span>Canaux par application ({overview?.channels.length ?? 0})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('bundles')}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            activeTab === 'bundles'
+              ? 'bg-emerald-50 text-emerald-900 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-200 dark:border-emerald-800'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
+          }`}
+        >
+          <Package className="w-3.5 h-3.5" />
+          <span>Catalogue des builds ({bundles.length})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('audit')}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            activeTab === 'audit'
+              ? 'bg-emerald-50 text-emerald-900 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-200 dark:border-emerald-800'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
+          }`}
+        >
+          <ClipboardList className="w-3.5 h-3.5" />
+          <span>Journal de diffusion ({auditLogs.length})</span>
+        </button>
+      </div>
+
+      {/* ONGLET 1 : Canaux par application */}
+      {activeTab === 'channels' && (
+        <>
+          <div className="bg-card border border-border rounded-lg p-3 flex flex-wrap items-center justify-between gap-2.5">
+            <div className="relative flex-1 min-w-[200px] max-w-sm">
+              <Search className="w-4 h-4 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Rechercher un canal, domaine ou bundle..."
+                className="pl-8 h-8 text-xs"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              {(
+                [
+                  { key: 'all', label: 'Tous' },
+                  { key: 'apk', label: 'APK mobiles' },
+                  { key: 'desktop', label: 'Desktop' },
+                  { key: 'web', label: 'Web' },
+                ] as const
+              ).map((pill) => (
+                <button
+                  key={pill.key}
+                  type="button"
+                  onClick={() => setPlatformFilter(pill.key)}
+                  className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    platformFilter === pill.key
+                      ? 'bg-emerald-50 text-emerald-900 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-200 dark:border-emerald-800'
+                      : 'border border-border text-muted-foreground hover:bg-muted/50'
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="bg-card border border-border rounded-lg overflow-hidden">
+            {loading ? (
+              <div className="py-12 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Chargement des canaux...</span>
+              </div>
+            ) : filteredChannels.length === 0 ? (
+              <div className="py-12 text-center text-xs text-muted-foreground">
+                Aucun canal ne correspond à ce filtre.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-xs">
+                  <thead className="bg-muted/40 border-b border-border text-[11px] uppercase tracking-wider text-muted-foreground">
+                    <tr>
+                      <th className="text-left px-3.5 py-2.5 font-semibold">Application / Canal</th>
+                      <th className="text-left px-3 py-2.5 font-semibold">Build actif</th>
+                      <th className="text-left px-3 py-2.5 font-semibold">Mode et seuil</th>
+                      <th className="text-left px-3 py-2.5 font-semibold">Statut</th>
+                      <th className="text-right px-3.5 py-2.5 font-semibold">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border">
+                    {filteredChannels.map((ch) => {
+                      const isLatest =
+                        Boolean(stats?.latestBundleId) && ch.activeBundleId === stats?.latestBundleId;
+                      return (
+                        <tr key={ch.channelKey} className="hover:bg-muted/25 transition-colors">
+                          <td className="px-3.5 py-3 align-middle">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <div className="h-8 w-8 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200/80 dark:border-emerald-800/70 flex items-center justify-center text-emerald-700 dark:text-emerald-300 shrink-0">
+                                <PlatformIcon type={ch.platformType} className="w-4 h-4" />
+                              </div>
+                              <div className="min-w-0">
+                                <div className="font-semibold text-foreground flex items-center gap-1.5 flex-wrap">
+                                  <span className="truncate">{ch.appLabel}</span>
+                                  <Badge variant="outline" className="text-[10px] px-1.5 py-0">
+                                    {ch.domainCode}
+                                  </Badge>
+                                </div>
+                                <div className="text-[11px] text-muted-foreground flex items-center gap-1.5 mt-0.5">
+                                  <code className="font-mono text-[10px]">{ch.channelKey}</code>
+                                  <span>-</span>
+                                  <span>{platformLabel(ch.platformType)}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => void copyManifestUrl(ch.manifestUrl)}
+                                    title="Copier l'URL du manifeste OTA"
+                                    className="inline-flex items-center text-muted-foreground hover:text-foreground"
+                                  >
+                                    <Copy className="w-3 h-3" />
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                          </td>
+
+                          <td className="px-3 py-3 align-middle">
+                            {ch.activeBundleId ? (
+                              <div className="space-y-0.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <code className="font-mono text-[11px] font-semibold text-foreground">
+                                    {ch.activeBundleId}
+                                  </code>
+                                  {ch.activeVersion && (
+                                    <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
+                                      v{ch.activeVersion}
+                                    </Badge>
+                                  )}
+                                  {isLatest && (
+                                    <Badge className="bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] px-1.5 py-0">
+                                      Dernier build
+                                    </Badge>
+                                  )}
+                                </div>
+                                <div className="text-[10px] text-muted-foreground">
+                                  Maj : {formatDateFr(ch.updatedAt)}
+                                  {ch.updatedByName ? ` - ${ch.updatedByName}` : ''}
+                                </div>
+                              </div>
+                            ) : (
+                              <span className="text-muted-foreground italic">Aucun build assigné</span>
+                            )}
+                          </td>
+
+                          <td className="px-3 py-3 align-middle">
+                            <div className="flex flex-col gap-1">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <Badge
+                                  variant="outline"
+                                  className={
+                                    ch.autoPublish
+                                      ? 'bg-sky-50 text-sky-800 border-sky-200 text-[10px]'
+                                      : 'bg-amber-50 text-amber-900 border-amber-200 text-[10px]'
+                                  }
+                                >
+                                  {ch.autoPublish ? 'Auto-sync' : 'Manuel ciblé'}
+                                </Badge>
+                                {ch.mandatory && (
+                                  <Badge className="bg-red-100 text-red-800 border border-red-200 text-[10px]">
+                                    Obligatoire
+                                  </Badge>
+                                )}
+                              </div>
+                              <span className="text-[10px] text-muted-foreground">
+                                minVersionCode : {ch.minVersionCode}
+                              </span>
+                            </div>
+                          </td>
+
+                          <td className="px-3 py-3 align-middle">
+                            {ch.paused ? (
+                              <Badge className="bg-amber-100 text-amber-900 border border-amber-200 text-[11px]">
+                                En pause
+                              </Badge>
+                            ) : ch.activeBundleId ? (
+                              <Badge className="bg-emerald-100 text-emerald-900 border border-emerald-200 text-[11px]">
+                                Actif
+                              </Badge>
+                            ) : (
+                              <Badge variant="secondary" className="text-[11px]">
+                                En attente
+                              </Badge>
+                            )}
+                          </td>
+
+                          <td className="px-3.5 py-3 align-middle text-right">
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={bundles.length === 0}
+                                onClick={() =>
+                                  setPublishTarget({
+                                    mode: 'single',
+                                    selectedChannels: [ch.channelKey],
+                                    bundleId: bundles[0]?.bundleId || ch.activeBundleId || '',
+                                    releaseNotes: ch.releaseNotes || '',
+                                    mandatory: ch.mandatory,
+                                    unpause: ch.paused,
+                                  })
+                                }
+                                className="h-7 px-2.5 text-[11px] gap-1 whitespace-nowrap shrink-0 border-emerald-300 text-emerald-800 hover:bg-emerald-50"
+                              >
+                                <Rocket className="w-3 h-3" />
+                                <span>Publier</span>
+                              </Button>
+
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={!ch.previousBundleId || busyAction === `rollback:${ch.channelKey}`}
+                                onClick={() => setRollbackTarget(ch)}
+                                title={
+                                  ch.previousBundleId
+                                    ? `Revenir vers ${ch.previousBundleId}`
+                                    : 'Aucune version précédente sur ce canal'
+                                }
+                                className="h-7 px-2 text-[11px] gap-1 whitespace-nowrap shrink-0"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>Rollback</span>
+                              </Button>
+
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={busyAction === `pause:${ch.channelKey}`}
+                                onClick={() => void handleTogglePause(ch)}
+                                className="h-7 px-2 text-[11px] gap-1 whitespace-nowrap shrink-0"
+                              >
+                                {ch.paused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
+                                <span>{ch.paused ? 'Reprendre' : 'Pause'}</span>
+                              </Button>
+
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => openConfigModal(ch)}
+                                title="Configurer ce canal"
+                                className="h-7 w-7 p-0 shrink-0"
+                              >
+                                <Settings2 className="w-3.5 h-3.5" />
+                              </Button>
+
+                              {!ch.isBuiltin && (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => setDeleteTarget(ch)}
+                                  title="Supprimer ce canal"
+                                  className="h-7 w-7 p-0 text-red-600 hover:text-red-700 hover:bg-red-50 shrink-0"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </Button>
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* ONGLET 2 : Catalogue des builds */}
+      {activeTab === 'bundles' && (
+        <div className="bg-card border border-border rounded-lg overflow-hidden">
+          {bundles.length === 0 ? (
+            <div className="py-12 text-center text-xs text-muted-foreground space-y-2">
+              <p>Aucun build OTA enregistré dans le catalogue.</p>
+              <Button type="button" size="sm" variant="outline" onClick={() => void handleSyncBuild()}>
+                Détecter le build courant
+              </Button>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-muted/40 border-b border-border text-[11px] uppercase tracking-wider text-muted-foreground">
+                  <tr>
+                    <th className="text-left px-3.5 py-2.5 font-semibold">Bundle</th>
+                    <th className="text-left px-3 py-2.5 font-semibold">Version et taille</th>
+                    <th className="text-left px-3 py-2.5 font-semibold">Empreinte SHA-256</th>
+                    <th className="text-left px-3 py-2.5 font-semibold">Canaux actifs</th>
+                    <th className="text-right px-3.5 py-2.5 font-semibold">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {bundles.map((b) => {
+                    const usingChannels = (overview?.channels || []).filter(
+                      (c) => c.activeBundleId === b.bundleId
+                    );
+                    return (
+                      <tr key={b.bundleId} className="hover:bg-muted/25">
+                        <td className="px-3.5 py-3">
+                          <div className="font-mono font-semibold text-foreground">{b.bundleId}</div>
+                          <div className="text-[10px] text-muted-foreground">
+                            {formatDateFr(b.publishedAt)}
+                          </div>
+                        </td>
+                        <td className="px-3 py-3">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <Badge variant="secondary" className="text-[10px]">
+                              v{b.version}
+                            </Badge>
+                            <span className="text-muted-foreground">{formatSizeMo(b.zipSizeBytes)}</span>
+                            {b.fileAvailable ? (
+                              <Badge className="bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px]">
+                                ZIP prêt
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline" className="text-amber-700 border-amber-300 text-[10px]">
+                                Archivé
+                              </Badge>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-3 py-3">
+                          <code className="font-mono text-[10px] text-muted-foreground">
+                            {b.checksum.slice(0, 16)}...
+                          </code>
+                        </td>
+                        <td className="px-3 py-3">
+                          <div className="flex flex-wrap gap-1">
+                            {usingChannels.length > 0 ? (
+                              usingChannels.map((uc) => (
+                                <Badge key={uc.channelKey} variant="outline" className="text-[10px]">
+                                  {uc.appLabel}
+                                </Badge>
+                              ))
+                            ) : (
+                              <span className="text-[11px] text-muted-foreground">-</span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-3.5 py-3 text-right">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={!b.fileAvailable}
+                            onClick={() =>
+                              setPublishTarget({
+                                mode: 'batch',
+                                selectedChannels: [],
+                                bundleId: b.bundleId,
+                                releaseNotes: b.notes || '',
+                                mandatory: false,
+                                unpause: false,
+                              })
+                            }
+                            className="h-7 px-2.5 text-[11px] gap-1 whitespace-nowrap shrink-0 border-emerald-300 text-emerald-800 hover:bg-emerald-50"
+                          >
+                            <Rocket className="w-3 h-3" />
+                            <span>Diffuser</span>
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ONGLET 3 : Journal de diffusion */}
+      {activeTab === 'audit' && (
+        <div className="bg-card border border-border rounded-lg overflow-hidden">
+          {auditLogs.length === 0 ? (
+            <div className="py-12 text-center text-xs text-muted-foreground">
+              Aucune opération enregistrée pour le moment.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-muted/40 border-b border-border text-[11px] uppercase tracking-wider text-muted-foreground">
+                  <tr>
+                    <th className="text-left px-3.5 py-2.5 font-semibold">Date</th>
+                    <th className="text-left px-3 py-2.5 font-semibold">Canal</th>
+                    <th className="text-left px-3 py-2.5 font-semibold">Action</th>
+                    <th className="text-left px-3 py-2.5 font-semibold">Transition</th>
+                    <th className="text-left px-3.5 py-2.5 font-semibold">Acteur</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {auditLogs.map((log) => (
+                    <tr key={log.id} className="hover:bg-muted/25">
+                      <td className="px-3.5 py-2.5 whitespace-nowrap text-muted-foreground">
+                        {formatDateFr(log.createdAt)}
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <code className="font-mono text-[11px] font-semibold">{log.channelKey}</code>
+                      </td>
+                      <td className="px-3 py-2.5">
+                        <Badge variant="outline" className="text-[10px]">
+                          {formatActionLabel(log.action)}
+                        </Badge>
+                      </td>
+                      <td className="px-3 py-2.5 font-mono text-[11px]">
+                        {log.fromBundleId || '-'} {'->'} {log.toBundleId || '-'}
+                      </td>
+                      <td className="px-3.5 py-2.5 text-muted-foreground">
+                        {log.actorName || '-'}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Modale Analyse / Synthèse KPI (Règle 20 : cartes centrées) */}
+      <Dialog open={statsOpen} onOpenChange={setStatsOpen}>
+        <DialogContent className="w-[calc(100%-2rem)] sm:max-w-lg rounded-xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <BarChart3 className="w-4 h-4 text-emerald-700" />
+              <span>Synthèse des canaux de mise à jour</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Vue globale de la diffusion OTA par application et du catalogue de builds archivés.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid grid-cols-2 gap-3 py-2">
+            <div className="rounded-lg border border-border bg-muted/20 p-4 flex flex-col items-center justify-center text-center">
+              <span className="text-xs text-muted-foreground">Canaux enregistrés</span>
+              <span className="text-2xl font-bold text-foreground mt-1">{stats?.totalChannels ?? 0}</span>
+              <span className="text-[11px] text-emerald-700 mt-0.5">
+                {stats?.activeChannels ?? 0} actif(s)
+              </span>
+            </div>
+
+            <div className="rounded-lg border border-border bg-muted/20 p-4 flex flex-col items-center justify-center text-center">
+              <span className="text-xs text-muted-foreground">Mode manuel ciblé</span>
+              <span className="text-2xl font-bold text-foreground mt-1">{stats?.manualChannels ?? 0}</span>
+              <span className="text-[11px] text-amber-700 mt-0.5">
+                {stats?.pausedChannels ?? 0} en pause
+              </span>
+            </div>
+
+            <div className="rounded-lg border border-border bg-muted/20 p-4 flex flex-col items-center justify-center text-center">
+              <span className="text-xs text-muted-foreground">Builds archivés</span>
+              <span className="text-2xl font-bold text-foreground mt-1">{stats?.totalBundles ?? 0}</span>
+              <span className="text-[11px] text-muted-foreground mt-0.5">Rollback 1 clic</span>
+            </div>
+
+            <div className="rounded-lg border border-border bg-muted/20 p-4 flex flex-col items-center justify-center text-center">
+              <span className="text-xs text-muted-foreground">Dernier build</span>
+              <span className="text-xs font-mono font-bold text-emerald-700 mt-2 break-all">
+                {stats?.latestBundleId || '-'}
+              </span>
+              <span className="text-[11px] text-muted-foreground mt-1">Référence disque</span>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" onClick={() => setStatsOpen(false)}>
+              Fermer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale Création de canal (pour tout futur APK ou futur Desktop) */}
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent className="w-[calc(100%-2rem)] sm:max-w-md rounded-xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-base">Nouveau canal de mise à jour</DialogTitle>
+            <DialogDescription className="text-xs">
+              Déclarez un canal dédié pour un futur APK mobile ou logiciel Desktop Electron.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 py-1">
+            <div className="space-y-1">
+              <Label className="text-xs">Clé du canal (URL manifeste)</Label>
+              <Input
+                value={newKey}
+                onChange={(e) => setNewKey(e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, ''))}
+                placeholder="ex: reboisement ou desktop-alerte"
+                className="h-8 text-xs font-mono"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs">Nom de l'application</Label>
+              <Input
+                value={newLabel}
+                onChange={(e) => setNewLabel(e.target.value)}
+                placeholder="ex: EF Alerte Desktop"
+                className="h-8 text-xs"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <Label className="text-xs">Plateforme</Label>
+                <Select value={newPlatform} onValueChange={(v) => setNewPlatform(v as PlatformType)}>
+                  <SelectTrigger className="h-8 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="apk">APK Mobile</SelectItem>
+                    <SelectItem value="desktop">Desktop Electron</SelectItem>
+                    <SelectItem value="web">Web</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-xs">Domaine</Label>
+                <Input
+                  value={newDomain}
+                  onChange={(e) => setNewDomain(e.target.value.toUpperCase())}
+                  placeholder="CHASSE, ALERTE, CITES..."
+                  className="h-8 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <Label className="text-xs">minVersionCode natif</Label>
+                <Input
+                  type="number"
+                  min={1}
+                  value={newMinVc}
+                  onChange={(e) => setNewMinVc(e.target.value)}
+                  className="h-8 text-xs"
+                />
+              </div>
+
+              <div className="flex items-center justify-between border border-border rounded-md px-2.5 h-8 mt-5">
+                <span className="text-xs">Auto-sync</span>
+                <Switch checked={newAutoPublish} onCheckedChange={setNewAutoPublish} />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between border border-border rounded-md px-3 py-2">
+              <span className="text-xs">Mise à jour obligatoire</span>
+              <Switch checked={newMandatory} onCheckedChange={setNewMandatory} />
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs">Notes de version (optionnel)</Label>
+              <Input
+                value={newNotes}
+                onChange={(e) => setNewNotes(e.target.value)}
+                placeholder="Affichées dans la notification client"
+                className="h-8 text-xs"
+              />
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setCreateOpen(false)}>
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={busyAction === 'create'}
+              onClick={() => void handleCreateChannel()}
+              className="bg-emerald-700 hover:bg-emerald-800 text-white"
+            >
+              {busyAction === 'create' ? 'Création...' : 'Créer le canal'}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale Configuration d'un canal */}
+      <Dialog open={Boolean(configChannel)} onOpenChange={(o) => !o && setConfigChannel(null)}>
+        <DialogContent className="w-[calc(100%-2rem)] sm:max-w-md rounded-xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-base">Configurer : {configChannel?.appLabel}</DialogTitle>
+            <DialogDescription className="text-xs font-mono">
+              {configChannel?.manifestUrl}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 py-1">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="space-y-1">
+                <Label className="text-xs">Nom affiché</Label>
+                <Input
+                  value={editLabel}
+                  onChange={(e) => setEditLabel(e.target.value)}
+                  className="h-8 text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">Domaine</Label>
+                <Input
+                  value={editDomain}
+                  onChange={(e) => setEditDomain(e.target.value.toUpperCase())}
+                  className="h-8 text-xs"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs">Version native minimale (minVersionCode)</Label>
+              <Input
+                type="number"
+                min={1}
+                value={editMinVc}
+                onChange={(e) => setEditMinVc(e.target.value)}
+                className="h-8 text-xs"
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Les APK ayant un versionCode inférieur ignorent la mise à jour OTA. Baissez ce seuil uniquement si le build reste compatible.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-between border border-border rounded-md px-3 py-2">
+              <div className="pr-2">
+                <div className="text-xs font-medium">Publication automatique au déploiement</div>
+                <div className="text-[11px] text-muted-foreground">
+                  Désactivez pour garder ce canal en mode manuel ciblé.
+                </div>
+              </div>
+              <Switch checked={editAutoPublish} onCheckedChange={setEditAutoPublish} />
+            </div>
+
+            <div className="flex items-center justify-between border border-border rounded-md px-3 py-2">
+              <div className="pr-2">
+                <div className="text-xs font-medium">Mise à jour obligatoire</div>
+                <div className="text-[11px] text-muted-foreground">
+                  Signale au client que la mise à jour est prioritaire.
+                </div>
+              </div>
+              <Switch checked={editMandatory} onCheckedChange={setEditMandatory} />
+            </div>
+
+            <div className="flex items-center justify-between border border-border rounded-md px-3 py-2">
+              <div className="pr-2">
+                <div className="text-xs font-medium">Canal en pause</div>
+                <div className="text-[11px] text-muted-foreground">
+                  Bloque temporairement toute distribution OTA sur ce canal.
+                </div>
+              </div>
+              <Switch checked={editPaused} onCheckedChange={setEditPaused} />
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs">Notes de version affichées</Label>
+              <Input
+                value={editNotes}
+                onChange={(e) => setEditNotes(e.target.value)}
+                placeholder="ex: Améliorations messagerie et carte SIG"
+                className="h-8 text-xs"
+              />
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setConfigChannel(null)}>
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={busyAction !== null}
+              onClick={() => void handleSaveConfig()}
+              className="bg-emerald-700 hover:bg-emerald-800 text-white"
+            >
+              Enregistrer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale Publication ciblée (1 canal ou multi-canaux) */}
+      <Dialog open={Boolean(publishTarget)} onOpenChange={(o) => !o && setPublishTarget(null)}>
+        <DialogContent className="w-[calc(100%-2rem)] sm:max-w-lg rounded-xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-base flex items-center gap-2">
+              <Rocket className="w-4 h-4 text-emerald-700" />
+              <span>Diffusion ciblée d'une mise à jour</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              Choisissez le build exact et les applications destinataires. Les autres canaux ne seront pas affectés.
+            </DialogDescription>
+          </DialogHeader>
+
+          {publishTarget && (
+            <div className="space-y-3 py-1">
+              <div className="space-y-1">
+                <Label className="text-xs">Build à diffuser</Label>
+                <Select
+                  value={publishTarget.bundleId}
+                  onValueChange={(v) => setPublishTarget({ ...publishTarget, bundleId: v })}
+                >
+                  <SelectTrigger className="h-8 text-xs font-mono">
+                    <SelectValue placeholder="Sélectionner un bundle..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {bundles
+                      .filter((b) => b.fileAvailable)
+                      .map((b) => (
+                        <SelectItem key={b.bundleId} value={b.bundleId} className="text-xs font-mono">
+                          {b.bundleId} (v{b.version} - {formatSizeMo(b.zipSizeBytes)})
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="space-y-1.5">
+                <Label className="text-xs">Canaux ciblés ({publishTarget.selectedChannels.length})</Label>
+                <div className="border border-border rounded-lg divide-y divide-border max-h-48 overflow-y-auto">
+                  {(overview?.channels || []).map((ch) => {
+                    const checked = publishTarget.selectedChannels.includes(ch.channelKey);
+                    return (
+                      <label
+                        key={ch.channelKey}
+                        className="flex items-center justify-between gap-2 px-3 py-2 cursor-pointer hover:bg-muted/30 text-xs"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => {
+                              const next = checked
+                                ? publishTarget.selectedChannels.filter((k) => k !== ch.channelKey)
+                                : [...publishTarget.selectedChannels, ch.channelKey];
+                              setPublishTarget({ ...publishTarget, selectedChannels: next });
+                            }}
+                            className="rounded border-slate-300 accent-emerald-700"
+                          />
+                          <PlatformIcon type={ch.platformType} className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                          <span className="font-medium truncate">{ch.appLabel}</span>
+                          <code className="text-[10px] text-muted-foreground">({ch.channelKey})</code>
+                        </div>
+                        <span className="text-[10px] text-muted-foreground shrink-0">
+                          {ch.paused ? 'En pause' : ch.activeBundleId || 'Aucun'}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <Label className="text-xs">Notes de version personnalisées (optionnel)</Label>
+                <Input
+                  value={publishTarget.releaseNotes}
+                  onChange={(e) => setPublishTarget({ ...publishTarget, releaseNotes: e.target.value })}
+                  placeholder="ex: Correctif messagerie et carte"
+                  className="h-8 text-xs"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 pt-1">
+                <label className="flex items-center gap-2 text-xs cursor-pointer">
+                  <Switch
+                    checked={publishTarget.mandatory}
+                    onCheckedChange={(v) => setPublishTarget({ ...publishTarget, mandatory: v })}
+                  />
+                  <span>Obligatoire</span>
+                </label>
+                <label className="flex items-center gap-2 text-xs cursor-pointer">
+                  <Switch
+                    checked={publishTarget.unpause}
+                    onCheckedChange={(v) => setPublishTarget({ ...publishTarget, unpause: v })}
+                  />
+                  <span>Sortir de pause si gelé</span>
+                </label>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setPublishTarget(null)}>
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={
+                busyAction === 'publish' ||
+                !publishTarget?.bundleId ||
+                publishTarget.selectedChannels.length === 0
+              }
+              onClick={() => void handleConfirmPublish()}
+              className="bg-emerald-700 hover:bg-emerald-800 text-white gap-1.5"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>{busyAction === 'publish' ? 'Publication...' : 'Publier'}</span>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Confirmation Rollback (Règle 3 : AlertDialog dédié) */}
+      <AlertDialog open={Boolean(rollbackTarget)} onOpenChange={(o) => !o && setRollbackTarget(null)}>
+        <AlertDialogContent className="w-[calc(100%-2rem)] sm:max-w-md rounded-xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="flex items-center gap-2 text-base">
+              <History className="w-4 h-4 text-amber-600" />
+              <span>Confirmer le rollback</span>
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs">
+              Le canal <strong>{rollbackTarget?.appLabel}</strong> va revenir de{' '}
+              <code className="font-mono">{rollbackTarget?.activeBundleId || '-'}</code> vers{' '}
+              <code className="font-mono">{rollbackTarget?.previousBundleId || '-'}</code>. Les autres canaux ne seront pas modifiés.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Annuler</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => void handleConfirmRollback()}
+              className="bg-amber-600 hover:bg-amber-700 text-white"
+            >
+              Effectuer le rollback
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Confirmation Suppression canal personnalisé */}
+      <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
+        <AlertDialogContent className="w-[calc(100%-2rem)] sm:max-w-md rounded-xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-base">Supprimer le canal</AlertDialogTitle>
+            <AlertDialogDescription className="text-xs">
+              Voulez-vous supprimer définitivement le canal <strong>{deleteTarget?.appLabel}</strong> (
+              <code className="font-mono">{deleteTarget?.channelKey}</code>) ?
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Annuler</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => void handleConfirmDelete()}
+              className="bg-red-600 hover:bg-red-700 text-white"
+            >
+              Supprimer
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}

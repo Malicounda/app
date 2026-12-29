@@ -173,6 +173,7 @@ interface CorrectionLogItem {
   hasBeforePhoto?: boolean;
   hasAfterPhoto?: boolean;
   photoWasReplaced?: boolean;
+  originalAiFlagStatus?: string | null;
   beforePhotoUrl?: string;
   afterPhotoUrl?: string;
   originalSpeciesName: string | null;
@@ -2041,10 +2042,22 @@ export default function AiSpeciesPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {/* Carte AVANT */}
                 <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <Badge variant="outline" className="bg-white text-slate-800 border-slate-300">
-                      Avant (Déclaré initialement)
-                    </Badge>
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <Badge variant="outline" className="bg-white text-slate-800 border-slate-300">
+                        Avant (Déclaré initialement)
+                      </Badge>
+                      {previewLog.originalAiFlagStatus === 'no_animal' && (
+                        <Badge className="bg-red-100 text-red-800 border border-red-200 text-[10px] px-1.5 py-0">
+                          Photo signalée
+                        </Badge>
+                      )}
+                      {previewLog.originalAiFlagStatus === 'mismatch' && (
+                        <Badge className="bg-amber-100 text-amber-800 border border-amber-200 text-[10px] px-1.5 py-0">
+                          Signalée (écart)
+                        </Badge>
+                      )}
+                    </div>
                     <span className="text-[11px] text-muted-foreground">
                       Qté {previewLog.originalQuantity ?? 1}
                     </span>
