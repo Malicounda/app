@@ -792,6 +792,7 @@ export async function publishBundleToChannels(
     mandatory?: boolean;
     minVersionCode?: number;
     unpause?: boolean;
+    autoPublish?: boolean;
   },
   actor: OtaActor
 ): Promise<string[]> {
@@ -812,7 +813,7 @@ export async function publishBundleToChannels(
     if (!isValidChannelKey(chKey)) continue;
 
     const chRes = await pg.query(
-      `SELECT channel_key, active_bundle_id, min_version_code, mandatory, paused, release_notes FROM ota_channel_releases WHERE channel_key = $1 LIMIT 1`,
+      `SELECT channel_key, active_bundle_id, min_version_code, auto_publish, mandatory, paused, release_notes FROM ota_channel_releases WHERE channel_key = $1 LIMIT 1`,
       [chKey]
     );
     const ch = chRes.rows?.[0];
@@ -831,6 +832,8 @@ export async function publishBundleToChannels(
         ? Math.max(1, Number(options.minVersionCode) || 1)
         : Number(ch.min_version_code);
     const nextPaused = options.unpause ? false : Boolean(ch.paused);
+    const nextAutoPublish =
+      options.autoPublish !== undefined ? Boolean(options.autoPublish) : Boolean(ch.auto_publish);
 
     await pg.query(
       `
@@ -839,15 +842,16 @@ export async function publishBundleToChannels(
           previous_bundle_id = CASE WHEN active_bundle_id IS NOT NULL AND active_bundle_id <> $2 THEN active_bundle_id ELSE previous_bundle_id END,
           active_bundle_id = $2,
           min_version_code = $3,
-          mandatory = $4,
-          paused = $5,
-          release_notes = $6,
-          updated_by_id = $7,
-          updated_by_name = $8,
+          auto_publish = $4,
+          mandatory = $5,
+          paused = $6,
+          release_notes = $7,
+          updated_by_id = $8,
+          updated_by_name = $9,
           updated_at = NOW()
         WHERE channel_key = $1
       `,
-      [chKey, bundleId, nextMinVc, nextMandatory, nextPaused, nextNotes, actor.id, actor.name]
+      [chKey, bundleId, nextMinVc, nextAutoPublish, nextMandatory, nextPaused, nextNotes, actor.id, actor.name]
     );
 
     await pg.query(
@@ -866,6 +870,7 @@ export async function publishBundleToChannels(
           version: bundle.version,
           mandatory: nextMandatory,
           minVersionCode: nextMinVc,
+          autoPublish: nextAutoPublish,
         }),
       ]
     );

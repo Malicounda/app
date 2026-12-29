@@ -57,6 +57,7 @@ const publishSingleSchema = z.object({
   mandatory: z.boolean().optional(),
   minVersionCode: z.coerce.number().int().min(1).max(9999).optional(),
   unpause: z.boolean().optional(),
+  autoPublish: z.boolean().optional(),
 });
 
 function extractActor(req: Request) {

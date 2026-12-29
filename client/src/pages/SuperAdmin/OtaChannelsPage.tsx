@@ -176,7 +176,7 @@ export default function OtaChannelsPage() {
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [overview, setOverview] = useState<OtaOverviewResponse | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'channels' | 'bundles' | 'audit'>('channels');
+  const [activeTab, setActiveTab] = useState<'channels' | 'versions' | 'bundles' | 'audit'>('channels');
   const [platformFilter, setPlatformFilter] = useState<'all' | PlatformType>('all');
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search);
@@ -195,6 +195,13 @@ export default function OtaChannelsPage() {
   } | null>(null);
   const [rollbackTarget, setRollbackTarget] = useState<OtaChannelItem | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<OtaChannelItem | null>(null);
+  const [selectedVersionChannelKey, setSelectedVersionChannelKey] = useState<string>('');
+  const [switchVersionConfirm, setSwitchVersionConfirm] = useState<{
+    channel: OtaChannelItem;
+    bundle: OtaBundleItem;
+    isDowngrade: boolean;
+    pinManual: boolean;
+  } | null>(null);
 
   // Formulaire création canal
   const [newKey, setNewKey] = useState('');
@@ -426,6 +433,44 @@ export default function OtaChannelsPage() {
     }
   };
 
+  const handleConfirmSwitchVersion = async () => {
+    if (!switchVersionConfirm) return;
+    const { channel, bundle, isDowngrade, pinManual } = switchVersionConfirm;
+    setBusyAction(`switch:${channel.channelKey}:${bundle.bundleId}`);
+    try {
+      const res = await authenticatedFetch(
+        `/api/superadmin/ota-channels/channels/${encodeURIComponent(channel.channelKey)}/publish`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            bundleId: bundle.bundleId,
+            unpause: channel.paused,
+            ...(pinManual ? { autoPublish: false } : {}),
+          }),
+        }
+      );
+      const json = await res.json();
+      if (!res.ok) throw new Error(json?.message || 'Opération impossible.');
+      if (json.overview) setOverview(json.overview);
+      setSwitchVersionConfirm(null);
+      toast({
+        title: isDowngrade ? 'Canal rétrogradé' : 'Version attribuée',
+        description: `${channel.appLabel} diffuse désormais ${bundle.bundleId} (v${bundle.version})${
+          pinManual ? ' en mode Manuel ciblé' : ''
+        }.`,
+      });
+    } catch (err: any) {
+      toast({
+        title: 'Erreur',
+        description: err?.message || 'Impossible de changer la version de ce canal.',
+        variant: 'destructive',
+      });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     setBusyAction(`del:${deleteTarget.channelKey}`);
@@ -473,6 +518,24 @@ export default function OtaChannelsPage() {
   const bundles = overview?.bundles || [];
   const auditLogs = overview?.auditLogs || [];
   const stats = overview?.stats;
+  const latestAvailableBundle = useMemo(
+    () => bundles.find((b) => b.fileAvailable) || null,
+    [bundles]
+  );
+  const effectiveVersionChannel = useMemo(() => {
+    const list = overview?.channels || [];
+    if (list.length === 0) return null;
+    if (selectedVersionChannelKey) {
+      const found = list.find((c) => c.channelKey === selectedVersionChannelKey);
+      if (found) return found;
+    }
+    return list[0];
+  }, [selectedVersionChannelKey, overview?.channels]);
+
+  const openChannelVersionsTab = (channelKey: string) => {
+    setSelectedVersionChannelKey(channelKey);
+    setActiveTab('versions');
+  };
 
   return (
     <div className="space-y-4 max-w-full min-w-0">
@@ -537,6 +600,19 @@ export default function OtaChannelsPage() {
         >
           <Rocket className="w-3.5 h-3.5" />
           <span>Canaux par application ({overview?.channels.length ?? 0})</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('versions')}
+          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            activeTab === 'versions'
+              ? 'bg-emerald-50 text-emerald-900 border border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-200 dark:border-emerald-800'
+              : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
+          }`}
+        >
+          <History className="w-3.5 h-3.5" />
+          <span>Versions par canal</span>
         </button>
 
         <button
@@ -630,7 +706,10 @@ export default function OtaChannelsPage() {
                   <tbody className="divide-y divide-border">
                     {filteredChannels.map((ch) => {
                       const isLatest =
-                        Boolean(stats?.latestBundleId) && ch.activeBundleId === stats?.latestBundleId;
+                        Boolean(latestAvailableBundle?.bundleId) &&
+                        ch.activeBundleId === latestAvailableBundle?.bundleId;
+                      const canRollback =
+                        Boolean(ch.previousBundleId) && ch.previousBundleId !== ch.activeBundleId;
                       return (
                         <tr key={ch.channelKey} className="hover:bg-muted/25 transition-colors">
                           <td className="px-3.5 py-3 align-middle">
@@ -733,35 +812,62 @@ export default function OtaChannelsPage() {
 
                           <td className="px-3.5 py-3 align-middle text-right">
                             <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              {isLatest && !ch.paused ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled
+                                  title="Ce canal utilise déjà le dernier build disponible"
+                                  className="h-7 px-2.5 text-[11px] gap-1 whitespace-nowrap shrink-0 border-emerald-200 bg-emerald-50/70 text-emerald-700 disabled:opacity-90"
+                                >
+                                  <CheckCircle2 className="w-3 h-3" />
+                                  <span>À jour</span>
+                                </Button>
+                              ) : (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  disabled={!latestAvailableBundle}
+                                  onClick={() =>
+                                    setPublishTarget({
+                                      mode: 'single',
+                                      selectedChannels: [ch.channelKey],
+                                      bundleId: latestAvailableBundle?.bundleId || ch.activeBundleId || '',
+                                      releaseNotes: ch.releaseNotes || '',
+                                      mandatory: ch.mandatory,
+                                      unpause: ch.paused,
+                                    })
+                                  }
+                                  className="h-7 px-2.5 text-[11px] gap-1 whitespace-nowrap shrink-0 border-emerald-300 bg-emerald-600 text-white hover:bg-emerald-700"
+                                >
+                                  <Rocket className="w-3 h-3" />
+                                  <span>Mettre à jour</span>
+                                </Button>
+                              )}
+
                               <Button
                                 type="button"
                                 size="sm"
                                 variant="outline"
                                 disabled={bundles.length === 0}
-                                onClick={() =>
-                                  setPublishTarget({
-                                    mode: 'single',
-                                    selectedChannels: [ch.channelKey],
-                                    bundleId: bundles[0]?.bundleId || ch.activeBundleId || '',
-                                    releaseNotes: ch.releaseNotes || '',
-                                    mandatory: ch.mandatory,
-                                    unpause: ch.paused,
-                                  })
-                                }
-                                className="h-7 px-2.5 text-[11px] gap-1 whitespace-nowrap shrink-0 border-emerald-300 text-emerald-800 hover:bg-emerald-50"
+                                onClick={() => openChannelVersionsTab(ch.channelKey)}
+                                title="Voir la liste chronologique des versions et choisir ou rétrograder"
+                                className="h-7 px-2 text-[11px] gap-1 whitespace-nowrap shrink-0"
                               >
-                                <Rocket className="w-3 h-3" />
-                                <span>Publier</span>
+                                <History className="w-3 h-3" />
+                                <span>Versions</span>
                               </Button>
 
                               <Button
                                 type="button"
                                 size="sm"
                                 variant="outline"
-                                disabled={!ch.previousBundleId || busyAction === `rollback:${ch.channelKey}`}
+                                disabled={!canRollback || busyAction === `rollback:${ch.channelKey}`}
                                 onClick={() => setRollbackTarget(ch)}
                                 title={
-                                  ch.previousBundleId
+                                  canRollback
                                     ? `Revenir vers ${ch.previousBundleId}`
                                     : 'Aucune version précédente sur ce canal'
                                 }
@@ -819,7 +925,305 @@ export default function OtaChannelsPage() {
         </>
       )}
 
-      {/* ONGLET 2 : Catalogue des builds */}
+      {/* ONGLET 2 : Versions par canal (sous-onglet par application + chronologie des builds) */}
+      {activeTab === 'versions' && (
+        <div className="space-y-3">
+          {/* Sélecteur d'onglets par application / canal */}
+          <div className="bg-card border border-border rounded-lg p-2 flex flex-wrap items-center gap-1.5">
+            {(overview?.channels || []).map((ch) => {
+              const isSelected = effectiveVersionChannel?.channelKey === ch.channelKey;
+              return (
+                <button
+                  key={ch.channelKey}
+                  type="button"
+                  onClick={() => setSelectedVersionChannelKey(ch.channelKey)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    isSelected
+                      ? 'bg-emerald-50 text-emerald-900 border border-emerald-300 shadow-2xs dark:bg-emerald-950/60 dark:text-emerald-200 dark:border-emerald-700'
+                      : 'border border-transparent text-muted-foreground hover:text-foreground hover:bg-muted/50'
+                  }`}
+                >
+                  <PlatformIcon type={ch.platformType} className="w-3.5 h-3.5 shrink-0" />
+                  <span>{ch.appLabel}</span>
+                  {ch.paused && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-amber-500" title="En pause" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {effectiveVersionChannel && (() => {
+            const activeIdx = bundles.findIndex((b) => b.bundleId === effectiveVersionChannel.activeBundleId);
+            const channelHistory = auditLogs.filter(
+              (log) => log.channelKey === effectiveVersionChannel.channelKey
+            );
+
+            return (
+              <div className="space-y-3">
+                {/* Bandeau d'état du canal sélectionné */}
+                <div className="bg-card border border-border rounded-lg p-3 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="h-9 w-9 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 flex items-center justify-center text-emerald-700 shrink-0">
+                      <PlatformIcon type={effectiveVersionChannel.platformType} className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-foreground flex items-center gap-1.5 flex-wrap">
+                        <span>{effectiveVersionChannel.appLabel}</span>
+                        <Badge variant="outline" className="text-[10px] font-mono">
+                          {effectiveVersionChannel.channelKey}
+                        </Badge>
+                        {effectiveVersionChannel.paused ? (
+                          <Badge className="bg-amber-100 text-amber-900 border border-amber-200 text-[10px]">
+                            En pause
+                          </Badge>
+                        ) : (
+                          <Badge className="bg-emerald-100 text-emerald-900 border border-emerald-200 text-[10px]">
+                            Actif
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-muted-foreground mt-0.5">
+                        Version servie aux utilisateurs :{' '}
+                        <code className="font-mono font-semibold text-foreground">
+                          {effectiveVersionChannel.activeBundleId || 'Aucune'}
+                        </code>
+                        {effectiveVersionChannel.activeVersion ? ` (v${effectiveVersionChannel.activeVersion})` : ''} - Mode{' '}
+                        <strong>{effectiveVersionChannel.autoPublish ? 'Auto-sync' : 'Manuel ciblé'}</strong> - minVersionCode{' '}
+                        <strong>{effectiveVersionChannel.minVersionCode}</strong>
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => openConfigModal(effectiveVersionChannel)}
+                      className="h-7 px-2.5 text-[11px] gap-1 whitespace-nowrap shrink-0"
+                    >
+                      <Settings2 className="w-3.5 h-3.5" />
+                      <span>Configurer</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => void handleTogglePause(effectiveVersionChannel)}
+                      className="h-7 px-2.5 text-[11px] gap-1 whitespace-nowrap shrink-0"
+                    >
+                      {effectiveVersionChannel.paused ? <Play className="w-3 h-3" /> : <Pause className="w-3 h-3" />}
+                      <span>{effectiveVersionChannel.paused ? 'Reprendre' : 'Pause'}</span>
+                    </Button>
+                  </div>
+                </div>
+
+                {/* Liste chronologique des builds (du plus récent au plus ancien) */}
+                <div className="bg-card border border-border rounded-lg overflow-hidden">
+                  <div className="px-3.5 py-2.5 border-b border-border bg-muted/30 flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-foreground">
+                      Historique chronologique des builds ({bundles.length})
+                    </span>
+                    <span className="text-[11px] text-muted-foreground">
+                      Choisissez la version à diffuser pour la prochaine mise à jour de ce canal
+                    </span>
+                  </div>
+
+                  {bundles.length === 0 ? (
+                    <div className="py-10 text-center text-xs text-muted-foreground">
+                      Aucun build archivé dans le catalogue.
+                    </div>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs">
+                        <thead className="bg-muted/20 border-b border-border text-[11px] uppercase tracking-wider text-muted-foreground">
+                          <tr>
+                            <th className="text-left px-3.5 py-2 font-semibold">Date du build</th>
+                            <th className="text-left px-3.5 py-2 font-semibold">Version / Bundle</th>
+                            <th className="text-left px-3.5 py-2 font-semibold">Taille et empreinte</th>
+                            <th className="text-left px-3.5 py-2 font-semibold">État pour ce canal</th>
+                            <th className="text-right px-3.5 py-2 font-semibold">Action</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-border">
+                          {bundles.map((b, idx) => {
+                            const isCurrent =
+                              b.bundleId === effectiveVersionChannel.activeBundleId &&
+                              !effectiveVersionChannel.paused;
+                            const isAssignedWhilePaused =
+                              b.bundleId === effectiveVersionChannel.activeBundleId &&
+                              effectiveVersionChannel.paused;
+                            const isDowngrade = activeIdx !== -1 && idx > activeIdx;
+                            const isNewest = idx === 0;
+                            const isRowBusy =
+                              busyAction === `switch:${effectiveVersionChannel.channelKey}:${b.bundleId}`;
+
+                            return (
+                              <tr
+                                key={b.bundleId}
+                                className={
+                                  isCurrent
+                                    ? 'bg-emerald-50/45 dark:bg-emerald-950/25'
+                                    : 'hover:bg-muted/25 transition-colors'
+                                }
+                              >
+                                <td className="px-3.5 py-2.5 whitespace-nowrap text-muted-foreground">
+                                  <div className="font-medium text-foreground">{formatDateFr(b.publishedAt)}</div>
+                                  <div className="text-[10px] text-muted-foreground">
+                                    {isNewest ? 'Build le plus récent' : `Archive #${bundles.length - idx}`}
+                                  </div>
+                                </td>
+
+                                <td className="px-3.5 py-2.5">
+                                  <div className="flex items-center gap-1.5 flex-wrap">
+                                    <code className="font-mono font-semibold text-foreground">{b.bundleId}</code>
+                                    <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
+                                      v{b.version}
+                                    </Badge>
+                                  </div>
+                                  {b.notes && (
+                                    <div className="text-[11px] text-muted-foreground truncate max-w-[260px] mt-0.5">
+                                      {b.notes}
+                                    </div>
+                                  )}
+                                </td>
+
+                                <td className="px-3.5 py-2.5">
+                                  <div className="text-foreground">{formatSizeMo(b.zipSizeBytes)}</div>
+                                  <code className="font-mono text-[10px] text-muted-foreground">
+                                    SHA-256 : {b.checksum.slice(0, 12)}...
+                                  </code>
+                                </td>
+
+                                <td className="px-3.5 py-2.5">
+                                  {isCurrent ? (
+                                    <Badge className="bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px]">
+                                      En ligne (active)
+                                    </Badge>
+                                  ) : isAssignedWhilePaused ? (
+                                    <Badge className="bg-amber-100 text-amber-900 border border-amber-200 text-[10px]">
+                                      Assignée (canal en pause)
+                                    </Badge>
+                                  ) : !b.fileAvailable ? (
+                                    <Badge variant="outline" className="text-amber-700 border-amber-300 text-[10px]">
+                                      ZIP absent
+                                    </Badge>
+                                  ) : isDowngrade ? (
+                                    <Badge variant="outline" className="text-slate-600 border-slate-300 text-[10px]">
+                                      Version antérieure
+                                    </Badge>
+                                  ) : (
+                                    <Badge className="bg-sky-100 text-sky-900 border border-sky-200 text-[10px]">
+                                      Plus récente disponible
+                                    </Badge>
+                                  )}
+                                </td>
+
+                                <td className="px-3.5 py-2.5 text-right">
+                                  {isCurrent ? (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      disabled
+                                      className="h-7 px-2.5 text-[11px] gap-1 border-emerald-200 bg-emerald-50 text-emerald-800 disabled:opacity-90 whitespace-nowrap"
+                                    >
+                                      <CheckCircle2 className="w-3 h-3" />
+                                      <span>Actif</span>
+                                    </Button>
+                                  ) : !b.fileAvailable ? (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      disabled
+                                      className="h-7 px-2.5 text-[11px] whitespace-nowrap"
+                                    >
+                                      Indisponible
+                                    </Button>
+                                  ) : isDowngrade ? (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      disabled={isRowBusy}
+                                      onClick={() =>
+                                        setSwitchVersionConfirm({
+                                          channel: effectiveVersionChannel,
+                                          bundle: b,
+                                          isDowngrade: true,
+                                          pinManual: true,
+                                        })
+                                      }
+                                      className="h-7 px-2.5 text-[11px] gap-1 border-amber-300 text-amber-800 hover:bg-amber-50 whitespace-nowrap"
+                                    >
+                                      <RotateCcw className="w-3 h-3" />
+                                      <span>Rétrograder</span>
+                                    </Button>
+                                  ) : (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      disabled={isRowBusy}
+                                      onClick={() =>
+                                        setSwitchVersionConfirm({
+                                          channel: effectiveVersionChannel,
+                                          bundle: b,
+                                          isDowngrade: false,
+                                          pinManual: false,
+                                        })
+                                      }
+                                      className="h-7 px-2.5 text-[11px] gap-1 bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap"
+                                    >
+                                      <Rocket className="w-3 h-3" />
+                                      <span>{isAssignedWhilePaused ? 'Réactiver' : 'Choisir'}</span>
+                                    </Button>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+
+                {/* Mini historique récent propre à ce canal */}
+                {channelHistory.length > 0 && (
+                  <div className="bg-card border border-border rounded-lg overflow-hidden">
+                    <div className="px-3.5 py-2 border-b border-border bg-muted/20 text-[11px] font-semibold text-muted-foreground">
+                      Derniers changements sur {effectiveVersionChannel.appLabel}
+                    </div>
+                    <div className="divide-y divide-border">
+                      {channelHistory.slice(0, 6).map((h) => (
+                        <div
+                          key={h.id}
+                          className="px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                        >
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-muted-foreground">{formatDateFr(h.createdAt)}</span>
+                            <Badge variant="outline" className="text-[10px]">
+                              {formatActionLabel(h.action)}
+                            </Badge>
+                            <code className="font-mono text-[10px]">
+                              {h.fromBundleId || '-'} {'->'} {h.toBundleId || '-'}
+                            </code>
+                          </div>
+                          <span className="text-muted-foreground">{h.actorName || '-'}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      )}
+
+      {/* ONGLET 3 : Catalogue des builds */}
       {activeTab === 'bundles' && (
         <div className="bg-card border border-border rounded-lg overflow-hidden">
           {bundles.length === 0 ? (
@@ -1272,17 +1676,25 @@ export default function OtaChannelsPage() {
                 <Label className="text-xs">Canaux ciblés ({publishTarget.selectedChannels.length})</Label>
                 <div className="border border-border rounded-lg divide-y divide-border max-h-48 overflow-y-auto">
                   {(overview?.channels || []).map((ch) => {
-                    const checked = publishTarget.selectedChannels.includes(ch.channelKey);
+                    const alreadyOnBundle =
+                      Boolean(publishTarget.bundleId) &&
+                      ch.activeBundleId === publishTarget.bundleId &&
+                      !ch.paused;
+                    const checked = !alreadyOnBundle && publishTarget.selectedChannels.includes(ch.channelKey);
                     return (
                       <label
                         key={ch.channelKey}
-                        className="flex items-center justify-between gap-2 px-3 py-2 cursor-pointer hover:bg-muted/30 text-xs"
+                        className={`flex items-center justify-between gap-2 px-3 py-2 text-xs ${
+                          alreadyOnBundle ? 'opacity-60 cursor-not-allowed bg-muted/20' : 'cursor-pointer hover:bg-muted/30'
+                        }`}
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <input
                             type="checkbox"
+                            disabled={alreadyOnBundle}
                             checked={checked}
                             onChange={() => {
+                              if (alreadyOnBundle) return;
                               const next = checked
                                 ? publishTarget.selectedChannels.filter((k) => k !== ch.channelKey)
                                 : [...publishTarget.selectedChannels, ch.channelKey];
@@ -1294,8 +1706,16 @@ export default function OtaChannelsPage() {
                           <span className="font-medium truncate">{ch.appLabel}</span>
                           <code className="text-[10px] text-muted-foreground">({ch.channelKey})</code>
                         </div>
-                        <span className="text-[10px] text-muted-foreground shrink-0">
-                          {ch.paused ? 'En pause' : ch.activeBundleId || 'Aucun'}
+                        <span className="text-[10px] shrink-0">
+                          {alreadyOnBundle ? (
+                            <Badge className="bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px] px-1.5 py-0">
+                              Déjà à jour
+                            </Badge>
+                          ) : ch.paused ? (
+                            <span className="text-amber-700">En pause</span>
+                          ) : (
+                            <span className="text-muted-foreground">{ch.activeBundleId || 'Aucun'}</span>
+                          )}
                         </span>
                       </label>
                     );
@@ -1353,6 +1773,56 @@ export default function OtaChannelsPage() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Confirmation changement de version / rétrogradation sur un canal */}
+      <AlertDialog open={Boolean(switchVersionConfirm)} onOpenChange={(o) => !o && setSwitchVersionConfirm(null)}>
+        <AlertDialogContent className="w-[calc(100%-2rem)] sm:max-w-md rounded-xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-base">
+              {switchVersionConfirm?.isDowngrade ? 'Confirmer la rétrogradation' : 'Attribuer cette version'}
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs space-y-2">
+              <span className="block">
+                Le canal <strong>{switchVersionConfirm?.channel.appLabel}</strong> va diffuser le build{' '}
+                <code className="font-mono">{switchVersionConfirm?.bundle.bundleId}</code> (v
+                {switchVersionConfirm?.bundle.version} du {formatDateFr(switchVersionConfirm?.bundle.publishedAt)}) aux
+                utilisateurs. Aucun autre canal ne sera touché.
+              </span>
+              {switchVersionConfirm && (
+                <label className="flex items-center gap-2 pt-1 text-foreground cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={switchVersionConfirm.pinManual}
+                    onChange={(e) =>
+                      setSwitchVersionConfirm({
+                        ...switchVersionConfirm,
+                        pinManual: e.target.checked,
+                      })
+                    }
+                    className="rounded border-slate-300 accent-emerald-700"
+                  />
+                  <span>
+                    Verrouiller ce canal en mode Manuel ciblé (ne pas écraser automatiquement au prochain déploiement)
+                  </span>
+                </label>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Annuler</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => void handleConfirmSwitchVersion()}
+              className={
+                switchVersionConfirm?.isDowngrade
+                  ? 'bg-amber-600 hover:bg-amber-700 text-white'
+                  : 'bg-emerald-700 hover:bg-emerald-800 text-white'
+              }
+            >
+              {switchVersionConfirm?.isDowngrade ? 'Rétrograder' : 'Appliquer'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Confirmation Rollback (Règle 3 : AlertDialog dédié) */}
       <AlertDialog open={Boolean(rollbackTarget)} onOpenChange={(o) => !o && setRollbackTarget(null)}>

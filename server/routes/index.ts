@@ -94,9 +94,10 @@ export function createApiRouter(): Router {
     res.status(200).json({ status: 'ok', uptime: process.uptime() });
   });
 
-  // Endpoints publics (ex: contact support direct, télémétrie crashs APK/Client)
+  // Endpoints publics (ex: contact support direct, télémétrie crashs APK/Client, distribution OTA dynamique)
   api.use('/public', publicRoutes);
   api.use('/client-diagnostics', clientDiagnosticsPublicRoutes);
+  api.use('/ota', otaPublicRoutes);
 
   // Passerelle API Partenaires contrôlée à 3 niveaux (avant les routeurs '/' protégés par session utilisateur)
   api.use('/partner/v1', partnerGatewayRoutes);
@@ -243,9 +244,6 @@ export function createApiRouter(): Router {
 
   // Routes Pilotage IA d'identification des espèces et journal des corrections (SuperAdmin uniquement)
   api.use('/superadmin/ai-species', superadminAiSpeciesRoutes);
-
-  // Distribution OTA dynamique par canal (manifest.json et archives ZIP)
-  api.use('/ota', otaPublicRoutes);
 
   // Pilotage SuperAdmin des mises à jour OTA par canal (APK, Desktop, Web)
   api.use('/superadmin/ota-channels', superadminOtaChannelsRoutes);

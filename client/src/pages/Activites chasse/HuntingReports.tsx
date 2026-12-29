@@ -1841,11 +1841,11 @@ export default function HuntingReports() {
                   {/* Zone Photo / Caméra unifiée */}
                   <div className="relative">
                     {hasCaptured && capturedDataUrl ? (
-                      <div className="relative rounded-xl overflow-hidden bg-stone-950 border-2 border-emerald-500 shadow-sm">
+                      <div className="relative w-full rounded-xl overflow-hidden bg-stone-100 border-2 border-emerald-500 shadow-sm">
                         <img
                           src={capturedDataUrl}
                           alt="Photo capturée"
-                          className="w-full h-56 sm:h-64 object-contain bg-stone-950"
+                          className="block w-full aspect-[4/3] max-h-64 object-cover object-center"
                         />
                         <div className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-emerald-600 text-white px-2.5 py-1 text-xs font-semibold shadow whitespace-nowrap">
                           <Check className="h-3.5 w-3.5 shrink-0" />
