@@ -762,6 +762,9 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
   const [drawMenuOpen, setDrawMenuOpen] = useState(false);
   const drawMenuRef = useRef<HTMLDivElement | null>(null);
   const [drawLayerName, setDrawLayerName] = useState('');
+  const [drawBarPos, setDrawBarPos] = useState<{ left: number; top: number } | null>(null);
+  const drawBarRef = useRef<HTMLDivElement | null>(null);
+  const drawBarDragStateRef = useRef<{ startX: number; startY: number; origLeft: number; origTop: number } | null>(null);
   const [styleMenuOpen, setStyleMenuOpen] = useState(false);
   const [styleModalPos, setStyleModalPos] = useState<{ left: number; top: number } | null>(null);
   const styleModalRef = useRef<HTMLDivElement | null>(null);
@@ -1172,6 +1175,55 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
       description: `Surface : ${surfaceHa.toLocaleString('fr-FR')} ha - Périmètre : ${perimeterKm.toLocaleString('fr-FR')} km`,
     });
   };
+
+  const handleDrawBarDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest('button, input, select, textarea')) return;
+    const bar = drawBarRef.current;
+    const parent = bar?.offsetParent as HTMLElement | null;
+    if (!bar || !parent) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const origLeft = bar.offsetLeft;
+    const origTop = bar.offsetTop;
+    drawBarDragStateRef.current = { startX: e.clientX, startY: e.clientY, origLeft, origTop };
+    const onMove = (ev: PointerEvent) => {
+      const ds = drawBarDragStateRef.current;
+      if (!ds) return;
+      const maxLeft = Math.max(8, parent.clientWidth - bar.offsetWidth - 8);
+      const maxTop = Math.max(8, parent.clientHeight - bar.offsetHeight - 8);
+      const nextLeft = Math.min(maxLeft, Math.max(8, ds.origLeft + (ev.clientX - ds.startX)));
+      const nextTop = Math.min(maxTop, Math.max(8, ds.origTop + (ev.clientY - ds.startY)));
+      setDrawBarPos({ left: nextLeft, top: nextTop });
+    };
+    const onUp = () => {
+      drawBarDragStateRef.current = null;
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  // Garder la barre flottante de dessin calée dans le viewport lors d'un redimensionnement
+  useEffect(() => {
+    if (!sigDrawSession) return;
+    const clampDrawBar = () => {
+      const bar = drawBarRef.current;
+      const parent = bar?.offsetParent as HTMLElement | null;
+      if (!bar || !parent) return;
+      const maxLeft = Math.max(8, parent.clientWidth - bar.offsetWidth - 8);
+      const maxTop = Math.max(8, parent.clientHeight - bar.offsetHeight - 8);
+      setDrawBarPos((prev) => {
+        if (!prev) return prev;
+        const clampedLeft = Math.min(maxLeft, Math.max(8, prev.left));
+        const clampedTop = Math.min(maxTop, Math.max(8, prev.top));
+        if (clampedLeft === prev.left && clampedTop === prev.top) return prev;
+        return { left: clampedLeft, top: clampedTop };
+      });
+    };
+    window.addEventListener('resize', clampDrawBar);
+    return () => window.removeEventListener('resize', clampDrawBar);
+  }, [sigDrawSession]);
 
   const handleStyleDragStart = (e: React.PointerEvent<HTMLDivElement>) => {
     if ((e.target as HTMLElement).closest('button')) return;
@@ -2453,151 +2505,178 @@ export const SigWorkbenchBar: React.FC<SigWorkbenchBarProps> = ({
         </div>
       )}
 
-      {/* Barre flottante compacte de numérisation SIG en direct (Point / Ligne / Polygone) */}
-      {sigDrawSession && drawLiveMetrics && (
-        <div
-          className="rounded-xl border border-[#0b5d3f]/40 bg-white/95 backdrop-blur shadow-xl px-2.5 py-1.5 flex flex-wrap items-center gap-2 text-xs"
-          style={{
-            position: 'absolute',
-            top: 12,
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 1060,
-            maxWidth: 'calc(100% - 24px)',
-          }}
-        >
-          <div className="flex items-center gap-1.5 shrink-0">
-            <span
-              className="w-2.5 h-2.5 rounded-full shrink-0 border border-white shadow-2xs"
-              style={{ backgroundColor: sigDrawSession.color }}
-            />
-            <span className="font-bold text-slate-900 whitespace-nowrap">
-              {sigDrawSession.mode === 'point'
-                ? 'Dessin : Points'
-                : sigDrawSession.mode === 'line'
-                  ? 'Dessin : Ligne'
-                  : 'Dessin : Polygone'}
-            </span>
-          </div>
+      {/* Barre flottante déplaçable, simple et flexible de numérisation SIG en direct (Point / Ligne / Polygone) */}
+      {sigDrawSession && drawLiveMetrics && (() => {
+        const estimatedBarW = 460;
+        const drawerRight = drawerOpen && !drawerMinimized
+          ? (drawerPos ? drawerPos.left : Math.max(12, leftReservePx)) + Math.min(388, Math.max(280, parentSize.width - 32)) + 12
+          : 12;
+        const availableCenterLeft = Math.round((parentSize.width - estimatedBarW) / 2);
+        const preferredDefaultLeft = Math.max(drawerRight, availableCenterLeft);
+        const maxDefaultLeft = Math.max(8, parentSize.width - Math.min(estimatedBarW, parentSize.width - 16) - 8);
+        const computedLeft = drawBarPos
+          ? Math.min(maxDefaultLeft, Math.max(8, drawBarPos.left))
+          : Math.min(maxDefaultLeft, Math.max(8, preferredDefaultLeft));
+        const computedTop = drawBarPos ? Math.max(8, drawBarPos.top) : 12;
 
-          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#0b5d3f] tabular-nums whitespace-nowrap">
-            {sigDrawSession.mode === 'point' && (
-              <>
-                <span>{drawLiveMetrics.count} point(s)</span>
-                {drawLiveMetrics.count >= 3 && (
-                  <span className="text-slate-600 font-medium">
-                    (Fermé : {drawLiveMetrics.areaHa.toLocaleString('fr-FR')} ha - {drawLiveMetrics.perimKm.toLocaleString('fr-FR')} km)
-                  </span>
-                )}
-              </>
-            )}
-            {sigDrawSession.mode === 'line' && (
-              <span>
-                {drawLiveMetrics.count} sommet(s) - Longueur :{' '}
-                {drawLiveMetrics.lengthKm >= 1
-                  ? `${drawLiveMetrics.lengthKm.toLocaleString('fr-FR')} km`
-                  : `${drawLiveMetrics.lengthM.toLocaleString('fr-FR')} m (${drawLiveMetrics.lengthKm.toLocaleString('fr-FR')} km)`}
-              </span>
-            )}
-            {sigDrawSession.mode === 'polygon' && (
-              <span>
-                {drawLiveMetrics.count} sommet(s) - Surface : {drawLiveMetrics.areaHa.toLocaleString('fr-FR')} ha - Périmètre :{' '}
-                {drawLiveMetrics.perimKm.toLocaleString('fr-FR')} km
-              </span>
-            )}
-          </div>
+        const modeTitle =
+          sigDrawSession.mode === 'point'
+            ? 'Points'
+            : sigDrawSession.mode === 'line'
+              ? 'Ligne'
+              : 'Polygone';
 
-          <div className="flex items-center gap-1 shrink-0">
-            <input
-              type="text"
-              value={drawLayerName}
-              onChange={(e) => setDrawLayerName(e.target.value)}
-              placeholder="Nom de la couche..."
-              className="h-7 w-[135px] rounded-md border border-slate-300 bg-white px-2 text-[11px] text-slate-800 focus:outline-none focus:border-[#0b5d3f]"
-            />
-            <input
-              type="color"
-              value={sigDrawSession.color}
-              onChange={(e) =>
-                onSigDrawSessionChange?.({
-                  ...sigDrawSession,
-                  color: e.target.value,
-                })
-              }
-              className="w-7 h-7 rounded-md border border-slate-300 cursor-pointer p-0.5 bg-white shrink-0"
-              title="Couleur de la couche"
-            />
-          </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              disabled={sigDrawSession.points.length === 0}
-              onClick={() =>
-                onSigDrawSessionChange?.({
-                  ...sigDrawSession,
-                  points: sigDrawSession.points.slice(0, -1),
-                })
-              }
-              className="inline-flex items-center gap-1 h-7 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-medium text-slate-700 disabled:opacity-40 whitespace-nowrap"
-              title="Annuler le dernier point (Ctrl+Z)"
+        return (
+          <div
+            ref={drawBarRef}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => e.stopPropagation()}
+            className="rounded-xl border border-[#0b5d3f]/35 bg-white/95 backdrop-blur shadow-2xl overflow-hidden text-xs max-w-[calc(100%-16px)] w-[min(468px,calc(100%-16px))]"
+            style={{
+              position: 'absolute',
+              left: computedLeft,
+              top: computedTop,
+              zIndex: 1060,
+            }}
+          >
+            {/* Ligne 1 : poignée de déplacement + mode actif + mesures temps réel + fermer */}
+            <div
+              onPointerDown={handleDrawBarDragStart}
+              title="Glisser pour déplacer la barre de dessin"
+              className="flex items-center justify-between gap-2 px-2.5 py-1.5 bg-slate-50/95 border-b border-slate-200/80 cursor-move select-none"
             >
-              <Undo2 className="w-3.5 h-3.5" />
-              <span>Annuler pt</span>
-            </button>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <GripHorizontal className="w-4 h-4 text-slate-400 shrink-0" />
+                <span
+                  className="w-2.5 h-2.5 rounded-full shrink-0 border border-white shadow-2xs"
+                  style={{ backgroundColor: sigDrawSession.color }}
+                />
+                <span className="font-bold text-slate-900 whitespace-nowrap">
+                  {modeTitle}
+                </span>
+                <span className="text-slate-300">|</span>
+                <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#0b5d3f] tabular-nums truncate">
+                  {sigDrawSession.mode === 'point' && (
+                    <span className="truncate">
+                      {drawLiveMetrics.count} pt(s)
+                      {drawLiveMetrics.count >= 3
+                        ? ` - ${drawLiveMetrics.areaHa.toLocaleString('fr-FR')} ha - ${drawLiveMetrics.perimKm.toLocaleString('fr-FR')} km`
+                        : ''}
+                    </span>
+                  )}
+                  {sigDrawSession.mode === 'line' && (
+                    <span className="truncate">
+                      {drawLiveMetrics.count} som. -{' '}
+                      {drawLiveMetrics.lengthKm >= 1
+                        ? `${drawLiveMetrics.lengthKm.toLocaleString('fr-FR')} km`
+                        : `${drawLiveMetrics.lengthM.toLocaleString('fr-FR')} m`}
+                    </span>
+                  )}
+                  {sigDrawSession.mode === 'polygon' && (
+                    <span className="truncate">
+                      {drawLiveMetrics.count} som. - {drawLiveMetrics.areaHa.toLocaleString('fr-FR')} ha -{' '}
+                      {drawLiveMetrics.perimKm.toLocaleString('fr-FR')} km
+                    </span>
+                  )}
+                </div>
+              </div>
 
-            {sigDrawSession.mode === 'point' ? (
-              <>
-                <button
-                  type="button"
-                  disabled={sigDrawSession.points.length < 1}
-                  onClick={() => finishDrawSession(false)}
-                  className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md bg-[#0b5d3f] hover:bg-[#094c33] text-white text-[11px] font-semibold disabled:opacity-40 whitespace-nowrap"
-                  title="Créer la couche de points"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Terminer</span>
-                </button>
-                {sigDrawSession.points.length >= 3 && (
-                  <button
-                    type="button"
-                    onClick={() => finishDrawSession(true)}
-                    className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md border border-[#0b5d3f] bg-emerald-50 hover:bg-emerald-100 text-[#0b5d3f] text-[11px] font-semibold whitespace-nowrap"
-                    title="Fermer les points en une couche polygone pour calculer la surface et le périmètre"
-                  >
-                    <span>Fermer en polygone</span>
-                  </button>
-                )}
-              </>
-            ) : (
               <button
                 type="button"
-                disabled={
-                  sigDrawSession.mode === 'line'
-                    ? sigDrawSession.points.length < 2
-                    : sigDrawSession.points.length < 3
-                }
-                onClick={() => finishDrawSession(false)}
-                className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md bg-[#0b5d3f] hover:bg-[#094c33] text-white text-[11px] font-semibold disabled:opacity-40 whitespace-nowrap"
-                title="Valider et créer la couche temporaire"
+                onClick={() => onSigDrawSessionChange?.(null)}
+                className="inline-flex items-center justify-center h-6 w-6 rounded-md border border-slate-200 bg-white hover:bg-red-50 hover:text-red-600 text-slate-500 shrink-0 transition-colors"
+                title="Annuler le dessin (Échap)"
+                aria-label="Annuler le dessin"
               >
-                <Check className="w-3.5 h-3.5" />
-                <span>Terminer</span>
+                <X className="w-3.5 h-3.5" />
               </button>
-            )}
+            </div>
 
-            <button
-              type="button"
-              onClick={() => onSigDrawSessionChange?.(null)}
-              className="inline-flex items-center justify-center h-7 w-7 rounded-md border border-slate-200 bg-white hover:bg-red-50 hover:text-red-600 text-slate-500 shrink-0"
-              title="Annuler le dessin (Échap)"
-              aria-label="Annuler le dessin"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
+            {/* Ligne 2 : nom de la couche, couleur et actions rapides flexibles */}
+            <div className="flex flex-wrap items-center justify-between gap-1.5 px-2.5 py-2">
+              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                <input
+                  type="text"
+                  value={drawLayerName}
+                  onChange={(e) => setDrawLayerName(e.target.value)}
+                  placeholder="Nom de la couche..."
+                  className="h-7 min-w-[110px] flex-1 rounded-md border border-slate-300 bg-white px-2 text-[11px] text-slate-800 focus:outline-none focus:border-[#0b5d3f]"
+                />
+                <input
+                  type="color"
+                  value={sigDrawSession.color}
+                  onChange={(e) =>
+                    onSigDrawSessionChange?.({
+                      ...sigDrawSession,
+                      color: e.target.value,
+                    })
+                  }
+                  className="w-7 h-7 rounded-md border border-slate-300 cursor-pointer p-0.5 bg-white shrink-0"
+                  title="Couleur de la couche"
+                />
+              </div>
+
+              <div className="flex items-center gap-1 shrink-0">
+                <button
+                  type="button"
+                  disabled={sigDrawSession.points.length === 0}
+                  onClick={() =>
+                    onSigDrawSessionChange?.({
+                      ...sigDrawSession,
+                      points: sigDrawSession.points.slice(0, -1),
+                    })
+                  }
+                  className="inline-flex items-center gap-1 h-7 px-2 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-medium text-slate-700 disabled:opacity-40 whitespace-nowrap shrink-0"
+                  title="Annuler le dernier point (Ctrl+Z)"
+                >
+                  <Undo2 className="w-3.5 h-3.5" />
+                  <span>Annuler pt</span>
+                </button>
+
+                {sigDrawSession.mode === 'point' ? (
+                  <>
+                    <button
+                      type="button"
+                      disabled={sigDrawSession.points.length < 1}
+                      onClick={() => finishDrawSession(false)}
+                      className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md bg-[#0b5d3f] hover:bg-[#094c33] text-white text-[11px] font-semibold disabled:opacity-40 whitespace-nowrap shrink-0"
+                      title="Créer la couche de points"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Terminer</span>
+                    </button>
+                    {sigDrawSession.points.length >= 3 && (
+                      <button
+                        type="button"
+                        onClick={() => finishDrawSession(true)}
+                        className="inline-flex items-center gap-1 h-7 px-2 rounded-md border border-[#0b5d3f] bg-emerald-50 hover:bg-emerald-100 text-[#0b5d3f] text-[11px] font-semibold whitespace-nowrap shrink-0"
+                        title="Fermer les points en une couche polygone pour calculer la surface et le périmètre"
+                      >
+                        <span>Polygone</span>
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={
+                      sigDrawSession.mode === 'line'
+                        ? sigDrawSession.points.length < 2
+                        : sigDrawSession.points.length < 3
+                    }
+                    onClick={() => finishDrawSession(false)}
+                    className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md bg-[#0b5d3f] hover:bg-[#094c33] text-white text-[11px] font-semibold disabled:opacity-40 whitespace-nowrap shrink-0"
+                    title="Valider et créer la couche temporaire"
+                  >
+                    <Check className="w-3.5 h-3.5" />
+                    <span>Terminer</span>
+                  </button>
+                )}
+              </div>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Panneau latéral Atelier SIG et Vérification spatiale (déplaçable, réductible, anti-superposition) */}
       {drawerOpen && (() => {

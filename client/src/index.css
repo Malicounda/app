@@ -764,3 +764,29 @@ html.scodi-apk-native [data-sonner-toaster].scodi-sonner-toaster [data-sonner-to
   width: 100% !important;
   max-width: 100% !important;
 }
+
+/* Mode dessin SIG actif : les couches, marqueurs, infobulles et popups existants
+   restent visibles mais deviennent transparents aux clics afin de pouvoir suivre
+   leurs contours librement avec un curseur réticule (crosshair) permanent. */
+.leaflet-container.scodi-sig-drawing,
+.leaflet-container.scodi-sig-drawing .leaflet-pane,
+.leaflet-container.scodi-sig-drawing .leaflet-pane * {
+  cursor: crosshair !important;
+}
+
+.leaflet-container.scodi-sig-drawing .leaflet-pane:not(.leaflet-map-pane):not(.leaflet-tile-pane),
+.leaflet-container.scodi-sig-drawing .leaflet-pane:not(.leaflet-map-pane):not(.leaflet-tile-pane) *,
+.leaflet-container.scodi-sig-drawing .leaflet-interactive {
+  pointer-events: none !important;
+}
+
+.leaflet-container.scodi-sig-drawing .leaflet-control-container,
+.leaflet-container.scodi-sig-drawing .leaflet-control-container * {
+  pointer-events: auto;
+  cursor: auto !important;
+}
+
+.leaflet-container.scodi-sig-drawing .leaflet-control-container button,
+.leaflet-container.scodi-sig-drawing .leaflet-control-container a {
+  cursor: pointer !important;
+}

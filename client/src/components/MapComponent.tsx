@@ -1209,6 +1209,29 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
     const sigDrawRubberRef = useRef<L.Polyline | null>(null);
     const onSigDrawAddPointRef = useRef<MapComponentProps['onSigDrawAddPoint']>(undefined);
     onSigDrawAddPointRef.current = (props as any).onSigDrawAddPoint;
+    const isSigDrawing = Boolean((props as any).sigDrawSession);
+
+    // Verrou continu du mode dessin : rend toutes les couches/marqueurs/popups actifs
+    // transparents aux clics et maintient le curseur réticule (crosshair) jusqu'à la fin du dessin.
+    useEffect(() => {
+      const map = mapRef.current;
+      if (!map || !isSigDrawing) return;
+
+      const mapEl = map.getContainer();
+      const prevCursor = mapEl.style.cursor;
+      mapEl.classList.add('scodi-sig-drawing');
+      mapEl.style.cursor = 'crosshair';
+      map.closePopup();
+
+      const wasDblClickEnabled = map.doubleClickZoom.enabled();
+      if (wasDblClickEnabled) map.doubleClickZoom.disable();
+
+      return () => {
+        mapEl.classList.remove('scodi-sig-drawing');
+        mapEl.style.cursor = prevCursor;
+        if (wasDblClickEnabled) map.doubleClickZoom.enable();
+      };
+    }, [isSigDrawing, mapReady]);
 
     useEffect(() => {
       const map = mapRef.current;
@@ -1234,28 +1257,6 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
         drawPaneEl.style.zIndex = '710';
         drawPaneEl.style.pointerEvents = 'none';
       }
-
-      const mapEl = map.getContainer();
-      const prevCursor = mapEl.style.cursor;
-      mapEl.style.cursor = 'crosshair';
-
-      const panesToMute: Array<{ el: HTMLElement; prev: string }> = [];
-      const allPanes = map.getPanes() as Record<string, HTMLElement | undefined>;
-      for (const [paneName, paneEl] of Object.entries(allPanes)) {
-        if (
-          paneEl &&
-          (paneName === 'overlayPane' ||
-            paneName === 'markerPane' ||
-            paneName === 'sigWorkPane' ||
-            paneName.startsWith('sigWorkSlot_'))
-        ) {
-          panesToMute.push({ el: paneEl, prev: paneEl.style.pointerEvents });
-          paneEl.style.pointerEvents = 'none';
-        }
-      }
-
-      const wasDblClickEnabled = map.doubleClickZoom.enabled();
-      if (wasDblClickEnabled) map.doubleClickZoom.disable();
 
       const group = L.layerGroup();
       const { mode, points, color } = drawSession;
@@ -1350,11 +1351,6 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       return () => {
         map.off('click', onMapClick);
         map.off('mousemove', onMouseMove);
-        mapEl.style.cursor = prevCursor;
-        for (const item of panesToMute) {
-          item.el.style.pointerEvents = item.prev;
-        }
-        if (wasDblClickEnabled) map.doubleClickZoom.enable();
         if (sigDrawGroupRef.current && map.hasLayer(sigDrawGroupRef.current)) {
           map.removeLayer(sigDrawGroupRef.current);
           sigDrawGroupRef.current = null;
