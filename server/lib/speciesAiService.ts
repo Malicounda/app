@@ -2,9 +2,54 @@ import crypto from 'node:crypto';
 import { pg } from '../db.js';
 import { getSessionSecret } from './securitySecrets.js';
 import { resolveStoredBinary } from './objectStorage.js';
+import { resolveSpeciesDefaultPhoto } from './speciesPhotoFallback.js';
 
 export type AiSpeciesMode = 'vision_api' | 'bioclip_local' | 'hybrid';
 export type AiVisionProvider = 'gemini' | 'openai' | 'openai_compatible';
+export type CustomAiEngineType =
+  | 'bioclip_local'
+  | 'ollama'
+  | 'gemini'
+  | 'openai'
+  | 'deepseek'
+  | 'openrouter'
+  | 'mistral'
+  | 'groq'
+  | 'huggingface'
+  | 'github'
+  | 'kaggle'
+  | 'openai_compatible';
+
+const VALID_CUSTOM_ENGINE_TYPES = new Set<CustomAiEngineType>([
+  'bioclip_local',
+  'ollama',
+  'gemini',
+  'openai',
+  'deepseek',
+  'openrouter',
+  'mistral',
+  'groq',
+  'huggingface',
+  'github',
+  'kaggle',
+  'openai_compatible',
+]);
+
+export interface CustomAiModelEntry {
+  id: string;
+  name: string;
+  engineType: CustomAiEngineType;
+  modelId: string;
+  endpointUrl: string;
+  hasApiKey?: boolean;
+  maskedApiKey?: string | null;
+  notes?: string;
+}
+
+interface StoredCustomAiModelEntry extends CustomAiModelEntry {
+  apiKeyEnc?: string | null;
+}
+
 export type AiMatchStatus =
   | 'match'
   | 'mismatch'
@@ -37,6 +82,7 @@ export interface AiSpeciesConfigRow {
   minConfidencePct: number;
   hybridEscalationPct: number;
   dailyQuotaLimit: number;
+  customModels: CustomAiModelEntry[];
   updatedAt: string | null;
   updatedByName: string | null;
 }
@@ -72,7 +118,12 @@ export interface PrelevementCorrectionLogInput {
   guideId?: number | null;
   guideName?: string | null;
   permitNumber?: string | null;
+  region?: string | null;
   photoName?: string | null;
+  originalPhotoData?: string | null;
+  originalPhotoMime?: string | null;
+  correctedPhotoData?: string | null;
+  correctedPhotoMime?: string | null;
   originalSpeciesName?: string | null;
   originalScientificName?: string | null;
   originalQuantity?: number | null;
@@ -329,6 +380,13 @@ export async function ensureAiSpeciesTables(): Promise<void> {
           );
           CREATE INDEX IF NOT EXISTS idx_prelevement_correction_logs_created ON prelevement_correction_logs (created_at DESC);
           CREATE INDEX IF NOT EXISTS idx_prelevement_correction_logs_record ON prelevement_correction_logs (record_source, record_id);
+
+          ALTER TABLE ai_species_config ADD COLUMN IF NOT EXISTS custom_models_json JSONB NOT NULL DEFAULT '[]'::jsonb;
+          ALTER TABLE prelevement_correction_logs ADD COLUMN IF NOT EXISTS region VARCHAR(120);
+          ALTER TABLE prelevement_correction_logs ADD COLUMN IF NOT EXISTS original_photo_data TEXT;
+          ALTER TABLE prelevement_correction_logs ADD COLUMN IF NOT EXISTS original_photo_mime VARCHAR(80);
+          ALTER TABLE prelevement_correction_logs ADD COLUMN IF NOT EXISTS corrected_photo_data TEXT;
+          ALTER TABLE prelevement_correction_logs ADD COLUMN IF NOT EXISTS corrected_photo_mime VARCHAR(80);
         END $$;
       `);
       aiTablesReady = true;
@@ -360,8 +418,76 @@ interface InternalAiConfig {
   minConfidencePct: number;
   hybridEscalationPct: number;
   dailyQuotaLimit: number;
+  customModels: StoredCustomAiModelEntry[];
   updatedAt: string | null;
   updatedByName: string | null;
+}
+
+function sanitizeCustomModels(
+  raw: unknown,
+  existingById?: Map<string, StoredCustomAiModelEntry>
+): StoredCustomAiModelEntry[] {
+  let list: any[] = [];
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) list = parsed;
+    } catch {
+      list = [];
+    }
+  }
+  const seen = new Set<string>();
+  const clean: StoredCustomAiModelEntry[] = [];
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue;
+    const id = String(item.id || '').trim().slice(0, 64);
+    const name = String(item.name || '').trim().slice(0, 120);
+    const engineType = String(item.engineType || 'openai_compatible') as CustomAiEngineType;
+    if (!id || !name || seen.has(id)) continue;
+    if (!VALID_CUSTOM_ENGINE_TYPES.has(engineType)) continue;
+    seen.add(id);
+
+    const prev = existingById?.get(id);
+    let apiKeyEnc: string | null = prev?.apiKeyEnc ?? null;
+    if (typeof item.apiKeyEnc === 'string' && item.apiKeyEnc.includes(':')) {
+      apiKeyEnc = item.apiKeyEnc;
+    }
+    if (item.clearApiKey === true) {
+      apiKeyEnc = null;
+    } else if (typeof item.apiKey === 'string' && item.apiKey.trim().length > 0) {
+      apiKeyEnc = encryptAiSecret(item.apiKey.trim().slice(0, 500));
+    }
+
+    clean.push({
+      id,
+      name,
+      engineType,
+      modelId: String(item.modelId || '').trim().slice(0, 140),
+      endpointUrl: String(item.endpointUrl || '').trim().slice(0, 400),
+      apiKeyEnc,
+      notes: item.notes ? String(item.notes).trim().slice(0, 240) : undefined,
+    });
+    if (clean.length >= 50) break;
+  }
+  return clean;
+}
+
+function toPublicCustomModels(stored: StoredCustomAiModelEntry[]): CustomAiModelEntry[] {
+  return stored.map((m) => {
+    const plain = decryptAiSecret(m.apiKeyEnc);
+    return {
+      id: m.id,
+      name: m.name,
+      engineType: m.engineType,
+      modelId: m.modelId,
+      endpointUrl: m.endpointUrl,
+      hasApiKey: Boolean(plain),
+      maskedApiKey: maskSecret(plain),
+      notes: m.notes,
+    };
+  });
 }
 
 async function getInternalAiConfig(): Promise<InternalAiConfig> {
@@ -386,6 +512,7 @@ async function getInternalAiConfig(): Promise<InternalAiConfig> {
     minConfidencePct: Math.max(10, Math.min(99, Number(r.min_confidence_pct) || 60)),
     hybridEscalationPct: Math.max(30, Math.min(99, Number(r.hybrid_escalation_pct) || 75)),
     dailyQuotaLimit: Math.max(1, Math.min(50_000, Number(r.daily_quota_limit) || 500)),
+    customModels: sanitizeCustomModels(r.custom_models_json),
     updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : null,
     updatedByName: r.updated_by_name ? String(r.updated_by_name) : null,
   };
@@ -408,6 +535,7 @@ export async function getAiSpeciesConfigPublic(): Promise<AiSpeciesConfigRow> {
     minConfidencePct: cfg.minConfidencePct,
     hybridEscalationPct: cfg.hybridEscalationPct,
     dailyQuotaLimit: cfg.dailyQuotaLimit,
+    customModels: toPublicCustomModels(cfg.customModels),
     updatedAt: cfg.updatedAt,
     updatedByName: cfg.updatedByName,
   };
@@ -422,16 +550,19 @@ export async function updateAiSpeciesConfig(
     visionBaseUrl: string;
     visionApiKey: string;
     clearVisionApiKey: boolean;
+    useCustomModelKeyId: string;
     bioclipUrl: string;
     autoAnalyzeOnSubmit: boolean;
     autoAnalyzeUnknownOnly: boolean;
     minConfidencePct: number;
     hybridEscalationPct: number;
     dailyQuotaLimit: number;
+    customModels: unknown;
   }>,
   actor?: { id?: number | null; name?: string | null }
 ): Promise<AiSpeciesConfigRow> {
   const current = await getInternalAiConfig();
+  const existingModelsById = new Map(current.customModels.map((m) => [m.id, m]));
   const nextEnabled = patch.enabled !== undefined ? Boolean(patch.enabled) : current.enabled;
   const nextMode: AiSpeciesMode =
     patch.mode && ['vision_api', 'bioclip_local', 'hybrid'].includes(patch.mode)
@@ -467,6 +598,10 @@ export async function updateAiSpeciesConfig(
     patch.dailyQuotaLimit !== undefined && Number.isFinite(Number(patch.dailyQuotaLimit))
       ? Math.max(1, Math.min(50_000, Math.round(Number(patch.dailyQuotaLimit))))
       : current.dailyQuotaLimit;
+  const nextCustomModels =
+    patch.customModels !== undefined
+      ? sanitizeCustomModels(patch.customModels, existingModelsById)
+      : current.customModels;
 
   let encKeyUpdateSql = '';
   const params: any[] = [
@@ -483,6 +618,7 @@ export async function updateAiSpeciesConfig(
     nextQuota,
     actor?.id ?? null,
     actor?.name ?? null,
+    JSON.stringify(nextCustomModels),
   ];
 
   if (patch.clearVisionApiKey) {
@@ -490,6 +626,12 @@ export async function updateAiSpeciesConfig(
   } else if (typeof patch.visionApiKey === 'string' && patch.visionApiKey.trim().length > 0) {
     params.push(encryptAiSecret(patch.visionApiKey.trim()));
     encKeyUpdateSql = `, vision_api_key_enc = $${params.length}`;
+  } else if (typeof patch.useCustomModelKeyId === 'string' && patch.useCustomModelKeyId.trim()) {
+    const picked = nextCustomModels.find((m) => m.id === patch.useCustomModelKeyId?.trim());
+    if (picked?.apiKeyEnc) {
+      params.push(picked.apiKeyEnc);
+      encKeyUpdateSql = `, vision_api_key_enc = $${params.length}`;
+    }
   }
 
   await pg.query(
@@ -509,6 +651,7 @@ export async function updateAiSpeciesConfig(
         daily_quota_limit = $11,
         updated_by_user_id = $12,
         updated_by_name = $13,
+        custom_models_json = $14::jsonb,
         updated_at = NOW()
         ${encKeyUpdateSql}
       WHERE id = 1
@@ -1286,7 +1429,8 @@ export async function analyzePrelevementById(
 export function enqueuePrelevementAiAnalysis(
   recordSource: 'activity' | 'declaration',
   recordId: number | null | undefined,
-  declaredSpeciesName?: string | null
+  declaredSpeciesName?: string | null,
+  onCompleted?: () => void
 ): void {
   const id = Number(recordId);
   if (!Number.isInteger(id) || id <= 0) return;
@@ -1303,6 +1447,9 @@ export function enqueuePrelevementAiAnalysis(
         if (cfg.autoAnalyzeUnknownOnly && !unknown) return;
         if (await isDailyQuotaExceeded(cfg.dailyQuotaLimit)) return;
         await analyzePrelevementById(recordSource, id, { force: false });
+        try {
+          onCompleted?.();
+        } catch {}
       } catch (err: any) {
         console.warn(`[speciesAiService] Analyse asynchrone ignorée (${key}):`, err?.message || err);
       } finally {
@@ -1377,7 +1524,8 @@ export async function recordPrelevementCorrectionLog(
       `
         INSERT INTO prelevement_correction_logs (
           record_source, record_id, hunter_id, hunter_name, guide_id, guide_name,
-          permit_number, photo_name,
+          permit_number, region, photo_name,
+          original_photo_data, original_photo_mime, corrected_photo_data, corrected_photo_mime,
           original_species_name, original_scientific_name, original_quantity, original_sex, original_hunting_date,
           corrected_species_name, corrected_scientific_name, corrected_quantity, corrected_sex, corrected_hunting_date,
           ai_suggested_species_fr, ai_suggested_scientific_name, ai_confidence_pct, ai_match_status,
@@ -1385,12 +1533,13 @@ export async function recordPrelevementCorrectionLog(
           corrected_by_user_id, corrected_by_name, corrected_by_role
         ) VALUES (
           $1, $2, $3, $4, $5, $6,
-          $7, $8,
-          $9, $10, $11, $12, $13,
+          $7, $8, $9,
+          $10, $11, $12, $13,
           $14, $15, $16, $17, $18,
-          $19, $20, $21, $22,
-          $23, $24,
-          $25, $26, $27
+          $19, $20, $21, $22, $23,
+          $24, $25, $26, $27,
+          $28, $29,
+          $30, $31, $32
         )
         RETURNING id
       `,
@@ -1402,7 +1551,12 @@ export async function recordPrelevementCorrectionLog(
         input.guideId ?? null,
         input.guideName ?? null,
         input.permitNumber ?? null,
+        input.region ?? null,
         input.photoName ?? null,
+        input.originalPhotoData ?? null,
+        input.originalPhotoMime ?? null,
+        input.correctedPhotoData ?? null,
+        input.correctedPhotoMime ?? null,
         input.originalSpeciesName ?? null,
         input.originalScientificName ?? null,
         input.originalQuantity ?? null,
@@ -1435,6 +1589,10 @@ export async function listPrelevementCorrectionLogs(filters?: {
   limit?: number;
   search?: string;
   onlyAiAssisted?: boolean;
+  alertStatus?: string;
+  region?: string;
+  minConfidence?: number;
+  maxConfidence?: number;
 }) {
   await ensureAiSpeciesTables();
   const safeLimit = Math.max(1, Math.min(500, Number(filters?.limit) || 200));
@@ -1442,25 +1600,68 @@ export async function listPrelevementCorrectionLogs(filters?: {
   const params: any[] = [];
 
   if (filters?.onlyAiAssisted) {
-    clauses.push('applied_ai_suggestion = true');
+    clauses.push('l.applied_ai_suggestion = true');
+  }
+  if (filters?.alertStatus && filters.alertStatus !== 'all') {
+    if (filters.alertStatus === 'alerts_only') {
+      clauses.push(`COALESCE(l.ai_match_status, pa.match_status) IN ('no_animal', 'mismatch', 'unknown_identified')`);
+    } else if (filters.alertStatus === 'none') {
+      clauses.push(`COALESCE(l.ai_match_status, pa.match_status) IS NULL`);
+    } else {
+      params.push(filters.alertStatus);
+      clauses.push(`COALESCE(l.ai_match_status, pa.match_status) = $${params.length}`);
+    }
+  }
+  if (filters?.region && filters.region !== 'all') {
+    params.push(filters.region.trim().toLowerCase());
+    clauses.push(
+      `LOWER(TRIM(COALESCE(NULLIF(l.region, ''), NULLIF(ha.region, ''), NULLIF(de.region, ''), ''))) = $${params.length}`
+    );
+  }
+  if (filters?.minConfidence != null && Number.isFinite(Number(filters.minConfidence))) {
+    params.push(Number(filters.minConfidence));
+    clauses.push(`COALESCE(l.ai_confidence_pct, pa.confidence_pct) >= $${params.length}`);
+  }
+  if (filters?.maxConfidence != null && Number.isFinite(Number(filters.maxConfidence))) {
+    params.push(Number(filters.maxConfidence));
+    clauses.push(`COALESCE(l.ai_confidence_pct, pa.confidence_pct) <= $${params.length}`);
   }
   if (filters?.search && filters.search.trim()) {
     params.push(`%${filters.search.trim().toLowerCase()}%`);
     const p = `$${params.length}`;
     clauses.push(
-      `(LOWER(COALESCE(hunter_name, '')) LIKE ${p}
-        OR LOWER(COALESCE(permit_number, '')) LIKE ${p}
-        OR LOWER(COALESCE(original_species_name, '')) LIKE ${p}
-        OR LOWER(COALESCE(corrected_species_name, '')) LIKE ${p}
-        OR LOWER(COALESCE(ai_suggested_species_fr, '')) LIKE ${p}
-        OR LOWER(COALESCE(corrected_by_name, '')) LIKE ${p})`
+      `(LOWER(COALESCE(l.hunter_name, '')) LIKE ${p}
+        OR LOWER(COALESCE(l.permit_number, '')) LIKE ${p}
+        OR LOWER(COALESCE(l.original_species_name, '')) LIKE ${p}
+        OR LOWER(COALESCE(l.corrected_species_name, '')) LIKE ${p}
+        OR LOWER(COALESCE(l.ai_suggested_species_fr, pa.primary_species_fr, '')) LIKE ${p}
+        OR LOWER(COALESCE(l.corrected_by_name, '')) LIKE ${p}
+        OR LOWER(COALESCE(NULLIF(l.region, ''), NULLIF(ha.region, ''), NULLIF(de.region, ''), '')) LIKE ${p})`
     );
   }
 
   params.push(safeLimit);
   const whereSql = clauses.length > 0 ? `WHERE ${clauses.join(' AND ')}` : '';
   const res = await pg.query(
-    `SELECT * FROM prelevement_correction_logs ${whereSql} ORDER BY created_at DESC LIMIT $${params.length}`,
+    `
+      SELECT
+        l.*,
+        COALESCE(NULLIF(l.region, ''), NULLIF(ha.region, ''), NULLIF(de.region, '')) AS resolved_region,
+        COALESCE(l.ai_suggested_species_fr, pa.primary_species_fr) AS resolved_ai_fr,
+        COALESCE(l.ai_suggested_scientific_name, pa.primary_scientific_name) AS resolved_ai_sci,
+        COALESCE(l.ai_confidence_pct, pa.confidence_pct) AS resolved_ai_conf,
+        COALESCE(l.ai_match_status, pa.match_status) AS resolved_ai_status,
+        (l.original_photo_data IS NOT NULL OR ha.photo_data IS NOT NULL OR de.photo_data IS NOT NULL) AS has_before_photo,
+        (l.corrected_photo_data IS NOT NULL OR ha.photo_data IS NOT NULL OR de.photo_data IS NOT NULL) AS has_after_photo,
+        (l.original_photo_data IS NOT NULL AND l.corrected_photo_data IS NOT NULL AND l.original_photo_data <> l.corrected_photo_data) AS photo_was_replaced
+      FROM prelevement_correction_logs l
+      LEFT JOIN hunting_activities ha ON l.record_source = 'activity' AND ha.id = l.record_id
+      LEFT JOIN declaration_especes de ON l.record_source = 'declaration' AND de.id = l.record_id
+      LEFT JOIN prelevement_ai_analyses pa ON pa.record_source = l.record_source AND pa.record_id = l.record_id
+      ${whereSql}
+      ORDER BY l.created_at DESC
+      LIMIT $${params.length}
+    `,
     params
   );
 
@@ -1473,7 +1674,13 @@ export async function listPrelevementCorrectionLogs(filters?: {
     guideId: r.guide_id != null ? Number(r.guide_id) : null,
     guideName: r.guide_name || null,
     permitNumber: r.permit_number || null,
+    region: r.resolved_region || null,
     photoName: r.photo_name || null,
+    hasBeforePhoto: Boolean(r.has_before_photo),
+    hasAfterPhoto: Boolean(r.has_after_photo),
+    photoWasReplaced: Boolean(r.photo_was_replaced),
+    beforePhotoUrl: `/api/superadmin/ai-species/correction-logs/${Number(r.id)}/photo/before`,
+    afterPhotoUrl: `/api/superadmin/ai-species/correction-logs/${Number(r.id)}/photo/after`,
     originalSpeciesName: r.original_species_name || null,
     originalScientificName: r.original_scientific_name || null,
     originalQuantity: r.original_quantity != null ? Number(r.original_quantity) : null,
@@ -1484,10 +1691,10 @@ export async function listPrelevementCorrectionLogs(filters?: {
     correctedQuantity: r.corrected_quantity != null ? Number(r.corrected_quantity) : null,
     correctedSex: r.corrected_sex || null,
     correctedHuntingDate: r.corrected_hunting_date ? new Date(r.corrected_hunting_date).toISOString() : null,
-    aiSuggestedSpeciesFr: r.ai_suggested_species_fr || null,
-    aiSuggestedScientificName: r.ai_suggested_scientific_name || null,
-    aiConfidencePct: r.ai_confidence_pct != null ? Number(r.ai_confidence_pct) : null,
-    aiMatchStatus: r.ai_match_status || null,
+    aiSuggestedSpeciesFr: r.resolved_ai_fr || null,
+    aiSuggestedScientificName: r.resolved_ai_sci || null,
+    aiConfidencePct: r.resolved_ai_conf != null ? Number(r.resolved_ai_conf) : null,
+    aiMatchStatus: r.resolved_ai_status || null,
     appliedAiSuggestion: Boolean(r.applied_ai_suggestion),
     correctionNote: r.correction_note || null,
     correctedByUserId: r.corrected_by_user_id != null ? Number(r.corrected_by_user_id) : null,
@@ -1497,9 +1704,64 @@ export async function listPrelevementCorrectionLogs(filters?: {
   }));
 }
 
+export async function getCorrectionLogPhotoBinary(
+  logId: number,
+  side: 'before' | 'after'
+): Promise<{ buffer: Buffer; mime: string } | null> {
+  await ensureAiSpeciesTables();
+  const res = await pg.query(
+    `
+      SELECT
+        l.record_source, l.record_id,
+        l.original_species_name, l.corrected_species_name,
+        l.original_photo_data, l.original_photo_mime,
+        l.corrected_photo_data, l.corrected_photo_mime,
+        ha.photo_data AS ha_photo_data, ha.photo_mime AS ha_photo_mime,
+        de.photo_data AS de_photo_data, de.photo_mime AS de_photo_mime
+      FROM prelevement_correction_logs l
+      LEFT JOIN hunting_activities ha ON l.record_source = 'activity' AND ha.id = l.record_id
+      LEFT JOIN declaration_especes de ON l.record_source = 'declaration' AND de.id = l.record_id
+      WHERE l.id = $1
+      LIMIT 1
+    `,
+    [logId]
+  );
+  const r = res.rows?.[0];
+  if (!r) return null;
+
+  const liveData = r.record_source === 'declaration' ? r.de_photo_data : r.ha_photo_data;
+  const liveMime = r.record_source === 'declaration' ? r.de_photo_mime : r.ha_photo_mime;
+
+  const chosenData =
+    side === 'before'
+      ? r.original_photo_data || liveData
+      : r.corrected_photo_data || liveData;
+  const chosenMime =
+    side === 'before'
+      ? r.original_photo_mime || liveMime || 'image/webp'
+      : r.corrected_photo_mime || liveMime || 'image/webp';
+
+  if (chosenData) {
+    const bin = await resolveStoredBinary(chosenData);
+    if (bin && bin.length > 0) {
+      return { buffer: bin, mime: String(chosenMime || 'image/webp') };
+    }
+  }
+
+  // Fallback sur la photo par défaut de l'espèce (règle 4 AGENTS.md)
+  const speciesName = side === 'before' ? r.original_species_name : r.corrected_species_name;
+  if (speciesName) {
+    const fallback = await resolveSpeciesDefaultPhoto({ speciesName });
+    if (fallback?.binary && fallback.binary.length > 0) {
+      return { buffer: fallback.binary, mime: fallback.mime || 'image/jpeg' };
+    }
+  }
+  return null;
+}
+
 export async function getAiSpeciesDashboardStats() {
   await ensureAiSpeciesTables();
-  const [aiRes, corrRes] = await Promise.all([
+  const [aiRes, corrRes, regionRes] = await Promise.all([
     pg.query(`
       SELECT
         COUNT(*)::int AS total_analyses,
@@ -1507,8 +1769,9 @@ export async function getAiSpeciesDashboardStats() {
         COUNT(*) FILTER (WHERE match_status = 'match')::int AS match_count,
         COUNT(*) FILTER (WHERE match_status = 'mismatch')::int AS mismatch_count,
         COUNT(*) FILTER (WHERE match_status = 'unknown_identified')::int AS unknown_identified_count,
+        COUNT(*) FILTER (WHERE match_status = 'no_animal')::int AS no_animal_count,
         COUNT(*) FILTER (WHERE match_status IN ('inconclusive', 'no_animal'))::int AS inconclusive_count,
-        COALESCE(ROUND(AVG(confidence_pct) FILTER (WHERE status = 'completed')), 0)::int AS avg_confidence_pct
+        COALESCE(ROUND(AVG(confidence_pct) FILTER (WHERE status = 'completed' AND match_status <> 'no_animal')), 0)::int AS avg_confidence_pct
       FROM prelevement_ai_analyses
     `),
     pg.query(`
@@ -1518,20 +1781,471 @@ export async function getAiSpeciesDashboardStats() {
         COUNT(*) FILTER (WHERE created_at >= CURRENT_DATE)::int AS today_corrections
       FROM prelevement_correction_logs
     `),
+    pg.query(`
+      SELECT
+        COALESCE(NULLIF(TRIM(ha.region), ''), NULLIF(TRIM(de.region), ''), 'Non renseignée') AS region,
+        COUNT(*) FILTER (WHERE pa.match_status IN ('no_animal', 'mismatch', 'unknown_identified'))::int AS alerts_count,
+        COUNT(*) FILTER (WHERE pa.match_status = 'no_animal')::int AS non_conforme_count,
+        COUNT(*) FILTER (WHERE pa.match_status = 'mismatch')::int AS mismatch_count,
+        COUNT(*) FILTER (WHERE pa.match_status = 'unknown_identified')::int AS unknown_count,
+        COUNT(*)::int AS total_count
+      FROM prelevement_ai_analyses pa
+      LEFT JOIN hunting_activities ha ON pa.record_source = 'activity' AND ha.id = pa.record_id
+      LEFT JOIN declaration_especes de ON pa.record_source = 'declaration' AND de.id = pa.record_id
+      GROUP BY 1
+      HAVING COUNT(*) FILTER (WHERE pa.match_status IN ('no_animal', 'mismatch', 'unknown_identified')) > 0
+      ORDER BY alerts_count DESC, total_count DESC
+      LIMIT 12
+    `),
   ]);
 
   const a = aiRes.rows?.[0] || {};
   const c = corrRes.rows?.[0] || {};
+  const topAlertRegions = (regionRes.rows || []).map((r: any) => ({
+    region: String(r.region || 'Non renseignée'),
+    alertsCount: Number(r.alerts_count || 0),
+    nonConformeCount: Number(r.non_conforme_count || 0),
+    mismatchCount: Number(r.mismatch_count || 0),
+    unknownCount: Number(r.unknown_count || 0),
+    totalCount: Number(r.total_count || 0),
+  }));
+
   return {
     totalAnalyses: Number(a.total_analyses || 0),
     todayAnalyses: Number(a.today_analyses || 0),
     matchCount: Number(a.match_count || 0),
     mismatchCount: Number(a.mismatch_count || 0),
     unknownIdentifiedCount: Number(a.unknown_identified_count || 0),
+    noAnimalCount: Number(a.no_animal_count || 0),
     inconclusiveCount: Number(a.inconclusive_count || 0),
     avgConfidencePct: Number(a.avg_confidence_pct || 0),
     totalCorrections: Number(c.total_corrections || 0),
     aiAssistedCorrections: Number(c.ai_assisted_corrections || 0),
     todayCorrections: Number(c.today_corrections || 0),
+    topAlertRegions,
   };
+}
+
+export async function discoverAvailableAiModels(params: {
+  engineType: CustomAiEngineType;
+  endpointUrl?: string;
+  apiKey?: string;
+}): Promise<{
+  ok: boolean;
+  models: Array<{ id: string; label: string; details?: string }>;
+  resolvedEndpoint: string;
+  message?: string;
+}> {
+  const baseCfg = await getInternalAiConfig();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  try {
+    if (params.engineType === 'ollama') {
+      const rawUrl = (params.endpointUrl || 'http://127.0.0.1:11434').trim().replace(/\/+$/, '');
+      const rootUrl = rawUrl.replace(/\/v1$/i, '');
+      const openaiEndpoint = `${rootUrl}/v1`;
+      try {
+        const resp = await fetch(`${rootUrl}/api/tags`, { signal: controller.signal });
+        if (resp.ok) {
+          const data: any = await resp.json();
+          const list = Array.isArray(data?.models) ? data.models : [];
+          const models = list
+            .map((m: any) => {
+              const id = String(m?.name || m?.model || '').trim();
+              if (!id) return null;
+              const sizeGb =
+                typeof m?.size === 'number' && m.size > 0
+                  ? `${(m.size / (1024 * 1024 * 1024)).toFixed(1)} Go`
+                  : '';
+              const paramSize = m?.details?.parameter_size ? String(m.details.parameter_size) : '';
+              const details = [paramSize, sizeGb].filter(Boolean).join(' - ');
+              return { id, label: id, details: details || undefined };
+            })
+            .filter(Boolean) as Array<{ id: string; label: string; details?: string }>;
+          return {
+            ok: true,
+            models,
+            resolvedEndpoint: openaiEndpoint,
+            message:
+              models.length > 0
+                ? `${models.length} modèle(s) détecté(s) sur Ollama (${rootUrl}).`
+                : `Ollama est actif sur ${rootUrl}, mais aucun modèle n'est encore téléchargé (ex. ollama pull qwen2.5vl).`,
+          };
+        }
+      } catch (err: any) {
+        return {
+          ok: false,
+          models: [],
+          resolvedEndpoint: openaiEndpoint,
+          message: `Ollama non détecté sur ${rootUrl} (${err?.message || 'service arrêté ou non installé'}).`,
+        };
+      }
+      return {
+        ok: false,
+        models: [],
+        resolvedEndpoint: openaiEndpoint,
+        message: `Impossible de lire les modèles Ollama sur ${rootUrl}.`,
+      };
+    }
+
+    if (params.engineType === 'bioclip_local') {
+      const url = (params.endpointUrl || baseCfg.bioclipUrl || 'http://127.0.0.1:8091')
+        .trim()
+        .replace(/\/+$/, '');
+      const resp = await fetch(`${url}/health`, { signal: controller.signal });
+      if (!resp.ok) {
+        return {
+          ok: false,
+          models: [],
+          resolvedEndpoint: url,
+          message: `Service local injoignable (HTTP ${resp.status}) sur ${url}.`,
+        };
+      }
+      const data: any = await resp.json().catch(() => ({}));
+      const modelId = String(data?.model || 'bioclip-local');
+      const gate = data?.gatekeeper ? ` + ${data.gatekeeper}` : '';
+      return {
+        ok: true,
+        models: [{ id: modelId, label: modelId, details: `Actif sur ${url}${gate}` }],
+        resolvedEndpoint: url,
+        message: `Service local détecté : ${modelId}.`,
+      };
+    }
+
+    if (params.engineType === 'gemini') {
+      const baseUrl = (params.endpointUrl || 'https://generativelanguage.googleapis.com')
+        .trim()
+        .replace(/\/+$/, '');
+      const key = (params.apiKey || baseCfg.visionApiKey || '').trim();
+      if (!key) {
+        return {
+          ok: false,
+          models: [],
+          resolvedEndpoint: baseUrl,
+          message: 'Saisissez une clé API Gemini pour charger la liste des modèles disponibles.',
+        };
+      }
+      const resp = await fetch(
+        `${baseUrl}/v1beta/models?key=${encodeURIComponent(key)}`,
+        { signal: controller.signal }
+      );
+      if (!resp.ok) {
+        return {
+          ok: false,
+          models: [],
+          resolvedEndpoint: baseUrl,
+          message: `Gemini HTTP ${resp.status} : vérifiez votre clé API.`,
+        };
+      }
+      const data: any = await resp.json();
+      const rawList = Array.isArray(data?.models) ? data.models : [];
+      const models = rawList
+        .filter((m: any) =>
+          Array.isArray(m?.supportedGenerationMethods)
+            ? m.supportedGenerationMethods.includes('generateContent')
+            : true
+        )
+        .map((m: any) => {
+          const id = String(m?.name || '').replace(/^models\//, '').trim();
+          if (!id) return null;
+          return {
+            id,
+            label: String(m?.displayName || id),
+            details: id,
+          };
+        })
+        .filter(Boolean)
+        .slice(0, 40) as Array<{ id: string; label: string; details?: string }>;
+      return {
+        ok: true,
+        models,
+        resolvedEndpoint: baseUrl,
+        message: `${models.length} modèle(s) Gemini disponible(s).`,
+      };
+    }
+
+    if (params.engineType === 'huggingface') {
+      const baseUrl = (params.endpointUrl || 'https://router.huggingface.co/v1').trim().replace(/\/+$/, '');
+      const key = (params.apiKey || baseCfg.visionApiKey || '').trim();
+      const headers: Record<string, string> = {};
+      if (key) headers.Authorization = `Bearer ${key}`;
+
+      // Si l'utilisateur a saisi un dépôt spécifique owner/model (ex. imageomics/bioclip-2), vérifier directement ce dépôt HF
+      const repoCandidate = baseUrl.replace(/^https?:\/\/huggingface\.co\//i, '');
+      const isDirectHfRepo =
+        !baseUrl.includes('router.huggingface.co') &&
+        /^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(repoCandidate);
+      if (isDirectHfRepo) {
+        const resp = await fetch(`https://huggingface.co/api/models/${repoCandidate}`, {
+          headers,
+          signal: controller.signal,
+        });
+        if (!resp.ok) {
+          return {
+            ok: false,
+            models: [],
+            resolvedEndpoint: baseUrl,
+            message: `Dépôt Hugging Face introuvable ou accès refusé (HTTP ${resp.status}). Vérifiez votre token hf_...`,
+          };
+        }
+        const info: any = await resp.json();
+        const modelId = String(info?.id || repoCandidate);
+        const tag = info?.pipeline_tag ? String(info.pipeline_tag) : 'Hugging Face Hub';
+        return {
+          ok: true,
+          models: [{ id: modelId, label: modelId, details: `${tag}${info?.private ? ' - Privé' : ''}` }],
+          resolvedEndpoint: 'https://router.huggingface.co/v1',
+          message: `Dépôt Hugging Face vérifié : ${modelId}.`,
+        };
+      }
+
+      // Lister les modèles du routeur d'inférence Hugging Face (compatible OpenAI)
+      const routerResp = await fetch(`${baseUrl}/models`, { headers, signal: controller.signal }).catch(() => null);
+      if (routerResp && routerResp.ok) {
+        const data: any = await routerResp.json();
+        const rawList = Array.isArray(data?.data) ? data.data : [];
+        const models = rawList
+          .map((m: any) => {
+            const id = String(m?.id || '').trim();
+            if (!id) return null;
+            return { id, label: id, details: 'HF Inference Router' };
+          })
+          .filter(Boolean)
+          .slice(0, 60) as Array<{ id: string; label: string; details?: string }>;
+        if (models.length > 0) {
+          return {
+            ok: true,
+            models,
+            resolvedEndpoint: baseUrl,
+            message: `${models.length} modèle(s) Hugging Face Inference disponible(s).`,
+          };
+        }
+      }
+
+      // Repli sur l'API publique HF Hub pour les modèles Vision chauds
+      const hubResp = await fetch(
+        'https://huggingface.co/api/models?pipeline_tag=image-text-to-text&sort=downloads&direction=-1&limit=25',
+        { headers, signal: controller.signal }
+      );
+      if (!hubResp.ok) {
+        return {
+          ok: false,
+          models: [],
+          resolvedEndpoint: baseUrl,
+          message: `Hugging Face HTTP ${hubResp.status} : vérifiez votre token hf_...`,
+        };
+      }
+      const hubList: any[] = (await hubResp.json().catch(() => [])) as any[];
+      const models = hubList
+        .map((m: any) => {
+          const id = String(m?.id || '').trim();
+          if (!id) return null;
+          return { id, label: id, details: 'Vision (HF Hub)' };
+        })
+        .filter(Boolean) as Array<{ id: string; label: string; details?: string }>;
+      return {
+        ok: true,
+        models,
+        resolvedEndpoint: 'https://router.huggingface.co/v1',
+        message: `${models.length} modèle(s) Vision Hugging Face trouvés.`,
+      };
+    }
+
+    if (params.engineType === 'github') {
+      const rawEndpoint = (params.endpointUrl || 'https://models.inference.ai.azure.com').trim().replace(/\/+$/, '');
+      const key = (params.apiKey || baseCfg.visionApiKey || '').trim();
+      if (!key) {
+        return {
+          ok: false,
+          models: [],
+          resolvedEndpoint: rawEndpoint,
+          message: 'Collez votre token GitHub (ghp_... ou github_pat_...) pour vérifier le dépôt ou GitHub Models.',
+        };
+      }
+
+      // Cas 1 : l'utilisateur indique un dépôt GitHub (owner/repo ou https://github.com/owner/repo)
+      const ghRepoMatch = rawEndpoint.match(/^(?:https?:\/\/github\.com\/)?([a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+?)(?:\.git)?$/i);
+      if (ghRepoMatch && !rawEndpoint.includes('models.inference.ai.azure.com') && !rawEndpoint.includes('models.github.ai')) {
+        const repoSlug = ghRepoMatch[1];
+        const ghHeaders = {
+          Authorization: `Bearer ${key}`,
+          Accept: 'application/vnd.github+json',
+          'User-Agent': 'SYSCoDi-AI-Registry',
+        };
+        const repoResp = await fetch(`https://api.github.com/repos/${repoSlug}`, {
+          headers: ghHeaders,
+          signal: controller.signal,
+        });
+        if (!repoResp.ok) {
+          return {
+            ok: false,
+            models: [],
+            resolvedEndpoint: `https://github.com/${repoSlug}`,
+            message: `Accès dépôt GitHub refusé ou introuvable (HTTP ${repoResp.status}). Vérifiez le token et le nom owner/repo.`,
+          };
+        }
+        const repoInfo: any = await repoResp.json();
+        const defaultBranch = String(repoInfo?.default_branch || 'main');
+        const treeResp = await fetch(
+          `https://api.github.com/repos/${repoSlug}/git/trees/${encodeURIComponent(defaultBranch)}?recursive=1`,
+          { headers: ghHeaders, signal: controller.signal }
+        ).catch(() => null);
+        const foundArtifacts: Array<{ id: string; label: string; details?: string }> = [];
+        if (treeResp && treeResp.ok) {
+          const treeData: any = await treeResp.json().catch(() => ({}));
+          const entries = Array.isArray(treeData?.tree) ? treeData.tree : [];
+          for (const f of entries) {
+            const p = String(f?.path || '');
+            if (/\.(pkl|joblib|pt|pth|onnx|safetensors|gguf|h5)$/i.test(p)) {
+              foundArtifacts.push({
+                id: `${repoSlug}@${defaultBranch}:${p}`,
+                label: p.split('/').pop() || p,
+                details: `${repoSlug} (${defaultBranch})`,
+              });
+              if (foundArtifacts.length >= 25) break;
+            }
+          }
+        }
+        if (foundArtifacts.length === 0) {
+          foundArtifacts.push({
+            id: `${repoSlug}@${defaultBranch}`,
+            label: repoSlug,
+            details: `Dépôt GitHub vérifié (branche ${defaultBranch}${repoInfo?.private ? ' - Privé' : ''})`,
+          });
+        }
+        return {
+          ok: true,
+          models: foundArtifacts,
+          resolvedEndpoint: `https://github.com/${repoSlug}`,
+          message: `Dépôt GitHub ${repoSlug} vérifié (${foundArtifacts.length} entrée(s) détectée(s)).`,
+        };
+      }
+
+      // Cas 2 : GitHub Models Inference API (directement utilisable en vision temps réel avec token GitHub)
+      const ghUserResp = await fetch('https://api.github.com/user', {
+        headers: { Authorization: `Bearer ${key}`, 'User-Agent': 'SYSCoDi-AI-Registry' },
+        signal: controller.signal,
+      }).catch(() => null);
+      if (!ghUserResp || !ghUserResp.ok) {
+        return {
+          ok: false,
+          models: [],
+          resolvedEndpoint: rawEndpoint,
+          message: `Token GitHub invalide ou expiré (HTTP ${ghUserResp?.status || 'erreur'}).`,
+        };
+      }
+      const ghUser: any = await ghUserResp.json().catch(() => ({}));
+      const curatedGhVisionModels = [
+        { id: 'gpt-4o-mini', label: 'GPT-4o-mini (GitHub Models)', details: 'Vision rapide' },
+        { id: 'gpt-4o', label: 'GPT-4o (GitHub Models)', details: 'Vision haute précision' },
+        { id: 'Llama-3.2-11B-Vision-Instruct', label: 'Llama 3.2 11B Vision (GitHub Models)', details: 'Open-weights Vision' },
+        { id: 'Llama-3.2-90B-Vision-Instruct', label: 'Llama 3.2 90B Vision (GitHub Models)', details: 'Open-weights Vision' },
+        { id: 'Phi-3.5-vision-instruct', label: 'Phi-3.5 Vision (GitHub Models)', details: 'Vision léger' },
+      ];
+      return {
+        ok: true,
+        models: curatedGhVisionModels,
+        resolvedEndpoint: 'https://models.inference.ai.azure.com',
+        message: `Token GitHub vérifié (@${ghUser?.login || 'compte'}). Modèles GitHub Vision prêts à l'emploi.`,
+      };
+    }
+
+    if (params.engineType === 'kaggle') {
+      const rawEndpoint = (params.endpointUrl || 'https://www.kaggle.com/api/v1').trim().replace(/\/+$/, '');
+      const rawKey = (params.apiKey || '').trim();
+      if (!rawKey) {
+        return {
+          ok: false,
+          models: [],
+          resolvedEndpoint: rawEndpoint,
+          message: 'Collez votre clé Kaggle au format « utilisateur:cle_api » ou votre token API Kaggle.',
+        };
+      }
+      const authHeader = rawKey.includes(':')
+        ? `Basic ${Buffer.from(rawKey, 'utf8').toString('base64')}`
+        : `Bearer ${rawKey}`;
+      const resp = await fetch('https://www.kaggle.com/api/v1/models/list?pageSize=20', {
+        headers: { Authorization: authHeader, Accept: 'application/json' },
+        signal: controller.signal,
+      });
+      if (!resp.ok) {
+        return {
+          ok: false,
+          models: [],
+          resolvedEndpoint: rawEndpoint,
+          message: `Kaggle HTTP ${resp.status} : vérifiez le format « username:api_key » ou les droits du token.`,
+        };
+      }
+      const data: any = await resp.json().catch(() => []);
+      const list = Array.isArray(data) ? data : Array.isArray(data?.models) ? data.models : [];
+      const models = list
+        .map((m: any) => {
+          const ref = String(m?.ref || m?.slug || m?.title || '').trim();
+          if (!ref) return null;
+          return {
+            id: ref,
+            label: String(m?.title || ref),
+            details: 'Modèle Kaggle (poids à déployer sur worker Python)',
+          };
+        })
+        .filter(Boolean)
+        .slice(0, 30) as Array<{ id: string; label: string; details?: string }>;
+      return {
+        ok: true,
+        models,
+        resolvedEndpoint: 'https://www.kaggle.com/api/v1',
+        message: `Compte Kaggle vérifié (${models.length} modèle(s) listé(s)). Note : Kaggle sert de registre de poids/notebooks, pas d'API temps réel < 1 s.`,
+      };
+    }
+
+    // OpenAI, DeepSeek, OpenRouter, Mistral, Groq ou tout fournisseur compatible OpenAI
+    const defaultUrls: Record<string, string> = {
+      openai: 'https://api.openai.com/v1',
+      deepseek: 'https://api.deepseek.com/v1',
+      openrouter: 'https://openrouter.ai/api/v1',
+      mistral: 'https://api.mistral.ai/v1',
+      groq: 'https://api.groq.com/openai/v1',
+      openai_compatible: 'http://127.0.0.1:11434/v1',
+    };
+    const baseUrl = (params.endpointUrl || defaultUrls[params.engineType] || 'https://api.openai.com/v1')
+      .trim()
+      .replace(/\/+$/, '');
+    const key = (params.apiKey || baseCfg.visionApiKey || '').trim();
+    const headers: Record<string, string> = {};
+    if (key) headers.Authorization = `Bearer ${key}`;
+    const resp = await fetch(`${baseUrl}/models`, { headers, signal: controller.signal });
+    if (!resp.ok) {
+      return {
+        ok: false,
+        models: [],
+        resolvedEndpoint: baseUrl,
+        message: `Erreur HTTP ${resp.status} sur ${baseUrl}/models. Vérifiez la clé API ou l'URL.`,
+      };
+    }
+    const data: any = await resp.json();
+    const rawList = Array.isArray(data?.data) ? data.data : Array.isArray(data?.models) ? data.models : [];
+    const models = rawList
+      .map((m: any) => {
+        const id = String(m?.id || m?.name || '').trim();
+        if (!id) return null;
+        return { id, label: id };
+      })
+      .filter(Boolean)
+      .slice(0, 80) as Array<{ id: string; label: string; details?: string }>;
+    return {
+      ok: true,
+      models,
+      resolvedEndpoint: baseUrl,
+      message: `${models.length} modèle(s) détecté(s) sur ${baseUrl}.`,
+    };
+  } catch (err: any) {
+    return {
+      ok: false,
+      models: [],
+      resolvedEndpoint: (params.endpointUrl || '').trim(),
+      message: err?.message || 'Impossible de contacter ce fournisseur pour lister les modèles.',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
 }

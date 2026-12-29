@@ -433,7 +433,16 @@ export const createHuntingReport = async (req: Request, res: Response) => {
         enqueuePrelevementAiAnalysis(
           autoApprovedActId ? 'activity' : 'declaration',
           autoApprovedActId ?? row?.id,
-          nom_espece ?? null
+          nom_espece ?? null,
+          () => {
+            void emitCarnetUpdated((req as any).app, {
+              userId,
+              hunterId: finalHunterId,
+              guideId: finalGuideId,
+              action: 'updated',
+              activityId: autoApprovedActId ?? row?.id ?? null,
+            });
+          }
         );
       }
 
@@ -537,7 +546,15 @@ export const createHuntingReport = async (req: Request, res: Response) => {
         const actRes: any[] = await db.execute(insertAct);
         const actRow = Array.isArray(actRes) ? actRes[0] : (actRes as any)[0];
         if (photo_data && actRow?.id) {
-          enqueuePrelevementAiAnalysis('activity', Number(actRow.id), nom_espece ?? null);
+          enqueuePrelevementAiAnalysis('activity', Number(actRow.id), nom_espece ?? null, () => {
+            void emitCarnetUpdated((req as any).app, {
+              userId,
+              hunterId: finalHunterId,
+              guideId: null,
+              action: 'updated',
+              activityId: actRow?.id ?? null,
+            });
+          });
         }
         void emitCarnetUpdated((req as any).app, {
           userId,

@@ -5,9 +5,11 @@ import { requireSuperAdmin } from './superadmin-api-center.routes.js';
 import { pg } from '../db.js';
 import {
   analyzePhotoBufferWithAi,
+  discoverAvailableAiModels,
   ensureAiSpeciesTables,
   getAiSpeciesConfigPublic,
   getAiSpeciesDashboardStats,
+  getCorrectionLogPhotoBinary,
   listPrelevementCorrectionLogs,
   testAiSpeciesConnection,
   updateAiSpeciesConfig,
@@ -17,6 +19,32 @@ const router = Router();
 router.use(isAuthenticated);
 router.use(requireSuperAdmin);
 
+const engineTypeEnum = z.enum([
+  'bioclip_local',
+  'ollama',
+  'gemini',
+  'openai',
+  'deepseek',
+  'openrouter',
+  'mistral',
+  'groq',
+  'huggingface',
+  'github',
+  'kaggle',
+  'openai_compatible',
+]);
+
+const customModelSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  name: z.string().trim().min(1).max(120),
+  engineType: engineTypeEnum,
+  modelId: z.string().trim().max(140),
+  endpointUrl: z.string().trim().max(400),
+  apiKey: z.string().max(500).optional(),
+  clearApiKey: z.boolean().optional(),
+  notes: z.string().trim().max(240).optional(),
+});
+
 const updateConfigSchema = z.object({
   enabled: z.boolean().optional(),
   mode: z.enum(['vision_api', 'bioclip_local', 'hybrid']).optional(),
@@ -25,12 +53,20 @@ const updateConfigSchema = z.object({
   visionBaseUrl: z.string().trim().max(400).optional(),
   visionApiKey: z.string().max(500).optional(),
   clearVisionApiKey: z.boolean().optional(),
+  useCustomModelKeyId: z.string().trim().max(64).optional(),
   bioclipUrl: z.string().trim().min(1).max(400).optional(),
   autoAnalyzeOnSubmit: z.boolean().optional(),
   autoAnalyzeUnknownOnly: z.boolean().optional(),
   minConfidencePct: z.coerce.number().int().min(10).max(99).optional(),
   hybridEscalationPct: z.coerce.number().int().min(30).max(99).optional(),
   dailyQuotaLimit: z.coerce.number().int().min(1).max(50000).optional(),
+  customModels: z.array(customModelSchema).max(50).optional(),
+});
+
+const discoverModelsSchema = z.object({
+  engineType: engineTypeEnum,
+  endpointUrl: z.string().trim().max(400).optional(),
+  apiKey: z.string().max(500).optional(),
 });
 
 const testConnectionSchema = z.object({
@@ -94,6 +130,28 @@ router.post('/test-connection', async (req: Request, res: Response) => {
   }
 });
 
+router.post('/discover-models', async (req: Request, res: Response) => {
+  try {
+    const parsed = discoverModelsSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ ok: false, models: [], message: 'Paramètres de découverte invalides.' });
+    }
+    const result = await discoverAvailableAiModels({
+      engineType: parsed.data.engineType || 'ollama',
+      endpointUrl: parsed.data.endpointUrl,
+      apiKey: parsed.data.apiKey,
+    });
+    return res.json(result);
+  } catch (err: any) {
+    console.error('[POST /superadmin/ai-species/discover-models]', err);
+    return res.status(500).json({
+      ok: false,
+      models: [],
+      message: err?.message || 'Impossible de lister les modèles disponibles.',
+    });
+  }
+});
+
 router.post('/test-photo', async (req: Request, res: Response) => {
   try {
     const parsed = testPhotoSchema.safeParse(req.body || {});
@@ -154,11 +212,49 @@ router.get('/correction-logs', async (req: Request, res: Response) => {
     const limit = Math.max(1, Math.min(500, Number(req.query.limit) || 200));
     const search = typeof req.query.search === 'string' ? req.query.search : undefined;
     const onlyAiAssisted = String(req.query.onlyAiAssisted || '').toLowerCase() === 'true';
-    const items = await listPrelevementCorrectionLogs({ limit, search, onlyAiAssisted });
+    const alertStatus = typeof req.query.alertStatus === 'string' ? req.query.alertStatus : undefined;
+    const region = typeof req.query.region === 'string' ? req.query.region : undefined;
+    const minConfidence =
+      req.query.minConfidence !== undefined && req.query.minConfidence !== ''
+        ? Number(req.query.minConfidence)
+        : undefined;
+    const maxConfidence =
+      req.query.maxConfidence !== undefined && req.query.maxConfidence !== ''
+        ? Number(req.query.maxConfidence)
+        : undefined;
+    const items = await listPrelevementCorrectionLogs({
+      limit,
+      search,
+      onlyAiAssisted,
+      alertStatus,
+      region,
+      minConfidence,
+      maxConfidence,
+    });
     return res.json({ items });
   } catch (err: any) {
     console.error('[GET /superadmin/ai-species/correction-logs]', err);
     return res.status(500).json({ message: 'Impossible de charger le journal des corrections.' });
+  }
+});
+
+router.get('/correction-logs/:id/photo/:side', async (req: Request, res: Response) => {
+  try {
+    const logId = Number(req.params.id);
+    const side = String(req.params.side || '').toLowerCase();
+    if (!Number.isInteger(logId) || logId <= 0 || (side !== 'before' && side !== 'after')) {
+      return res.status(400).json({ message: 'Paramètres photo invalides.' });
+    }
+    const result = await getCorrectionLogPhotoBinary(logId, side);
+    if (!result) {
+      return res.status(404).json({ message: 'Photo introuvable.' });
+    }
+    res.setHeader('Content-Type', result.mime || 'image/webp');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    return res.send(result.buffer);
+  } catch (err: any) {
+    console.error('[GET /superadmin/ai-species/correction-logs/:id/photo/:side]', err);
+    return res.status(500).json({ message: 'Impossible de charger cette photo.' });
   }
 });
 

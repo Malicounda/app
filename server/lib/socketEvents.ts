@@ -93,6 +93,27 @@ export async function emitCarnetUpdated(
       } catch {}
     }
 
+    // Notifier également les administrateurs, SuperAdmin et agents actifs pour rafraîchir
+    // en temps réel le tableau Prélèvements des Chasseurs dès réception d'un prélèvement ou d'un résultat IA.
+    try {
+      const staffRows: any = await db.execute(sql`
+        SELECT id
+        FROM users
+        WHERE COALESCE(is_active, TRUE) = TRUE
+          AND (
+            COALESCE(is_super_admin, FALSE) = TRUE
+            OR LOWER(COALESCE(role, '')) IN (
+              'admin', 'superadmin', 'super_admin',
+              'agent', 'sub-agent', 'regional_agent', 'sector_agent', 'sector-agent'
+            )
+          )
+      ` as any);
+      const rows = Array.isArray(staffRows) ? staffRows : staffRows?.rows || [];
+      for (const r of rows) {
+        if (r?.id) targetUserIds.add(Number(r.id));
+      }
+    } catch {}
+
     const payload = {
       action: params.action,
       activityId: params.activityId ?? null,

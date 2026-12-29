@@ -1,5 +1,5 @@
 import { apiRequestBlob } from "@/lib/api";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode, type SyntheticEvent } from "react";
 
 const MAX_BLOB_CACHE = 100;
 const blobUrlCache = new Map<string, string>();
@@ -25,6 +25,7 @@ interface AuthenticatedImageProps {
   loading?: "lazy" | "eager";
   fallback?: ReactNode;
   onError?: () => void;
+  onLoad?: (e: SyntheticEvent<HTMLImageElement>) => void;
 }
 
 /**
@@ -39,6 +40,7 @@ export default function AuthenticatedImage({
   loading = "lazy",
   fallback = null,
   onError,
+  onLoad,
 }: AuthenticatedImageProps) {
   const isDirect = Boolean(src && (src.startsWith("data:") || src.startsWith("blob:")));
   const [resolvedUrl, setResolvedUrl] = useState<string | null>(() => {
@@ -102,6 +104,7 @@ export default function AuthenticatedImage({
       alt={alt}
       loading={loading}
       className={className}
+      onLoad={onLoad}
       onError={() => {
         if (src && !isDirect && blobUrlCache.has(src)) {
           const dead = blobUrlCache.get(src);

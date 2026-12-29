@@ -47,7 +47,9 @@ import { getMessagingDomaineIdForHook } from "@/utils/messagingDomain";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
+  Calendar,
   Camera,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -55,6 +57,7 @@ import {
   Download,
   Edit,
   FileSpreadsheet,
+  Hourglass,
   Loader2,
   MapPin,
   Maximize2,
@@ -62,6 +65,7 @@ import {
   MessageSquare,
   Minimize2,
   MoreVertical,
+  Pencil,
   Search,
   Send,
   Sparkles,
@@ -194,7 +198,13 @@ export default function HuntersPrelevementsModal({
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "rejected">("all");
   const [aiAlertOnly, setAiAlertOnly] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
-  const [photoPreview, setPhotoPreview] = useState<{ url: string; title: string; filename: string } | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<{
+    url: string;
+    title: string;
+    filename: string;
+    item?: PrelevementRecord | null;
+  } | null>(null);
+  const [photoNaturalSize, setPhotoNaturalSize] = useState<{ w: number; h: number } | null>(null);
   const [failedThumbKeys, setFailedThumbKeys] = useState<Record<string, boolean>>({});
   const [editingItem, setEditingItem] = useState<PrelevementRecord | null>(null);
   const [editForm, setEditForm] = useState({
@@ -218,6 +228,10 @@ export default function HuntersPrelevementsModal({
   const [journalSearch, setJournalSearch] = useState("");
   const [verifyingKey, setVerifyingKey] = useState<string | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [savingPhotoOnly, setSavingPhotoOnly] = useState(false);
+  const [unlockedFields, setUnlockedFields] = useState<Record<string, boolean>>({});
+  const toggleFieldUnlock = (field: string) =>
+    setUnlockedFields((prev) => ({ ...prev, [field]: !prev[field] }));
   const [deletingItem, setDeletingItem] = useState<PrelevementRecord | null>(null);
   const [validatingItem, setValidatingItem] = useState<PrelevementRecord | null>(null);
   const [validationNote, setValidationNote] = useState("");
@@ -236,6 +250,22 @@ export default function HuntersPrelevementsModal({
     vw: number;
     vh: number;
   } | null>(null);
+
+  useEffect(() => {
+    setPhotoNaturalSize(null);
+  }, [photoPreview?.url]);
+
+  const photoPreviewDialogStyle = useMemo<CSSProperties | undefined>(() => {
+    if (!photoNaturalSize || photoNaturalSize.w <= 0 || photoNaturalSize.h <= 0) return undefined;
+    const vw = workspaceBounds?.vw ?? (typeof window !== "undefined" ? window.innerWidth : 1280);
+    const vh = workspaceBounds?.vh ?? (typeof window !== "undefined" ? window.innerHeight : 800);
+    const maxImgW = Math.max(220, vw - 56);
+    const maxImgH = Math.max(200, Math.round(vh * 0.74));
+    const scale = Math.min(maxImgW / photoNaturalSize.w, maxImgH / photoNaturalSize.h, 1);
+    const fittedImgW = Math.round(photoNaturalSize.w * scale);
+    const modalW = Math.min(vw - 32, Math.max(268, fittedImgW + 24));
+    return { width: `${modalW}px` };
+  }, [photoNaturalSize, workspaceBounds]);
 
   useEffect(() => {
     if (open) {
@@ -353,7 +383,7 @@ export default function HuntersPrelevementsModal({
     }
   };
 
-  const { data, isLoading, error } = useQuery<PrelevementsApiResponse>({
+  const { data, isLoading, isFetching, error, refetch } = useQuery<PrelevementsApiResponse>({
     queryKey: ["/api/hunting-activities/admin/prelevements"],
     queryFn: async () => {
       const res = await apiRequest<PrelevementsApiResponse>({
@@ -366,6 +396,8 @@ export default function HuntersPrelevementsModal({
       };
     },
     enabled: open,
+    staleTime: 0,
+    refetchOnMount: "always",
   });
 
   const items = data?.items || [];
@@ -469,19 +501,9 @@ export default function HuntersPrelevementsModal({
     }
   }, [permitGroups]);
 
-  const allExpanded = permitGroups.length > 0 && permitGroups.every((g) => expandedGroups[g.key]);
-
-  const toggleAllGroups = () => {
-    const nextState = !allExpanded;
-    const next: Record<string, boolean> = {};
-    permitGroups.forEach((g) => {
-      next[g.key] = nextState;
-    });
-    setExpandedGroups(next);
-  };
-
   const openEditDialog = (item: PrelevementRecord) => {
     setEditingItem(item);
+    setUnlockedFields({});
     setEditForm({
       speciesId: item.speciesId != null ? String(item.speciesId) : "",
       speciesName: item.speciesName || "",
@@ -524,15 +546,23 @@ export default function HuntersPrelevementsModal({
         method: "POST",
       });
       const analysis: PrelevementAiAnalysis | null = res?.analysis || null;
-      if (analysis && editingItem && editingItem.recordSource === item.recordSource && editingItem.id === item.id) {
-        setEditingItem({ ...editingItem, aiAnalysis: analysis });
+      if (analysis) {
+        setEditingItem((prev) =>
+          prev && prev.recordSource === item.recordSource && prev.id === item.id
+            ? { ...prev, aiAnalysis: analysis }
+            : prev
+        );
       }
       await queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements"] });
       toast({
-        title: "Analyse IA terminée",
-        description: analysis?.primarySpeciesFr
-          ? `${analysis.primarySpeciesFr} (${analysis.confidencePct} %)`
-          : "Vérification IA enregistrée.",
+        title: analysis?.matchStatus === "no_animal" ? "Photo non conforme détectée" : "Analyse IA terminée",
+        description:
+          analysis?.matchStatus === "no_animal"
+            ? analysis.reasoningFr || "Aucun animal sauvage détecté sur cette photo."
+            : analysis?.primarySpeciesFr
+              ? `${analysis.primarySpeciesFr} (${analysis.confidencePct} %)`
+              : "Vérification IA enregistrée.",
+        variant: analysis?.matchStatus === "no_animal" ? "destructive" : "default",
       });
     } catch (err: any) {
       toast({
@@ -542,6 +572,60 @@ export default function HuntersPrelevementsModal({
       });
     } finally {
       setVerifyingKey(null);
+    }
+  };
+
+  const handleSaveNewPhotoOnly = async () => {
+    if (!editingItem || !editForm.photoDataUrl) return;
+    setSavingPhotoOnly(true);
+    try {
+      const res: any = await apiRequest({
+        url: `/api/hunting-activities/admin/prelevements/${editingItem.recordSource}/${editingItem.id}`,
+        method: "PATCH",
+        data: {
+          photoDataUrl: editForm.photoDataUrl,
+          photoMime: editForm.photoMime || "image/webp",
+          photoName: editForm.photoName || `prelevement-${editingItem.id}.webp`,
+          photoOnly: true,
+        },
+      });
+      const freshUrl: string =
+        res?.photoUrl ||
+        (editingItem.recordSource === "declaration"
+          ? `/api/hunting-reports/${editingItem.id}/photo?v=${Date.now()}`
+          : `/api/hunting-activities/${editingItem.id}/photo?v=${Date.now()}`);
+      setEditForm((prev) => ({
+        ...prev,
+        photoDataUrl: "",
+        photoMime: "",
+        photoName: "",
+        appliedAiSuggestion: false,
+      }));
+      setEditingItem((prev) =>
+        prev
+          ? {
+              ...prev,
+              hasPhoto: true,
+              hasCustomPhoto: true,
+              photoUrl: freshUrl,
+              aiAnalysis: null,
+            }
+          : prev
+      );
+      setFailedThumbKeys({});
+      await queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements"] });
+      toast({
+        title: "Photo enregistrée en base",
+        description: "La vérification IA est maintenant activée pour cette nouvelle photo.",
+      });
+    } catch (err: any) {
+      toast({
+        title: "Erreur d'enregistrement",
+        description: err?.message || "Impossible d'enregistrer cette nouvelle photo en base.",
+        variant: "destructive",
+      });
+    } finally {
+      setSavingPhotoOnly(false);
     }
   };
 
@@ -560,6 +644,11 @@ export default function HuntersPrelevementsModal({
       speciesName: nextName,
       scientificName: nextSci || prev.scientificName,
       appliedAiSuggestion: true,
+    }));
+    setUnlockedFields((prev) => ({
+      ...prev,
+      speciesName: true,
+      ...(nextSci ? { scientificName: true } : {}),
     }));
   };
 
@@ -630,11 +719,13 @@ export default function HuntersPrelevementsModal({
         reader.onerror = () => reject(new Error("Lecture image impossible"));
         reader.readAsDataURL(compressed);
       });
+      const mime = compressed.type || "image/webp";
       setEditForm((prev) => ({
         ...prev,
         photoDataUrl: dataUrl,
-        photoMime: compressed.type || "image/webp",
+        photoMime: mime,
         photoName: compressed.name || file.name,
+        appliedAiSuggestion: false,
       }));
     } catch {
       toast({
@@ -1023,12 +1114,14 @@ export default function HuntersPrelevementsModal({
               <Button
                 type="button"
                 variant="outline"
-                size="sm"
-                onClick={toggleAllGroups}
-                disabled={permitGroups.length === 0}
-                className="h-9 px-3 text-xs whitespace-nowrap shrink-0"
+                size="icon"
+                onClick={() => void refetch()}
+                disabled={isFetching}
+                className="h-9 w-9 shrink-0 bg-white border-slate-200 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
+                title="Rafraîchir les prélèvements"
+                aria-label="Rafraîchir les prélèvements"
               >
-                {allExpanded ? "Tout replier" : "Tout déplier"}
+                <Hourglass className={`h-4 w-4 ${isFetching ? "animate-spin" : ""}`} />
               </Button>
 
               <Button
@@ -1160,6 +1253,7 @@ export default function HuntersPrelevementsModal({
                                             url: resolvedPhoto,
                                             title: `${row.speciesName} - ${row.hunterName} (${row.permitNumber})`,
                                             filename: `${row.speciesName}_${row.permitNumber}`,
+                                            item: row,
                                           })
                                         }
                                         className="block h-10 w-10 rounded-md overflow-hidden border border-slate-200 hover:ring-2 hover:ring-emerald-500 transition-all bg-slate-100"
@@ -1229,7 +1323,7 @@ export default function HuntersPrelevementsModal({
                                         <Sparkles className="h-2.5 w-2.5 shrink-0" />
                                         <span className="truncate">
                                           {row.aiAnalysis.matchStatus === "no_animal"
-                                            ? "Signalement : Photo non conforme"
+                                            ? "Photo non conforme"
                                             : `${row.aiAnalysis.primarySpeciesFr || "Incertain"} (${row.aiAnalysis.confidencePct} %)`}
                                         </span>
                                       </div>
@@ -1428,47 +1522,78 @@ export default function HuntersPrelevementsModal({
         </DialogContent>
       </Dialog>
 
-      {/* Aperçu photo (cadre strictement adapté aux dimensions de la photo + bouton Télécharger) */}
+      {/* Aperçu photo (cadre strictement adapté aux proportions exactes de la photo + icône téléchargement à gauche + Modifier / Fermer à droite) */}
       <Dialog open={Boolean(photoPreview)} onOpenChange={(o) => !o && setPhotoPreview(null)}>
-        <DialogContent className="w-fit max-w-[calc(100vw-2rem)] max-h-[90vh] rounded-2xl p-3 gap-2.5">
-          <DialogHeader className="pr-7">
-            <DialogTitle className="text-xs sm:text-sm font-semibold truncate max-w-[calc(100vw-6rem)]">
+        <DialogContent
+          style={photoPreviewDialogStyle}
+          className="flex flex-col w-fit min-w-[268px] max-w-[calc(100vw-2rem)] max-h-[90vh] rounded-2xl p-3 gap-2.5 overflow-hidden"
+        >
+          <DialogHeader className="w-0 min-w-full space-y-0">
+            <DialogTitle
+              className="text-xs sm:text-sm font-semibold truncate text-left"
+              title={photoPreview?.title}
+            >
               {photoPreview?.title}
             </DialogTitle>
           </DialogHeader>
           {photoPreview && (
-            <div className="flex flex-col items-center gap-2.5">
+            <div className="flex flex-col items-center gap-2.5 w-full">
               <AuthenticatedImage
                 src={photoPreview.url}
                 alt={photoPreview.title}
                 loading="eager"
-                className="block w-auto h-auto max-w-[calc(100vw-3.5rem)] max-h-[74vh] object-contain rounded-xl border border-slate-200"
+                onLoad={(e) => {
+                  const img = e.currentTarget;
+                  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                    setPhotoNaturalSize({ w: img.naturalWidth, h: img.naturalHeight });
+                  }
+                }}
+                className="block w-auto h-auto max-w-full max-h-[74vh] object-contain rounded-xl border border-slate-200"
                 fallback={
                   <div className="w-60 h-44 flex items-center justify-center bg-slate-50 rounded-xl border border-slate-200 text-slate-400">
                     <Camera className="h-8 w-8" />
                   </div>
                 }
               />
-              <div className="flex items-center justify-end gap-2 w-full">
+              <div className="flex items-center justify-between gap-2 w-full">
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
-                  className="h-8 px-3 text-xs gap-1.5 whitespace-nowrap shrink-0"
+                  size="icon"
+                  className="h-8 w-8 shrink-0"
+                  title="Télécharger la photo"
+                  aria-label="Télécharger la photo"
                   onClick={() => downloadPhotoFromUrl(photoPreview.url, photoPreview.filename)}
                 >
-                  <Download className="h-3.5 w-3.5 shrink-0" />
-                  <span>Télécharger</span>
+                  <Download className="h-4 w-4 shrink-0" />
                 </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  className="h-8 px-3 text-xs whitespace-nowrap shrink-0"
-                  onClick={() => setPhotoPreview(null)}
-                >
-                  Fermer
-                </Button>
+                <div className="flex items-center gap-2 shrink-0">
+                  {photoPreview.item && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-8 px-3 text-xs gap-1.5 border-emerald-300 text-emerald-800 hover:bg-emerald-50 whitespace-nowrap shrink-0"
+                      onClick={() => {
+                        const target = photoPreview.item!;
+                        setPhotoPreview(null);
+                        openEditDialog(target);
+                      }}
+                    >
+                      <Edit className="h-3.5 w-3.5 shrink-0" />
+                      <span>Modifier</span>
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    className="h-8 px-3 text-xs whitespace-nowrap shrink-0"
+                    onClick={() => setPhotoPreview(null)}
+                  >
+                    Fermer
+                  </Button>
+                </div>
               </div>
             </div>
           )}
@@ -1486,11 +1611,12 @@ export default function HuntersPrelevementsModal({
           </DialogHeader>
 
           <div className="space-y-3 py-1">
-            {/* Aperçu + Téléversement / Téléchargement de la photo de l'espèce prélevée */}
+            {/* Aperçu + Sablier d'enregistrement photo en base + bouton Changer la photo à droite */}
             {(() => {
               const currentEditPhoto =
                 editForm.photoDataUrl ||
                 (editingItem?.photoUrl ? resolveApiUrl(editingItem.photoUrl) : null);
+              const hasPendingNewPhoto = Boolean(editForm.photoDataUrl);
               return (
                 <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
@@ -1498,7 +1624,7 @@ export default function HuntersPrelevementsModal({
                       Photo du prélèvement
                     </Label>
                     <Badge variant="outline" className="text-[10px] bg-white border-slate-200 text-slate-600">
-                      {editForm.photoDataUrl
+                      {hasPendingNewPhoto
                         ? "Nouvelle photo prête"
                         : editingItem?.hasCustomPhoto
                         ? "Photo personnalisée"
@@ -1508,85 +1634,96 @@ export default function HuntersPrelevementsModal({
                     </Badge>
                   </div>
 
-                  <div className="flex flex-col sm:flex-row items-center gap-3">
-                    {currentEditPhoto ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setPhotoPreview({
-                            url: currentEditPhoto,
-                            title: `${editForm.speciesName || editingItem?.speciesName || "Espèce"} - ${editingItem?.hunterName || ""}`,
-                            filename: `${editForm.speciesName || "prelevement"}_${editingItem?.permitNumber || ""}`,
-                          })
-                        }
-                        className="rounded-lg overflow-hidden border border-slate-200 bg-white hover:ring-2 hover:ring-emerald-500 transition-all shrink-0"
-                        title="Cliquer pour agrandir"
-                      >
-                        <AuthenticatedImage
-                          src={currentEditPhoto}
-                          alt={editForm.speciesName || "Aperçu prélèvement"}
-                          loading="eager"
-                          className="block w-auto h-24 max-w-[160px] object-contain"
-                          fallback={
-                            <div className="h-20 w-24 flex items-center justify-center bg-white text-slate-400">
-                              <Camera className="h-6 w-6" />
-                            </div>
-                          }
-                        />
-                      </button>
-                    ) : (
-                      <div className="h-20 w-24 rounded-lg bg-white border border-dashed border-slate-300 flex items-center justify-center text-slate-400 shrink-0">
-                        <Camera className="h-6 w-6" />
-                      </div>
-                    )}
-
-                    <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
-                      <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0">
-                        {uploadingPhoto ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-                        ) : (
-                          <Upload className="h-3.5 w-3.5 shrink-0" />
-                        )}
-                        <span>{currentEditPhoto ? "Changer la photo" : "Téléverser une photo"}</span>
-                        <input
-                          type="file"
-                          accept="image/*"
-                          className="sr-only"
-                          disabled={uploadingPhoto}
-                          onChange={(e) => {
-                            const f = e.target.files?.[0];
-                            e.target.value = "";
-                            void handleEditPhotoSelect(f);
-                          }}
-                        />
-                      </label>
-
-                      {currentEditPhoto && (
-                        <Button
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {currentEditPhoto ? (
+                        <button
                           type="button"
-                          variant="outline"
-                          size="sm"
-                          className="h-8 px-3 text-xs gap-1.5 bg-white whitespace-nowrap shrink-0"
                           onClick={() =>
-                            downloadPhotoFromUrl(
-                              currentEditPhoto,
-                              `${editForm.speciesName || editingItem?.speciesName || "prelevement"}_${editingItem?.permitNumber || ""}`
-                            )
+                            setPhotoPreview({
+                              url: currentEditPhoto,
+                              title: `${editForm.speciesName || editingItem?.speciesName || "Espèce"} - ${editingItem?.hunterName || ""}`,
+                              filename: `${editForm.speciesName || "prelevement"}_${editingItem?.permitNumber || ""}`,
+                            })
                           }
+                          className="rounded-lg overflow-hidden border border-slate-200 bg-white hover:ring-2 hover:ring-emerald-500 transition-all shrink-0"
+                          title="Cliquer pour agrandir"
                         >
-                          <Download className="h-3.5 w-3.5 shrink-0" />
-                          <span>Télécharger</span>
-                        </Button>
+                          <AuthenticatedImage
+                            src={currentEditPhoto}
+                            alt={editForm.speciesName || "Aperçu prélèvement"}
+                            loading="eager"
+                            className="block w-auto h-20 max-w-[140px] object-contain"
+                            fallback={
+                              <div className="h-20 w-24 flex items-center justify-center bg-white text-slate-400">
+                                <Camera className="h-6 w-6" />
+                              </div>
+                            }
+                          />
+                        </button>
+                      ) : (
+                        <div className="h-20 w-24 rounded-lg bg-white border border-dashed border-slate-300 flex items-center justify-center text-slate-400 shrink-0">
+                          <Camera className="h-6 w-6" />
+                        </div>
                       )}
+
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon"
+                        disabled={!hasPendingNewPhoto || savingPhotoOnly || uploadingPhoto}
+                        onClick={() => void handleSaveNewPhotoOnly()}
+                        className={`h-9 w-9 shrink-0 transition-all ${
+                          hasPendingNewPhoto
+                            ? "border-emerald-500 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 ring-2 ring-emerald-200 shadow-xs"
+                            : "border-slate-200 bg-white text-slate-400 opacity-60"
+                        }`}
+                        title={
+                          hasPendingNewPhoto
+                            ? "Enregistrer la nouvelle photo en base pour activer la vérification IA"
+                            : "Chargez une nouvelle photo pour activer ce bouton"
+                        }
+                        aria-label="Enregistrer la nouvelle photo en base"
+                      >
+                        <Hourglass className={`h-4 w-4 ${savingPhotoOnly ? "animate-spin" : ""}`} />
+                      </Button>
                     </div>
+
+                    <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0">
+                      {uploadingPhoto ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <Upload className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span>{currentEditPhoto ? "Changer la photo" : "Téléverser une photo"}</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        className="sr-only"
+                        disabled={uploadingPhoto || savingPhotoOnly}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = "";
+                          void handleEditPhotoSelect(f);
+                        }}
+                      />
+                    </label>
                   </div>
                 </div>
               );
             })()}
 
-            {/* Assistant IA de vérification de l'espèce (visible uniquement côté Agent/Admin) */}
-            {editingItem && (
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 space-y-2">
+            {/* Assistant IA de vérification de l'espèce (désactivé tant qu'une nouvelle photo n'est pas enregistrée en base via le sablier) */}
+            {editingItem && (() => {
+              const aiDisabledPendingPhoto = Boolean(editForm.photoDataUrl);
+              return (
+              <div
+                className={`rounded-xl border p-3 space-y-2 transition-opacity ${
+                  aiDisabledPendingPhoto
+                    ? "border-slate-200 bg-slate-100/80 opacity-65"
+                    : "border-emerald-200 bg-emerald-50/50"
+                }`}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-950">
                     <Sparkles className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
@@ -1597,6 +1734,7 @@ export default function HuntersPrelevementsModal({
                       <Button
                         type="button"
                         size="sm"
+                        disabled={aiDisabledPendingPhoto}
                         className="h-7 px-2.5 text-[11px] bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap shrink-0"
                         onClick={() =>
                           applyAiCandidateToEditForm({
@@ -1610,12 +1748,15 @@ export default function HuntersPrelevementsModal({
                         Appliquer IA
                       </Button>
                     )}
-                    {editingItem.hasPhoto && (
+                    {(editingItem.hasPhoto || aiDisabledPendingPhoto) && (
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
-                        disabled={verifyingKey === `${editingItem.recordSource}-${editingItem.id}`}
+                        disabled={
+                          aiDisabledPendingPhoto ||
+                          verifyingKey === `${editingItem.recordSource}-${editingItem.id}`
+                        }
                         onClick={() => void handleRunAiVerify(editingItem)}
                         className="h-7 px-2.5 text-[11px] bg-white whitespace-nowrap shrink-0"
                       >
@@ -1630,11 +1771,20 @@ export default function HuntersPrelevementsModal({
                   </div>
                 </div>
 
-                {editingItem.aiAnalysis && editingItem.aiAnalysis.status === "completed" ? (
+                {aiDisabledPendingPhoto ? (
+                  <p className="text-[11px] font-medium text-slate-700">
+                    IA désactivée en attente d&apos;enregistrement : cliquez sur l&apos;icône sablier à côté de la photo pour l&apos;enregistrer en base, puis lancez la vérification IA.
+                  </p>
+                ) : verifyingKey === `${editingItem.recordSource}-${editingItem.id}` && !editingItem.aiAnalysis ? (
+                  <div className="flex items-center gap-2 text-[11px] text-emerald-800 py-1">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                    <span>Analyse IA de la photo en cours...</span>
+                  </div>
+                ) : editingItem.aiAnalysis && editingItem.aiAnalysis.status === "completed" ? (
                   editingItem.aiAnalysis.matchStatus === "no_animal" ? (
                     <div className="rounded-lg border border-red-300 bg-red-50 px-2.5 py-2 space-y-1">
                       <Badge className="bg-red-600 text-white text-[11px]">
-                        Signalement IA : Photo non conforme (aucun animal)
+                        Photo non conforme (aucun animal)
                       </Badge>
                       <p className="text-[11px] font-medium text-red-900">
                         {editingItem.aiAnalysis.reasoningFr ||
@@ -1666,6 +1816,7 @@ export default function HuntersPrelevementsModal({
                           <button
                             key={idx}
                             type="button"
+                            disabled={aiDisabledPendingPhoto}
                             onClick={() => applyAiCandidateToEditForm(cand)}
                             className="rounded border border-emerald-200 bg-white hover:bg-emerald-100/70 px-2 py-0.5 text-[10.5px] text-slate-800 transition-colors"
                             title="Cliquer pour pré-remplir avec cette proposition"
@@ -1683,98 +1834,290 @@ export default function HuntersPrelevementsModal({
                   </p>
                 )}
               </div>
-            )}
+              );
+            })()}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="text-xs">Nom de l&apos;espèce *</Label>
-                <Input
-                  value={editForm.speciesName}
-                  onChange={(e) => setEditForm((prev) => ({ ...prev, speciesName: e.target.value }))}
-                  className="h-9 text-xs"
-                  placeholder="Ex: Phacochère"
-                />
+                <div className="relative">
+                  <Input
+                    value={editForm.speciesName}
+                    readOnly={!unlockedFields.speciesName}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, speciesName: e.target.value }))}
+                    className={`h-9 text-xs pr-9 transition-colors ${
+                      unlockedFields.speciesName
+                        ? "bg-white border-emerald-400 ring-1 ring-emerald-200 text-slate-900"
+                        : "bg-slate-50/80 border-slate-200 text-slate-700 cursor-default"
+                    }`}
+                    placeholder="Ex: Phacochère"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => toggleFieldUnlock("speciesName")}
+                    className={`absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-6 w-6 items-center justify-center rounded transition-colors ${
+                      unlockedFields.speciesName
+                        ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-200"
+                        : "text-slate-400 hover:text-emerald-700 hover:bg-slate-200/70"
+                    }`}
+                    title={unlockedFields.speciesName ? "Verrouiller ce champ" : "Modifier le nom de l'espèce"}
+                    aria-label="Modifier le nom de l'espèce"
+                  >
+                    {unlockedFields.speciesName ? <Check className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
               </div>
               <div className="space-y-1">
                 <Label className="text-xs">Nom scientifique</Label>
-                <Input
-                  value={editForm.scientificName}
-                  onChange={(e) => setEditForm((prev) => ({ ...prev, scientificName: e.target.value }))}
-                  className="h-9 text-xs"
-                  placeholder="Optionnel"
-                />
+                <div className="relative">
+                  <Input
+                    value={editForm.scientificName}
+                    readOnly={!unlockedFields.scientificName}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, scientificName: e.target.value }))}
+                    className={`h-9 text-xs pr-9 transition-colors ${
+                      unlockedFields.scientificName
+                        ? "bg-white border-emerald-400 ring-1 ring-emerald-200 text-slate-900"
+                        : "bg-slate-50/80 border-slate-200 text-slate-700 cursor-default"
+                    }`}
+                    placeholder="Optionnel"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => toggleFieldUnlock("scientificName")}
+                    className={`absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-6 w-6 items-center justify-center rounded transition-colors ${
+                      unlockedFields.scientificName
+                        ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-200"
+                        : "text-slate-400 hover:text-emerald-700 hover:bg-slate-200/70"
+                    }`}
+                    title={unlockedFields.scientificName ? "Verrouiller ce champ" : "Modifier le nom scientifique"}
+                    aria-label="Modifier le nom scientifique"
+                  >
+                    {unlockedFields.scientificName ? <Check className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="text-xs">Quantité *</Label>
-                <Input
-                  type="number"
-                  min={1}
-                  value={editForm.quantity}
-                  onChange={(e) => setEditForm((prev) => ({ ...prev, quantity: e.target.value }))}
-                  className="h-9 text-xs"
-                />
+                <div className="relative">
+                  <Input
+                    type="number"
+                    min={1}
+                    value={editForm.quantity}
+                    readOnly={!unlockedFields.quantity}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, quantity: e.target.value }))}
+                    className={`h-9 text-xs pr-9 transition-colors ${
+                      unlockedFields.quantity
+                        ? "bg-white border-emerald-400 ring-1 ring-emerald-200 text-slate-900"
+                        : "bg-slate-50/80 border-slate-200 text-slate-700 cursor-default"
+                    }`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => toggleFieldUnlock("quantity")}
+                    className={`absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-6 w-6 items-center justify-center rounded transition-colors ${
+                      unlockedFields.quantity
+                        ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-200"
+                        : "text-slate-400 hover:text-emerald-700 hover:bg-slate-200/70"
+                    }`}
+                    title={unlockedFields.quantity ? "Verrouiller ce champ" : "Modifier la quantité"}
+                    aria-label="Modifier la quantité"
+                  >
+                    {unlockedFields.quantity ? <Check className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
               </div>
               <div className="space-y-1">
                 <Label className="text-xs">Sexe</Label>
-                <Select
-                  value={editForm.sex || "__none__"}
-                  onValueChange={(v) => setEditForm((prev) => ({ ...prev, sex: v }))}
-                >
-                  <SelectTrigger className="h-9 text-xs bg-white">
-                    <SelectValue placeholder="Sélectionner..." />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">Non renseigné</SelectItem>
-                    <SelectItem value="Mâle">Mâle</SelectItem>
-                    <SelectItem value="Femelle">Femelle</SelectItem>
-                    <SelectItem value="Indéterminé">Indéterminé</SelectItem>
-                  </SelectContent>
-                </Select>
+                {unlockedFields.sex ? (
+                  <div className="flex items-center gap-1.5">
+                    <Select
+                      value={editForm.sex || "__none__"}
+                      onValueChange={(v) => setEditForm((prev) => ({ ...prev, sex: v }))}
+                    >
+                      <SelectTrigger className="h-9 text-xs bg-white border-emerald-400 ring-1 ring-emerald-200 flex-1">
+                        <SelectValue placeholder="Sélectionner..." />
+                      </SelectTrigger>
+                      <SelectContent className="z-[10050]">
+                        <SelectItem value="__none__">Non renseigné</SelectItem>
+                        <SelectItem value="Mâle">Mâle</SelectItem>
+                        <SelectItem value="Femelle">Femelle</SelectItem>
+                        <SelectItem value="Indéterminé">Indéterminé</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <button
+                      type="button"
+                      onClick={() => toggleFieldUnlock("sex")}
+                      className="inline-flex h-9 w-8 shrink-0 items-center justify-center rounded-md border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors"
+                      title="Verrouiller le sexe"
+                      aria-label="Verrouiller le sexe"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="relative">
+                    <Input
+                      readOnly
+                      value={
+                        !editForm.sex || editForm.sex === "__none__"
+                          ? "Non renseigné"
+                          : editForm.sex
+                      }
+                      className="h-9 text-xs pr-9 bg-slate-50/80 border-slate-200 text-slate-700 cursor-default"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => toggleFieldUnlock("sex")}
+                      className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:text-emerald-700 hover:bg-slate-200/70 transition-colors"
+                      title="Modifier le sexe"
+                      aria-label="Modifier le sexe"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="text-xs">Latitude (DD)</Label>
-                <Input
-                  value={editForm.lat}
-                  onChange={(e) => setEditForm((prev) => ({ ...prev, lat: e.target.value }))}
-                  className="h-9 text-xs font-mono"
-                  placeholder="Ex: 16.45578"
-                />
+                <div className="relative">
+                  <Input
+                    value={editForm.lat}
+                    readOnly={!unlockedFields.lat}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, lat: e.target.value }))}
+                    className={`h-9 text-xs font-mono pr-9 transition-colors ${
+                      unlockedFields.lat
+                        ? "bg-white border-emerald-400 ring-1 ring-emerald-200 text-slate-900"
+                        : "bg-slate-50/80 border-slate-200 text-slate-700 cursor-default"
+                    }`}
+                    placeholder="Ex: 16.45578"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => toggleFieldUnlock("lat")}
+                    className={`absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-6 w-6 items-center justify-center rounded transition-colors ${
+                      unlockedFields.lat
+                        ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-200"
+                        : "text-slate-400 hover:text-emerald-700 hover:bg-slate-200/70"
+                    }`}
+                    title={unlockedFields.lat ? "Verrouiller la latitude" : "Modifier la latitude"}
+                    aria-label="Modifier la latitude"
+                  >
+                    {unlockedFields.lat ? <Check className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
               </div>
               <div className="space-y-1">
                 <Label className="text-xs">Longitude (DD)</Label>
-                <Input
-                  value={editForm.lon}
-                  onChange={(e) => setEditForm((prev) => ({ ...prev, lon: e.target.value }))}
-                  className="h-9 text-xs font-mono"
-                  placeholder="Ex: -16.02321"
-                />
+                <div className="relative">
+                  <Input
+                    value={editForm.lon}
+                    readOnly={!unlockedFields.lon}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, lon: e.target.value }))}
+                    className={`h-9 text-xs font-mono pr-9 transition-colors ${
+                      unlockedFields.lon
+                        ? "bg-white border-emerald-400 ring-1 ring-emerald-200 text-slate-900"
+                        : "bg-slate-50/80 border-slate-200 text-slate-700 cursor-default"
+                    }`}
+                    placeholder="Ex: -16.02321"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => toggleFieldUnlock("lon")}
+                    className={`absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-6 w-6 items-center justify-center rounded transition-colors ${
+                      unlockedFields.lon
+                        ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-200"
+                        : "text-slate-400 hover:text-emerald-700 hover:bg-slate-200/70"
+                    }`}
+                    title={unlockedFields.lon ? "Verrouiller la longitude" : "Modifier la longitude"}
+                    aria-label="Modifier la longitude"
+                  >
+                    {unlockedFields.lon ? <Check className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
               </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="text-xs">Lieu</Label>
-                <Input
-                  value={editForm.location}
-                  onChange={(e) => setEditForm((prev) => ({ ...prev, location: e.target.value }))}
-                  className="h-9 text-xs"
-                  placeholder="Localité / secteur"
-                />
+                <div className="relative">
+                  <Input
+                    value={editForm.location}
+                    readOnly={!unlockedFields.location}
+                    onChange={(e) => setEditForm((prev) => ({ ...prev, location: e.target.value }))}
+                    className={`h-9 text-xs pr-9 transition-colors ${
+                      unlockedFields.location
+                        ? "bg-white border-emerald-400 ring-1 ring-emerald-200 text-slate-900"
+                        : "bg-slate-50/80 border-slate-200 text-slate-700 cursor-default"
+                    }`}
+                    placeholder="Localité / secteur"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => toggleFieldUnlock("location")}
+                    className={`absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-6 w-6 items-center justify-center rounded transition-colors ${
+                      unlockedFields.location
+                        ? "bg-emerald-100 text-emerald-700 hover:bg-emerald-200"
+                        : "text-slate-400 hover:text-emerald-700 hover:bg-slate-200/70"
+                    }`}
+                    title={unlockedFields.location ? "Verrouiller le lieu" : "Modifier le lieu"}
+                    aria-label="Modifier le lieu"
+                  >
+                    {unlockedFields.location ? <Check className="h-3.5 w-3.5" /> : <Pencil className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
               </div>
               <div className="space-y-1">
                 <Label className="text-xs">Date et heure</Label>
-                <Input
-                  type="datetime-local"
-                  value={editForm.huntingDate}
-                  onChange={(e) => setEditForm((prev) => ({ ...prev, huntingDate: e.target.value }))}
-                  className="h-9 text-xs"
-                />
+                {unlockedFields.huntingDate ? (
+                  <div className="flex items-center gap-1.5">
+                    <Input
+                      type="datetime-local"
+                      value={editForm.huntingDate}
+                      onChange={(e) => setEditForm((prev) => ({ ...prev, huntingDate: e.target.value }))}
+                      className="h-9 text-xs bg-white border-emerald-400 ring-1 ring-emerald-200 flex-1"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => toggleFieldUnlock("huntingDate")}
+                      className="inline-flex h-9 w-8 shrink-0 items-center justify-center rounded-md border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 transition-colors"
+                      title="Verrouiller la date et l'heure"
+                      aria-label="Verrouiller la date et l'heure"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ) : (
+                  <div className="relative">
+                    <Input
+                      readOnly
+                      value={
+                        editForm.huntingDate
+                          ? formatDateFr(editForm.huntingDate)
+                          : formatDateFr(editingItem?.huntingDate)
+                      }
+                      className="h-9 text-xs pr-14 bg-slate-50/80 border-slate-200 text-slate-700 tabular-nums cursor-default"
+                    />
+                    <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                      <Calendar className="h-3.5 w-3.5 text-slate-400 mr-0.5 pointer-events-none" />
+                      <button
+                        type="button"
+                        onClick={() => toggleFieldUnlock("huntingDate")}
+                        className="inline-flex h-6 w-6 items-center justify-center rounded text-slate-400 hover:text-emerald-700 hover:bg-slate-200/70 transition-colors"
+                        title="Modifier la date et l'heure"
+                        aria-label="Modifier la date et l'heure"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1808,23 +2151,50 @@ export default function HuntersPrelevementsModal({
             )}
           </div>
 
-          <DialogFooter className="gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => setEditingItem(null)}
-              className="whitespace-nowrap"
-            >
-              Annuler
-            </Button>
-            <Button
-              type="button"
-              disabled={updateMutation.isPending || !editForm.speciesName.trim()}
-              onClick={() => updateMutation.mutate()}
-              className="bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap"
-            >
-              {updateMutation.isPending ? "Enregistrement..." : "Enregistrer"}
-            </Button>
+          <DialogFooter className="flex flex-row items-center justify-between gap-2 sm:justify-between">
+            {(() => {
+              const currentFooterPhoto =
+                editForm.photoDataUrl ||
+                (editingItem?.photoUrl ? resolveApiUrl(editingItem.photoUrl) : null);
+              return currentFooterPhoto ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  className="h-9 w-9 shrink-0"
+                  title="Télécharger la photo"
+                  aria-label="Télécharger la photo"
+                  onClick={() =>
+                    downloadPhotoFromUrl(
+                      currentFooterPhoto,
+                      `${editForm.speciesName || editingItem?.speciesName || "prelevement"}_${editingItem?.permitNumber || ""}`
+                    )
+                  }
+                >
+                  <Download className="h-4 w-4 shrink-0" />
+                </Button>
+              ) : (
+                <div />
+              );
+            })()}
+            <div className="flex items-center gap-2 shrink-0">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setEditingItem(null)}
+                className="whitespace-nowrap"
+              >
+                Annuler
+              </Button>
+              <Button
+                type="button"
+                disabled={updateMutation.isPending || !editForm.speciesName.trim()}
+                onClick={() => updateMutation.mutate()}
+                className="bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap"
+              >
+                {updateMutation.isPending ? "Enregistrement..." : "Enregistrer"}
+              </Button>
+            </div>
           </DialogFooter>
         </DialogContent>
       </Dialog>

@@ -16,7 +16,9 @@ import {
   compareCarnetActivitiesDesc,
 } from '../../shared/carnetOfflineHelpers.js';
 import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
+import { z } from 'zod';
 import {
+  analyzePhotoBufferWithAi,
   analyzePrelevementById,
   enqueuePrelevementAiAnalysis,
   getAiSpeciesConfigPublic,
@@ -626,7 +628,13 @@ router.get('/admin/prelevements/correction-logs', async (req, res) => {
   }
 });
 
-// POST /api/hunting-activities/admin/prelevements/:recordSource/:id/ai-verify - Analyse IA à la demande
+// POST /api/hunting-activities/admin/prelevements/:recordSource/:id/ai-verify - Analyse IA à la demande (photo enregistrée ou nouvelle photo chargée avant enregistrement)
+const aiVerifyOverrideBodySchema = z.object({
+  photoDataUrl: z.string().max(16 * 1024 * 1024).optional(),
+  photoMime: z.string().max(100).optional(),
+  declaredSpeciesName: z.string().max(200).optional(),
+});
+
 router.post('/admin/prelevements/:recordSource/:id/ai-verify', async (req, res) => {
   try {
     const currentUser = req.user as any;
@@ -638,6 +646,53 @@ router.post('/admin/prelevements/:recordSource/:id/ai-verify', async (req, res) 
     if (!['activity', 'declaration'].includes(recordSource) || !Number.isInteger(recordId) || recordId <= 0) {
       return res.status(400).json({ message: 'Paramètres de prélèvement invalides.' });
     }
+
+    const parsedBody = aiVerifyOverrideBodySchema.safeParse(req.body || {});
+    if (!parsedBody.success) {
+      return res.status(400).json({ ok: false, message: 'Paramètres de photo invalides.' });
+    }
+
+    const rawPhotoDataUrl = parsedBody.data.photoDataUrl?.trim();
+    if (rawPhotoDataUrl && rawPhotoDataUrl.startsWith('data:image/')) {
+      const m = rawPhotoDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
+      if (!m) {
+        return res.status(400).json({ ok: false, message: 'Format de photo invalide.' });
+      }
+      const detectedMime = String(parsedBody.data.photoMime || m[1] || 'image/webp').trim();
+      const rawBuffer = Buffer.from(m[2], 'base64');
+      if (!rawBuffer || rawBuffer.length === 0 || rawBuffer.length > 12 * 1024 * 1024) {
+        return res.status(400).json({ ok: false, message: 'Photo vide ou trop volumineuse (max 12 Mo).' });
+      }
+      const declaredName = parsedBody.data.declaredSpeciesName?.trim() || null;
+      const result = await analyzePhotoBufferWithAi(rawBuffer, detectedMime, declaredName);
+      return res.json({
+        ok: true,
+        preview: true,
+        analysis: {
+          id: 0,
+          recordSource,
+          recordId,
+          status: 'completed',
+          providerUsed: result.providerUsed,
+          modelUsed: result.modelUsed,
+          declaredSpeciesName: declaredName,
+          isUnknownDeclared: result.isUnknownDeclared,
+          primarySpeciesFr: result.primarySpeciesFr,
+          primaryScientificName: result.primaryScientificName,
+          matchedEspeceId: result.matchedEspeceId,
+          matchedEspeceNom: result.matchedEspeceNom,
+          inCatalog: result.inCatalog,
+          confidencePct: result.confidencePct,
+          matchStatus: result.matchStatus,
+          top3: result.top3,
+          reasoningFr: result.reasoningFr,
+          durationMs: result.durationMs,
+          errorMessage: null,
+          analyzedAt: new Date().toISOString(),
+        },
+      });
+    }
+
     const analysis = await analyzePrelevementById(
       recordSource as 'activity' | 'declaration',
       recordId,
@@ -646,7 +701,7 @@ router.post('/admin/prelevements/:recordSource/:id/ai-verify', async (req, res) 
         triggeredByUserId: currentUser?.id != null ? Number(currentUser.id) : null,
       }
     );
-    return res.json({ ok: true, analysis });
+    return res.json({ ok: true, preview: false, analysis });
   } catch (error: any) {
     console.error('❌ [POST /hunting-activities/admin/prelevements/:recordSource/:id/ai-verify]', error);
     return res.status(400).json({
@@ -753,7 +808,12 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
     let affectedGuideId: number | null = null;
     let correctionAuditPayload: {
       permitNumber: string | null;
+      region: string | null;
       photoName: string | null;
+      originalPhotoData: string | null;
+      originalPhotoMime: string | null;
+      correctedPhotoData: string | null;
+      correctedPhotoMime: string | null;
       originalSpeciesName: string | null;
       originalScientificName: string | null;
       originalQuantity: number | null;
@@ -768,7 +828,7 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
 
     if (recordSource === 'activity') {
       const existingRows: any[] = (await db.execute(sql`
-        SELECT id, hunter_id, permit_number, photo_name, source_type, source_id, species_id, species_name, scientific_name,
+        SELECT id, hunter_id, permit_number, photo_data, photo_mime, photo_name, source_type, source_id, species_id, species_name, scientific_name,
                sex, quantity, lat, lon, location, hunting_date, region, departement, commune, arrondissement
         FROM hunting_activities
         WHERE id = ${recordId}
@@ -844,7 +904,12 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
       }
       correctionAuditPayload = {
         permitNumber: existing.permit_number || null,
+        region: nextRegion || existing.region || null,
         photoName: uploadedPhotoName || existing.photo_name || null,
+        originalPhotoData: existing.photo_data || null,
+        originalPhotoMime: existing.photo_mime || null,
+        correctedPhotoData: uploadedStoredPhotoData || existing.photo_data || null,
+        correctedPhotoMime: uploadedPhotoMime || existing.photo_mime || null,
         originalSpeciesName: existing.species_name || null,
         originalScientificName: existing.scientific_name || null,
         originalQuantity: existing.quantity != null ? Number(existing.quantity) : null,
@@ -858,7 +923,7 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
       };
     } else {
       const existingRows: any[] = (await db.execute(sql`
-        SELECT id, hunter_id, guide_id, permit_number, photo_name, espece_id, nom_espece, nom_scientifique,
+        SELECT id, hunter_id, guide_id, permit_number, photo_data, photo_mime, photo_name, espece_id, nom_espece, nom_scientifique,
                sexe, quantity, lat, lon, location, created_at, region, departement, commune, arrondissement
         FROM declaration_especes
         WHERE id = ${recordId}
@@ -959,7 +1024,12 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
 
       correctionAuditPayload = {
         permitNumber: existing.permit_number || null,
+        region: nextRegion || existing.region || null,
         photoName: uploadedPhotoName || existing.photo_name || null,
+        originalPhotoData: existing.photo_data || null,
+        originalPhotoMime: existing.photo_mime || null,
+        correctedPhotoData: uploadedStoredPhotoData || existing.photo_data || null,
+        correctedPhotoMime: uploadedPhotoMime || existing.photo_mime || null,
         originalSpeciesName: existing.nom_espece || null,
         originalScientificName: existing.nom_scientifique || null,
         originalQuantity: existing.quantity != null ? Number(existing.quantity) : null,
@@ -1027,7 +1097,17 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
       }
     }
 
-    if (correctionAuditPayload) {
+    const isPhotoOnlyUpdate = Boolean(req.body?.photoOnly) && Boolean(uploadedStoredPhotoData);
+
+    if (uploadedStoredPhotoData) {
+      // Effacer l'ancienne analyse IA obsolète liée à l'ancienne photo
+      await db.execute(sql`
+        DELETE FROM prelevement_ai_analyses
+        WHERE record_source = ${recordSource} AND record_id = ${recordId}
+      `).catch(() => {});
+    }
+
+    if (correctionAuditPayload && !isPhotoOnlyUpdate) {
       const correctorName =
         `${currentUser?.firstName || ''} ${currentUser?.lastName || ''}`.trim() ||
         currentUser?.username ||
@@ -1050,7 +1130,12 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
         hunterName: hunterFullName,
         guideId: affectedGuideId,
         permitNumber: correctionAuditPayload.permitNumber,
+        region: correctionAuditPayload.region,
         photoName: correctionAuditPayload.photoName,
+        originalPhotoData: correctionAuditPayload.originalPhotoData,
+        originalPhotoMime: correctionAuditPayload.originalPhotoMime,
+        correctedPhotoData: correctionAuditPayload.correctedPhotoData,
+        correctedPhotoMime: correctionAuditPayload.correctedPhotoMime,
         originalSpeciesName: correctionAuditPayload.originalSpeciesName,
         originalScientificName: correctionAuditPayload.originalScientificName,
         originalQuantity: correctionAuditPayload.originalQuantity,
@@ -1072,11 +1157,19 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
       });
     }
 
-    if (uploadedStoredPhotoData) {
+    if (uploadedStoredPhotoData && !isPhotoOnlyUpdate) {
       enqueuePrelevementAiAnalysis(
         recordSource as 'activity' | 'declaration',
         recordId,
-        correctionAuditPayload?.correctedSpeciesName ?? null
+        correctionAuditPayload?.correctedSpeciesName ?? null,
+        () => {
+          void emitCarnetUpdated((req as any).app, {
+            hunterId: affectedHunterId,
+            guideId: affectedGuideId,
+            action: 'updated',
+            activityId: recordId,
+          });
+        }
       );
     }
 
@@ -1087,12 +1180,21 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
       activityId: recordId,
     });
 
+    const freshPhotoUrl = uploadedStoredPhotoData
+      ? recordSource === 'declaration'
+        ? `/api/hunting-reports/${recordId}/photo?v=${Date.now()}`
+        : `/api/hunting-activities/${recordId}/photo?v=${Date.now()}`
+      : undefined;
+
     return res.json({
       success: true,
       validated: Boolean(req.body?.validateAfterSave),
-      message: Boolean(req.body?.validateAfterSave)
-        ? 'Prélèvement corrigé et validé officiellement.'
-        : 'Prélèvement mis à jour avec succès.',
+      ...(freshPhotoUrl ? { photoUrl: freshPhotoUrl } : {}),
+      message: isPhotoOnlyUpdate
+        ? 'Nouvelle photo enregistrée en base.'
+        : Boolean(req.body?.validateAfterSave)
+          ? 'Prélèvement corrigé et validé officiellement.'
+          : 'Prélèvement mis à jour avec succès.',
     });
   } catch (error: any) {
     console.error('❌ [PATCH /hunting-activities/admin/prelevements]', error);
