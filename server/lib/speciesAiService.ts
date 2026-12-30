@@ -1033,17 +1033,64 @@ async function runVisionApiClassification(
       let resp = await callGeminiModel(activeModel);
       if (!resp.ok) {
         const errTxt = await resp.text().catch(() => '');
-        // Si Google a retiré gemini-2.5-flash pour les nouvelles clés, basculer automatiquement sur gemini-2.5-flash-lite
-        if (
-          resp.status === 404 &&
-          activeModel !== 'gemini-2.5-flash-lite' &&
-          /no longer available|not found|gemini-2\.5-flash-lite/i.test(errTxt)
-        ) {
-          activeModel = 'gemini-2.5-flash-lite';
-          resp = await callGeminiModel(activeModel);
-          if (!resp.ok) {
-            const retryErr = await resp.text().catch(() => '');
-            throw new Error(`Gemini HTTP ${resp.status}: ${retryErr.slice(0, 220)}`);
+        // Auto-récupération sur HTTP 404 (modèle retiré par Google, ex. gemini-2.5-flash-lite -> gemini-3.5-flash-lite)
+        if (resp.status === 404 && /no longer available|not found|update your code/i.test(errTxt)) {
+          const candidates: string[] = [];
+          const pushCandidate = (m?: string | null) => {
+            const clean = String(m || '').replace(/^models\//i, '').trim();
+            if (clean && clean !== activeModel && !candidates.includes(clean)) {
+              candidates.push(clean);
+            }
+          };
+
+          // 1. Extraire le modèle explicitement recommandé par Google dans le message d'erreur
+          const suggestedMatches = errTxt.match(/models\/(gemini-[a-z0-9._-]+)/gi) || [];
+          for (const rawMatch of suggestedMatches) {
+            pushCandidate(rawMatch);
+          }
+
+          // 2. Candidats Gemini Flash récents connus
+          for (const known of ['gemini-3.5-flash-lite', 'gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash']) {
+            pushCandidate(known);
+          }
+
+          // 3. Découverte dynamique en direct via GET /v1beta/models si besoin
+          try {
+            const listResp = await fetch(`${baseUrl}/v1beta/models?key=${encodeURIComponent(apiKey || '')}`, {
+              signal: controller.signal,
+            });
+            if (listResp.ok) {
+              const listJson: any = await listResp.json().catch(() => ({}));
+              const liveModels: any[] = Array.isArray(listJson?.models) ? listJson.models : [];
+              const preferredLive = liveModels
+                .filter(
+                  (m) =>
+                    Array.isArray(m?.supportedGenerationMethods) &&
+                    m.supportedGenerationMethods.includes('generateContent') &&
+                    /gemini.*flash/i.test(String(m?.name || ''))
+                )
+                .map((m) => String(m.name || '').replace(/^models\//i, ''))
+                .sort((a, b) => b.localeCompare(a));
+              for (const liveId of preferredLive.slice(0, 4)) {
+                pushCandidate(liveId);
+              }
+            }
+          } catch {}
+
+          let recovered = false;
+          let lastRetryErr = errTxt;
+          for (const fallbackModel of candidates.slice(0, 4)) {
+            const retryResp = await callGeminiModel(fallbackModel);
+            if (retryResp.ok) {
+              activeModel = fallbackModel;
+              resp = retryResp;
+              recovered = true;
+              break;
+            }
+            lastRetryErr = await retryResp.text().catch(() => lastRetryErr);
+          }
+          if (!recovered) {
+            throw new Error(`Gemini HTTP ${resp.status}: ${lastRetryErr.slice(0, 220)}`);
           }
         } else {
           throw new Error(`Gemini HTTP ${resp.status}: ${errTxt.slice(0, 220)}`);
@@ -1497,10 +1544,24 @@ export async function analyzePhotoBufferWithAi(
       throw new Error('Ni BioCLIP local ni API Vision ne sont disponibles pour cette analyse.');
     }
   } else {
-    raw = await runVisionApiClassification(cfg, imageBuffer, imageMime, catalog, declaredSpeciesName);
-    if (!raw.imageDhash && !dedupOpts?.skipDuplicateCheck) {
-      capturedDhash = await fetchDhashFromBioclipLocal(cfg, imageBuffer);
-      if (capturedDhash) raw.imageDhash = capturedDhash;
+    try {
+      raw = await runVisionApiClassification(cfg, imageBuffer, imageMime, catalog, declaredSpeciesName);
+      if (!raw.imageDhash && !dedupOpts?.skipDuplicateCheck) {
+        capturedDhash = await fetchDhashFromBioclipLocal(cfg, imageBuffer);
+        if (capturedDhash) raw.imageDhash = capturedDhash;
+      }
+    } catch (visionErr) {
+      // Repli automatique résilient sur BioCLIP local VPS si l'API Vision distante échoue (ex. quota ou modèle retiré)
+      if (cfg.bioclipUrl) {
+        try {
+          raw = await runBioclipLocalClassification(cfg, imageBuffer, imageMime, catalog);
+          raw.providerUsed = 'bioclip_local (repli)';
+        } catch {
+          throw visionErr;
+        }
+      } else {
+        throw visionErr;
+      }
     }
   }
 

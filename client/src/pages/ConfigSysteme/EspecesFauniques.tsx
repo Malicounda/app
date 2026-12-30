@@ -675,33 +675,38 @@ const EspecesFauniques: React.FC = () => {
   }, [fetchSpeciesPhoto, toast]);
 
   return (
-    <main className="page-frame-container">
-      <div className="page-frame-inner container mx-auto px-3 sm:px-6 py-2 space-y-4">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+    <main className="page-frame-container h-full min-h-0 flex flex-col overflow-hidden">
+      <div className="page-frame-inner container mx-auto px-3 sm:px-6 pt-2 pb-2 flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
+        <div className="shrink-0 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
             <span className="inline-flex items-center px-2 py-0.5 rounded font-medium bg-green-100 text-green-800">
               Espèces fauniques
             </span>
             <span>• Total: {list.length}</span>
+            {loading && list.length > 0 && (
+              <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                <Loader2 className="h-3 w-3 animate-spin" />
+                Mise à jour...
+              </span>
+            )}
           </div>
           <Button onClick={() => setNewSpeciesOpen(true)} className="bg-black hover:bg-gray-800 text-white w-full sm:w-auto whitespace-nowrap shrink-0">
             <Plus className="h-4 w-4 mr-2 shrink-0" /> Nouvelle Espèce
           </Button>
         </div>
 
-        <div className="bg-white rounded-lg border border-slate-200/80 shadow-2xs overflow-hidden">
+        <div className="flex-1 min-h-0 bg-white rounded-lg border border-slate-200/80 shadow-2xs flex flex-col overflow-hidden">
             {(list.length === 0 && loading) ? (
-              <div className="text-center py-12">
+              <div className="flex-1 flex flex-col items-center justify-center py-12">
                 <Loader2 className="h-8 w-8 animate-spin mx-auto mb-4 text-blue-600" />
                 <p className="text-gray-600">Chargement des espèces...</p>
               </div>
             ) : (
-              <div className="rounded-lg overflow-hidden">
-                <div
-                  ref={speciesWindow.scrollRef}
-                  onScroll={speciesWindow.onScroll}
-                  className="overflow-x-auto max-h-[max(260px,calc(100dvh-290px))] overflow-y-auto overscroll-y-contain"
-                >
+              <div
+                ref={speciesWindow.scrollRef}
+                onScroll={speciesWindow.onScroll}
+                className="flex-1 min-h-0 overflow-x-auto overflow-y-auto overscroll-y-contain"
+              >
                 <table className="w-full min-w-[920px] table-fixed text-sm">
                   <colgroup>
                     <col className="w-[62px]" />
@@ -743,20 +748,6 @@ const EspecesFauniques: React.FC = () => {
                     )}
                   </tbody>
                 </table>
-                </div>
-                {list.length > 0 && (
-                  <div className="px-4 py-2.5 flex justify-between items-center text-xs text-muted-foreground bg-gray-50 border-t">
-                    <span>
-                      Total : <strong className="text-slate-900">{list.length}</strong> espèce{list.length > 1 ? 's' : ''}
-                    </span>
-                    <span className="text-[11px] text-slate-400">Liste continue</span>
-                  </div>
-                )}
-                {loading && list.length > 0 && (
-                  <div className="p-2 text-xs text-muted-foreground text-right">
-                    Mise à jour des données...
-                  </div>
-                )}
               </div>
             )}
         </div>
@@ -973,29 +964,35 @@ const EspecesFauniques: React.FC = () => {
                                 ? 'Voir la proposition IA (nom et nom scientifique)'
                                 : aiSuggestError || 'Information IA'
                           }
-                          className={`inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+                          className={`relative inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
                             aiSuggestLoading
                               ? 'bg-amber-50 border-amber-200 text-amber-700 cursor-wait'
                               : aiSuggestion?.matchStatus === 'no_animal'
                                 ? 'bg-red-50 border-red-300 text-red-700 hover:bg-red-100'
                                 : aiSuggestion
-                                  ? 'bg-amber-100 border-amber-400 text-amber-800 hover:bg-amber-200 shadow-sm ring-2 ring-amber-300/60'
+                                  ? 'bg-gradient-to-br from-yellow-200 via-amber-300 to-yellow-400 border-amber-500 text-amber-950 shadow-[0_0_16px_rgba(250,204,21,0.95)] ring-2 ring-yellow-300/90 hover:shadow-[0_0_22px_rgba(245,158,11,1)]'
                                   : 'bg-slate-100 border-slate-300 text-slate-600 hover:bg-slate-200'
                           }`}
                         >
+                          {!aiSuggestLoading && aiSuggestion && aiSuggestion.matchStatus !== 'no_animal' && (
+                            <span
+                              aria-hidden="true"
+                              className="pointer-events-none absolute -inset-1 rounded-xl bg-yellow-400/40 blur-[4px] animate-pulse"
+                            />
+                          )}
                           {aiSuggestLoading ? (
-                            <Loader2 className="h-4 w-4 animate-spin text-amber-600 shrink-0" />
+                            <Loader2 className="relative h-4 w-4 animate-spin text-amber-600 shrink-0" />
                           ) : (
                             <Lightbulb
-                              className={`h-4 w-4 shrink-0 ${
+                              className={`relative h-4 w-4 shrink-0 ${
                                 aiSuggestion && aiSuggestion.matchStatus !== 'no_animal'
-                                  ? 'fill-amber-400 text-amber-600'
+                                  ? 'fill-yellow-300 text-amber-900 drop-shadow-[0_0_6px_rgba(250,204,21,1)]'
                                   : ''
                               }`}
                             />
                           )}
                           {!aiSuggestLoading && aiSuggestion && aiSuggestion.matchStatus !== 'no_animal' && aiSuggestion.confidencePct > 0 && (
-                            <span className="tabular-nums">{aiSuggestion.confidencePct} %</span>
+                            <span className="relative tabular-nums font-bold">{aiSuggestion.confidencePct} %</span>
                           )}
                         </button>
                       )}
@@ -1187,29 +1184,35 @@ const EspecesFauniques: React.FC = () => {
                                   ? 'Voir la proposition IA (nom et nom scientifique)'
                                   : aiSuggestError || 'Information IA'
                             }
-                            className={`inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+                            className={`relative inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
                               aiSuggestLoading
                                 ? 'bg-amber-50 border-amber-200 text-amber-700 cursor-wait'
                                 : aiSuggestion?.matchStatus === 'no_animal'
                                   ? 'bg-red-50 border-red-300 text-red-700 hover:bg-red-100'
                                   : aiSuggestion
-                                    ? 'bg-amber-100 border-amber-400 text-amber-800 hover:bg-amber-200 shadow-sm ring-2 ring-amber-300/60'
+                                    ? 'bg-gradient-to-br from-yellow-200 via-amber-300 to-yellow-400 border-amber-500 text-amber-950 shadow-[0_0_16px_rgba(250,204,21,0.95)] ring-2 ring-yellow-300/90 hover:shadow-[0_0_22px_rgba(245,158,11,1)]'
                                     : 'bg-slate-100 border-slate-300 text-slate-600 hover:bg-slate-200'
                             }`}
                           >
+                            {!aiSuggestLoading && aiSuggestion && aiSuggestion.matchStatus !== 'no_animal' && (
+                              <span
+                                aria-hidden="true"
+                                className="pointer-events-none absolute -inset-1 rounded-xl bg-yellow-400/40 blur-[4px] animate-pulse"
+                              />
+                            )}
                             {aiSuggestLoading ? (
-                              <Loader2 className="h-4 w-4 animate-spin text-amber-600 shrink-0" />
+                              <Loader2 className="relative h-4 w-4 animate-spin text-amber-600 shrink-0" />
                             ) : (
                               <Lightbulb
-                                className={`h-4 w-4 shrink-0 ${
+                                className={`relative h-4 w-4 shrink-0 ${
                                   aiSuggestion && aiSuggestion.matchStatus !== 'no_animal'
-                                    ? 'fill-amber-400 text-amber-600'
+                                    ? 'fill-yellow-300 text-amber-900 drop-shadow-[0_0_6px_rgba(250,204,21,1)]'
                                     : ''
                                 }`}
                               />
                             )}
                             {!aiSuggestLoading && aiSuggestion && aiSuggestion.matchStatus !== 'no_animal' && aiSuggestion.confidencePct > 0 && (
-                              <span className="tabular-nums">{aiSuggestion.confidencePct} %</span>
+                              <span className="relative tabular-nums font-bold">{aiSuggestion.confidencePct} %</span>
                             )}
                           </button>
                         )}
