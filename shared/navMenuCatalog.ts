@@ -25,7 +25,9 @@ export const NAV_ROLE_OPTIONS: NavRoleOption[] = [
 export interface NavMenuCatalogItem {
   key: string;
   label: string;
-  category: 'Général' | 'Gestion' | 'Opérations' | 'Suivi';
+  category: 'Général' | 'Gestion' | 'Opérations' | 'Suivi' | 'Fonctions';
+  kind?: 'page' | 'function';
+  description?: string;
   paths: string[];
   roles: NavRoleKey[];
 }
@@ -281,9 +283,58 @@ export const NAV_MENU_CATALOG: NavMenuCatalogItem[] = [
     paths: ['/appearance'],
     roles: ['admin', 'agent', 'sub-agent', 'amodiataire', 'kpi-observer'],
   },
+  // Fonctions dynamiques gouvernables par rôle ou par compte spécifique (extensible pour toute future capacité)
+  {
+    key: 'func-sms-send',
+    label: 'Envoi de messages (SMS)',
+    category: 'Fonctions',
+    kind: 'function',
+    description: "Autorise la composition et l'envoi de messages individuels ou groupés.",
+    paths: [],
+    roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter', 'amodiataire', 'kpi-observer'],
+  },
+  {
+    key: 'func-sms-attachments',
+    label: 'Envoi de pièces jointes (SMS et Groupes)',
+    category: 'Fonctions',
+    kind: 'function',
+    description: "Autorise le choix et l'envoi de fichiers, photos ou documents dans la messagerie.",
+    paths: [],
+    roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter', 'amodiataire', 'kpi-observer'],
+  },
+  {
+    key: 'func-sms-camera',
+    label: 'Caméra dans la messagerie (SMS)',
+    category: 'Fonctions',
+    kind: 'function',
+    description: "Autorise la prise de photo directe par caméra depuis la messagerie.",
+    paths: [],
+    roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter', 'amodiataire', 'kpi-observer'],
+  },
+  {
+    key: 'func-sms-audio',
+    label: 'Notes vocales (Audio) dans les groupes',
+    category: 'Fonctions',
+    kind: 'function',
+    description: "Autorise l'enregistrement et l'envoi de messages vocaux dans les groupes de discussion.",
+    paths: [],
+    roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter', 'amodiataire', 'kpi-observer'],
+  },
+  {
+    key: 'func-hunter-groups',
+    label: 'Groupes de discussion Chasseurs',
+    category: 'Fonctions',
+    kind: 'function',
+    description: "Affiche et autorise l'accès aux groupes de discussion Chasseurs (création réservée aux agents).",
+    paths: [],
+    roles: ['admin', 'agent', 'sub-agent', 'hunting-guide', 'hunter'],
+  },
 ];
 
 export const VALID_NAV_PAGE_KEYS = new Set(NAV_MENU_CATALOG.map((item) => item.key));
+export const NAV_FUNCTION_KEYS = new Set(
+  NAV_MENU_CATALOG.filter((item) => item.kind === 'function').map((item) => item.key),
+);
 
 export interface NavMenuRuleRecord {
   id: number;

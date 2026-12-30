@@ -9,7 +9,8 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { User as UserIcon, Users as UsersIcon } from "lucide-react";
+import { useNavMenuPolicy } from "@/hooks/useNavMenuPolicy";
+import { Lock, User as UserIcon, Users as UsersIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { compressImageFileToWebp, isImageUploadFile } from "@/lib/imageCompression";
 
@@ -81,6 +82,10 @@ export function InternalMessageComposer({
     }
     return defaultMode;
   }, [defaultMode, hasGroupMode, hasIndividualMode]);
+
+  const { isFeatureVisible, isFeatureLocked } = useNavMenuPolicy();
+  const attachmentsVisible = isFeatureVisible("func-sms-attachments");
+  const attachmentsLocked = isFeatureLocked("func-sms-attachments");
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [mode, setMode] = useState<"individual" | "group">(initialMode);
@@ -369,16 +374,39 @@ export function InternalMessageComposer({
         {error && <p className="text-sm text-red-500">{error}</p>}
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <div className="flex flex-col">
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-2 rounded-lg border border-dashed border-gray-300 bg-gray-50 px-3.5 py-2 text-xs sm:text-sm font-medium text-green-700 hover:bg-gray-100 transition-colors"
-            >
-              <span>📎 Joindre une pièce jointe</span>
-            </button>
-            <span className="text-[11px] text-gray-500 mt-1">Taille maximale 5 Mo (fichier ou photo)</span>
-          </div>
+          {attachmentsVisible ? (
+            <div className="flex flex-col">
+              <button
+                type="button"
+                onClick={() => {
+                  if (attachmentsLocked) {
+                    setError("L'envoi de pièces jointes est verrouillé par l'administrateur.");
+                    return;
+                  }
+                  fileInputRef.current?.click();
+                }}
+                className={`inline-flex items-center gap-2 rounded-lg border border-dashed px-3.5 py-2 text-xs sm:text-sm font-medium transition-colors ${
+                  attachmentsLocked
+                    ? "border-amber-300 bg-amber-50 text-amber-800 cursor-not-allowed"
+                    : "border-gray-300 bg-gray-50 text-green-700 hover:bg-gray-100"
+                }`}
+              >
+                {attachmentsLocked ? (
+                  <>
+                    <Lock className="h-3.5 w-3.5 shrink-0" />
+                    <span>Pièces jointes verrouillées</span>
+                  </>
+                ) : (
+                  <span>📎 Joindre une pièce jointe</span>
+                )}
+              </button>
+              {!attachmentsLocked && (
+                <span className="text-[11px] text-gray-500 mt-1">Taille maximale 5 Mo (fichier ou photo)</span>
+              )}
+            </div>
+          ) : (
+            <span />
+          )}
 
           <div className="flex items-center gap-2 ml-auto">
             {onCancel && (

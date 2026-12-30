@@ -11,6 +11,7 @@ import {
 } from '../lib/messageAttachmentStorage.js';
 import { buildParticipantMap, isExternalHunterOrGuideViewer } from '../lib/messagingParticipants.js';
 import { emitSocketEventToUser } from '../lib/socketEvents.js';
+import { isUserFeatureBlocked } from '../controllers/navMenuRules.controller.js';
 import { storage } from '../storage.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 
@@ -464,6 +465,11 @@ router.post('/', async (req: Request, res: Response) => {
     if (!isHunterGroupAgentManager(reqUser)) {
       return res.status(403).json({
         message: 'Seuls les agents et administrateurs peuvent créer un groupe de discussion.',
+      });
+    }
+    if (await isUserFeatureBlocked(reqUser, 'func-hunter-groups')) {
+      return res.status(403).json({
+        message: 'Les groupes de discussion Chasseurs sont désactivés ou verrouillés pour votre compte.',
       });
     }
     await ensureHunterGroupsSchema();
@@ -929,10 +935,34 @@ router.post('/:groupId/messages', handleGroupAttachmentUpload, async (req: Reque
         message: 'Seuls les agents peuvent publier dans ce groupe (mode annonces).',
       });
     }
+    if (await isUserFeatureBlocked(reqUser, 'func-hunter-groups')) {
+      return res.status(403).json({
+        message: 'Les groupes de discussion Chasseurs sont désactivés ou verrouillés pour votre compte.',
+      });
+    }
+    if (await isUserFeatureBlocked(reqUser, 'func-sms-send')) {
+      return res.status(403).json({
+        message: "L'envoi de messages est désactivé ou verrouillé pour votre compte.",
+      });
+    }
 
     const content = String(req.body?.content || '').trim();
     if (!content && !req.file?.buffer?.length) {
       return res.status(400).json({ message: 'Saisissez un message ou joignez un fichier.' });
+    }
+    if (req.file?.buffer?.length) {
+      const uploadedMime = guessMimeFromFilename(req.file.originalname || '', req.file.mimetype || '');
+      const isAudioFile = uploadedMime.startsWith('audio/') || /\.(webm|ogg|opus|mp3|m4a|wav|aac)$/i.test(req.file.originalname || '');
+      if (isAudioFile && (await isUserFeatureBlocked(reqUser, 'func-sms-audio'))) {
+        return res.status(403).json({
+          message: "L'envoi de notes vocales (audio) est désactivé ou verrouillé pour votre compte.",
+        });
+      }
+      if (!isAudioFile && (await isUserFeatureBlocked(reqUser, 'func-sms-attachments'))) {
+        return res.status(403).json({
+          message: "L'envoi de pièces jointes est désactivé ou verrouillé pour votre compte.",
+        });
+      }
     }
     if (content.length > 2000) {
       return res.status(400).json({ message: 'Le message ne peut pas dépasser 2000 caractères.' });

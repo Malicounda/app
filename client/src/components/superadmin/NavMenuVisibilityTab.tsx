@@ -17,7 +17,7 @@ import {
   resolveUserNavRoleKey,
 } from "@shared/navMenuCatalog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LayoutGrid, Lock, RotateCcw, Search, Unlock, UserCheck, Users } from "lucide-react";
+import { LayoutGrid, Lock, RotateCcw, Search, SlidersHorizontal, Unlock, UserCheck, Users } from "lucide-react";
 import { useMemo, useState } from "react";
 
 export type NavMenuTargetUser = {
@@ -134,6 +134,16 @@ export default function NavMenuVisibilityTab({ users }: NavMenuVisibilityTabProp
     [activeRoleForDisplay]
   );
 
+  const visiblePageItems = useMemo(
+    () => visibleCatalogItems.filter((item) => item.kind !== "function"),
+    [visibleCatalogItems]
+  );
+
+  const visibleFunctionItems = useMemo(
+    () => visibleCatalogItems.filter((item) => item.kind === "function"),
+    [visibleCatalogItems]
+  );
+
   const userOverrideCount = useMemo(() => {
     if (!selectedUser) return 0;
     return rules.filter((r) => r.targetType === "USER" && r.targetUserId === selectedUser.id).length;
@@ -199,7 +209,7 @@ export default function NavMenuVisibilityTab({ users }: NavMenuVisibilityTabProp
               </SelectContent>
             </Select>
             <span className="text-xs text-slate-500">
-              {visibleCatalogItems.length} pages configurables pour ce rôle
+              {visiblePageItems.length} pages et {visibleFunctionItems.length} fonctions configurables pour ce rôle
             </span>
           </div>
         ) : (
@@ -270,137 +280,284 @@ export default function NavMenuVisibilityTab({ users }: NavMenuVisibilityTabProp
         ) : isLoading ? (
           <div className="py-8 text-center text-sm text-slate-500">Chargement des règles de menus...</div>
         ) : (
-          <div className="overflow-x-auto rounded-xl border">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Page / Élément du menu</TableHead>
-                  <TableHead className="w-[130px]">Catégorie</TableHead>
-                  <TableHead className="w-[155px]">Origine</TableHead>
-                  <TableHead className="w-[165px] text-right">Visibilité</TableHead>
-                  <TableHead className="w-[175px] text-right">Verrouillage</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {visibleCatalogItems.map((item) => {
-                  const eff = resolveEffectiveNavPageState(
-                    rules,
-                    activeRoleForDisplay,
-                    mode === "USER" ? selectedUser?.id : null,
-                    item.key
-                  );
-                  const isLockedHome =
-                    item.key === "dashboard" &&
-                    (activeRoleForDisplay === "hunter" || activeRoleForDisplay === "hunting-guide");
-                  const isLockDisabled = upsertRuleMutation.isPending || isLockedHome || !eff.enabled;
-                  return (
-                    <TableRow key={item.key}>
-                      <TableCell className="font-medium text-slate-900">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span>{item.label}</span>
-                          {isLockedHome && (
+          <div className="space-y-6">
+            <div className="overflow-x-auto rounded-xl border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Page / Élément du menu</TableHead>
+                    <TableHead className="w-[130px]">Catégorie</TableHead>
+                    <TableHead className="w-[155px]">Origine</TableHead>
+                    <TableHead className="w-[165px] text-right">Visibilité</TableHead>
+                    <TableHead className="w-[175px] text-right">Verrouillage</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {visiblePageItems.map((item) => {
+                    const eff = resolveEffectiveNavPageState(
+                      rules,
+                      activeRoleForDisplay,
+                      mode === "USER" ? selectedUser?.id : null,
+                      item.key
+                    );
+                    const isLockedHome =
+                      item.key === "dashboard" &&
+                      (activeRoleForDisplay === "hunter" || activeRoleForDisplay === "hunting-guide");
+                    const isLockDisabled = upsertRuleMutation.isPending || isLockedHome || !eff.enabled;
+                    return (
+                      <TableRow key={item.key}>
+                        <TableCell className="font-medium text-slate-900">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span>{item.label}</span>
+                            {isLockedHome && (
+                              <Badge
+                                variant="outline"
+                                className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px] font-medium whitespace-nowrap"
+                              >
+                                Accueil requis
+                              </Badge>
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <Badge variant="outline" className="text-xs font-normal">
+                            {item.category}
+                          </Badge>
+                        </TableCell>
+                        <TableCell>
+                          {eff.source === "user" ? (
+                            <Badge className="bg-indigo-50 text-indigo-700 border-indigo-200 text-xs">
+                              Personnalisé (compte)
+                            </Badge>
+                          ) : eff.source === "role" ? (
+                            <Badge className="bg-amber-50 text-amber-700 border-amber-200 text-xs">
+                              Règle du rôle
+                            </Badge>
+                          ) : (
+                            <span className="text-xs text-slate-400">Par défaut</span>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex items-center justify-end gap-2">
+                            <Badge
+                              variant={eff.enabled ? "secondary" : "outline"}
+                              className={`whitespace-nowrap ${
+                                eff.enabled
+                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                  : "bg-slate-100 text-slate-600 border-slate-200"
+                              }`}
+                            >
+                              {eff.enabled ? "Affichée" : "Masquée"}
+                            </Badge>
+                            <Switch
+                              checked={isLockedHome ? true : eff.enabled}
+                              disabled={upsertRuleMutation.isPending || isLockedHome}
+                              onCheckedChange={(checked) => {
+                                if (isLockedHome) return;
+                                upsertRuleMutation.mutate({
+                                  targetType: mode,
+                                  targetRole: mode === "ROLE" ? selectedRole : null,
+                                  targetUserId: mode === "USER" ? selectedUser?.id ?? null : null,
+                                  pageKey: item.key,
+                                  isEnabled: checked,
+                                  isLocked: checked ? eff.locked : false,
+                                });
+                              }}
+                            />
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex items-center justify-end gap-2">
                             <Badge
                               variant="outline"
-                              className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px] font-medium whitespace-nowrap"
+                              className={`whitespace-nowrap inline-flex items-center gap-1 ${
+                                !eff.enabled
+                                  ? "bg-slate-50 text-slate-400 border-slate-200"
+                                  : eff.locked
+                                    ? "bg-amber-50 text-amber-800 border-amber-300"
+                                    : "bg-white text-slate-600 border-slate-200"
+                              }`}
                             >
-                              Accueil requis
+                              {eff.locked && eff.enabled ? (
+                                <>
+                                  <Lock className="h-3 w-3 shrink-0" />
+                                  <span>Verrouillée</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Unlock className="h-3 w-3 shrink-0 text-slate-400" />
+                                  <span>Ouverte</span>
+                                </>
+                              )}
                             </Badge>
-                          )}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="outline" className="text-xs font-normal">
-                          {item.category}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        {eff.source === "user" ? (
-                          <Badge className="bg-indigo-50 text-indigo-700 border-indigo-200 text-xs">
-                            Personnalisé (compte)
-                          </Badge>
-                        ) : eff.source === "role" ? (
-                          <Badge className="bg-amber-50 text-amber-700 border-amber-200 text-xs">
-                            Règle du rôle
-                          </Badge>
-                        ) : (
-                          <span className="text-xs text-slate-400">Par défaut</span>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center justify-end gap-2">
-                          <Badge
-                            variant={eff.enabled ? "secondary" : "outline"}
-                            className={`whitespace-nowrap ${
-                              eff.enabled
-                                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                : "bg-slate-100 text-slate-600 border-slate-200"
-                            }`}
-                          >
-                            {eff.enabled ? "Affichée" : "Masquée"}
-                          </Badge>
-                          <Switch
-                            checked={isLockedHome ? true : eff.enabled}
-                            disabled={upsertRuleMutation.isPending || isLockedHome}
-                            onCheckedChange={(checked) => {
-                              if (isLockedHome) return;
-                              upsertRuleMutation.mutate({
-                                targetType: mode,
-                                targetRole: mode === "ROLE" ? selectedRole : null,
-                                targetUserId: mode === "USER" ? selectedUser?.id ?? null : null,
-                                pageKey: item.key,
-                                isEnabled: checked,
-                                isLocked: checked ? eff.locked : false,
-                              });
-                            }}
-                          />
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center justify-end gap-2">
-                          <Badge
-                            variant="outline"
-                            className={`whitespace-nowrap inline-flex items-center gap-1 ${
-                              !eff.enabled
-                                ? "bg-slate-50 text-slate-400 border-slate-200"
-                                : eff.locked
-                                  ? "bg-amber-50 text-amber-800 border-amber-300"
-                                  : "bg-white text-slate-600 border-slate-200"
-                            }`}
-                          >
-                            {eff.locked && eff.enabled ? (
-                              <>
-                                <Lock className="h-3 w-3 shrink-0" />
-                                <span>Verrouillée</span>
-                              </>
-                            ) : (
-                              <>
-                                <Unlock className="h-3 w-3 shrink-0 text-slate-400" />
-                                <span>Ouverte</span>
-                              </>
-                            )}
-                          </Badge>
-                          <Switch
-                            checked={isLockedHome || !eff.enabled ? false : eff.locked}
-                            disabled={isLockDisabled}
-                            onCheckedChange={(checked) => {
-                              if (isLockDisabled) return;
-                              upsertRuleMutation.mutate({
-                                targetType: mode,
-                                targetRole: mode === "ROLE" ? selectedRole : null,
-                                targetUserId: mode === "USER" ? selectedUser?.id ?? null : null,
-                                pageKey: item.key,
-                                isEnabled: eff.enabled,
-                                isLocked: checked,
-                              });
-                            }}
-                          />
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
+                            <Switch
+                              checked={isLockedHome || !eff.enabled ? false : eff.locked}
+                              disabled={isLockDisabled}
+                              onCheckedChange={(checked) => {
+                                if (isLockDisabled) return;
+                                upsertRuleMutation.mutate({
+                                  targetType: mode,
+                                  targetRole: mode === "ROLE" ? selectedRole : null,
+                                  targetUserId: mode === "USER" ? selectedUser?.id ?? null : null,
+                                  pageKey: item.key,
+                                  isEnabled: eff.enabled,
+                                  isLocked: checked,
+                                });
+                              }}
+                            />
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                </TableBody>
+              </Table>
+            </div>
+
+            {visibleFunctionItems.length > 0 && (
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <SlidersHorizontal className="h-4 w-4 text-emerald-700 shrink-0" />
+                    <h3 className="text-sm sm:text-base font-semibold text-slate-900">
+                      Fonctions et Capacités
+                    </h3>
+                    <Badge variant="outline" className="text-xs bg-emerald-50 text-emerald-800 border-emerald-200">
+                      {visibleFunctionItems.length}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-slate-500">
+                    Contrôlez dynamiquement chaque action (SMS, pièces jointes, caméra, notes vocales, groupes) par rôle ou par compte.
+                  </p>
+                </div>
+
+                <div className="overflow-x-auto rounded-xl border border-emerald-200/70">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="bg-emerald-50/40">
+                        <TableHead>Fonction / Capacité</TableHead>
+                        <TableHead className="w-[130px]">Catégorie</TableHead>
+                        <TableHead className="w-[155px]">Origine</TableHead>
+                        <TableHead className="w-[165px] text-right">Visibilité</TableHead>
+                        <TableHead className="w-[175px] text-right">Verrouillage</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {visibleFunctionItems.map((item) => {
+                        const eff = resolveEffectiveNavPageState(
+                          rules,
+                          activeRoleForDisplay,
+                          mode === "USER" ? selectedUser?.id : null,
+                          item.key
+                        );
+                        const isLockDisabled = upsertRuleMutation.isPending || !eff.enabled;
+                        return (
+                          <TableRow key={item.key}>
+                            <TableCell className="font-medium text-slate-900">
+                              <div className="space-y-0.5">
+                                <div>{item.label}</div>
+                                {item.description && (
+                                  <p className="text-[11px] font-normal text-slate-500 leading-snug">
+                                    {item.description}
+                                  </p>
+                                )}
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              <Badge variant="outline" className="text-xs font-normal bg-emerald-50/60 text-emerald-800 border-emerald-200">
+                                {item.category}
+                              </Badge>
+                            </TableCell>
+                            <TableCell>
+                              {eff.source === "user" ? (
+                                <Badge className="bg-indigo-50 text-indigo-700 border-indigo-200 text-xs">
+                                  Personnalisé (compte)
+                                </Badge>
+                              ) : eff.source === "role" ? (
+                                <Badge className="bg-amber-50 text-amber-700 border-amber-200 text-xs">
+                                  Règle du rôle
+                                </Badge>
+                              ) : (
+                                <span className="text-xs text-slate-400">Par défaut</span>
+                              )}
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex items-center justify-end gap-2">
+                                <Badge
+                                  variant={eff.enabled ? "secondary" : "outline"}
+                                  className={`whitespace-nowrap ${
+                                    eff.enabled
+                                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                      : "bg-slate-100 text-slate-600 border-slate-200"
+                                  }`}
+                                >
+                                  {eff.enabled ? "Affichée" : "Masquée"}
+                                </Badge>
+                                <Switch
+                                  checked={eff.enabled}
+                                  disabled={upsertRuleMutation.isPending}
+                                  onCheckedChange={(checked) => {
+                                    upsertRuleMutation.mutate({
+                                      targetType: mode,
+                                      targetRole: mode === "ROLE" ? selectedRole : null,
+                                      targetUserId: mode === "USER" ? selectedUser?.id ?? null : null,
+                                      pageKey: item.key,
+                                      isEnabled: checked,
+                                      isLocked: checked ? eff.locked : false,
+                                    });
+                                  }}
+                                />
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex items-center justify-end gap-2">
+                                <Badge
+                                  variant="outline"
+                                  className={`whitespace-nowrap inline-flex items-center gap-1 ${
+                                    !eff.enabled
+                                      ? "bg-slate-50 text-slate-400 border-slate-200"
+                                      : eff.locked
+                                        ? "bg-amber-50 text-amber-800 border-amber-300"
+                                        : "bg-white text-slate-600 border-slate-200"
+                                  }`}
+                                >
+                                  {eff.locked && eff.enabled ? (
+                                    <>
+                                      <Lock className="h-3 w-3 shrink-0" />
+                                      <span>Verrouillée</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Unlock className="h-3 w-3 shrink-0 text-slate-400" />
+                                      <span>Ouverte</span>
+                                    </>
+                                  )}
+                                </Badge>
+                                <Switch
+                                  checked={!eff.enabled ? false : eff.locked}
+                                  disabled={isLockDisabled}
+                                  onCheckedChange={(checked) => {
+                                    if (isLockDisabled) return;
+                                    upsertRuleMutation.mutate({
+                                      targetType: mode,
+                                      targetRole: mode === "ROLE" ? selectedRole : null,
+                                      targetUserId: mode === "USER" ? selectedUser?.id ?? null : null,
+                                      pageKey: item.key,
+                                      isEnabled: eff.enabled,
+                                      isLocked: checked,
+                                    });
+                                  }}
+                                />
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                </div>
+              </div>
+            )}
           </div>
         )}
       </CardContent>

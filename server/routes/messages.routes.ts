@@ -23,6 +23,7 @@ import { storage } from '../storage.js';
 import { emitSocketEventToUser } from '../lib/socketEvents.js';
 import { getUnreadAmodiataireGroupCount } from './amodiataire-chat.routes.js';
 import { getUnreadHunterGroupCount } from './hunter-groups.routes.js';
+import { isUserFeatureBlocked } from '../controllers/navMenuRules.controller.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 
 const router = Router();
@@ -897,6 +898,13 @@ router.post('/', isAuthenticated, handleAttachmentUpload, async (req: Request, r
     const senderId = (req as any)?.user?.id;
     if (!senderId) {
       return res.status(401).json({ message: 'Non authentifié' });
+    }
+
+    if (await isUserFeatureBlocked((req as any).user, 'func-sms-send')) {
+      return res.status(403).json({ message: "L'envoi de messages est désactivé ou verrouillé pour votre compte." });
+    }
+    if ((req.file?.buffer?.length || req.body?.offlineAttachment) && (await isUserFeatureBlocked((req as any).user, 'func-sms-attachments'))) {
+      return res.status(403).json({ message: "L'envoi de pièces jointes est désactivé ou verrouillé pour votre compte." });
     }
 
     const subject = req.body?.subject ?? undefined;

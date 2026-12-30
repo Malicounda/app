@@ -29,6 +29,14 @@ export function guessMimeFromFilename(filename: string, fallback?: string): stri
     gif: 'image/gif',
     webp: 'image/webp',
     pdf: 'application/pdf',
+    webm: 'audio/webm',
+    ogg: 'audio/ogg',
+    opus: 'audio/ogg',
+    mp3: 'audio/mpeg',
+    m4a: 'audio/mp4',
+    mp4: 'audio/mp4',
+    wav: 'audio/wav',
+    aac: 'audio/aac',
   };
   return map[ext] || fallback || 'application/octet-stream';
 }

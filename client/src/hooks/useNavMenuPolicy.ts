@@ -120,6 +120,11 @@ export function useNavMenuPolicy() {
     return activeDomainSet.has(String(domainCode || "").trim().toUpperCase());
   };
 
+  const isFeatureVisible = (featureKey: string): boolean => isMenuPageVisible(featureKey);
+  const isFeatureLocked = (featureKey: string): boolean => isMenuPageLocked(featureKey);
+  const isFeatureAllowed = (featureKey: string): boolean =>
+    isMenuPageVisible(featureKey) && !isMenuPageLocked(featureKey);
+
   return {
     disabledSet,
     lockedSet,
@@ -128,6 +133,9 @@ export function useNavMenuPolicy() {
     isLoading: isPolicyPending,
     isMenuPageVisible,
     isMenuPageLocked,
+    isFeatureVisible,
+    isFeatureLocked,
+    isFeatureAllowed,
     isPathVisible,
     isPathLocked,
     isPathAllowed,

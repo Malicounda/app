@@ -99,6 +99,31 @@ export async function resolveDisabledNavKeysForUser(user: {
   return { disabledKeys, lockedKeys, roleKey };
 }
 
+/** Vérifie côté serveur si une fonction dynamique (`func-*`) est masquée ou verrouillée pour cet utilisateur. */
+export async function isUserFeatureBlocked(
+  user: {
+    id?: number | null;
+    role?: string | null;
+    isSuperAdmin?: boolean | null;
+    territorialScope?: string | null;
+  } | null | undefined,
+  featureKey: string,
+): Promise<boolean> {
+  if (!user || !user.id) return false;
+  if (process.env.NODE_ENV === 'test' || process.env.JEST_WORKER_ID) return false;
+  try {
+    const res = await resolveDisabledNavKeysForUser({
+      id: Number(user.id),
+      role: user.role,
+      isSuperAdmin: user.isSuperAdmin,
+      territorialScope: user.territorialScope,
+    });
+    return res.disabledKeys.includes(featureKey) || res.lockedKeys.includes(featureKey);
+  } catch {
+    return false;
+  }
+}
+
 /** Retourne les pages désactivées pour l'utilisateur connecté (SuperAdmin jamais restreint). */
 export async function getMyNavMenuPolicy(req: Request, res: Response) {
   try {

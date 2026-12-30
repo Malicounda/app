@@ -15,11 +15,12 @@ import InternalMessageComposer, {
 } from "@/components/messaging/InternalMessageComposer";
 import InternalMessageList from "@/components/messaging/InternalMessageList";
 import { useAuth } from "@/contexts/AuthContext";
+import { useNavMenuPolicy } from "@/hooks/useNavMenuPolicy";
 import type { InternalMessageRecord } from "@/hooks/useInternalMessaging";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { useToast } from "@/hooks/use-toast";
 import { useQuery } from "@tanstack/react-query";
-import { Inbox, Loader2, Mail, PenSquare, Phone, Search, Send, Users, X } from "lucide-react";
+import { Inbox, Loader2, Lock, Mail, PenSquare, Phone, Search, Send, Users, X } from "lucide-react";
 import { useState } from "react";
 
 function isPhoneSearchQuery(raw: string): boolean {
@@ -100,6 +101,13 @@ export default function InternalMessagingShell({
   const [resolvingPhone, setResolvingPhone] = useState(false);
   const { user } = useAuth();
   const { toast } = useToast();
+  const { isFeatureVisible, isFeatureLocked, isFeatureAllowed } = useNavMenuPolicy();
+
+  const smsSendVisible = isFeatureVisible("func-sms-send");
+  const smsSendLocked = isFeatureLocked("func-sms-send");
+  const smsSendAllowed = isFeatureAllowed("func-sms-send");
+  const hunterGroupsVisible = isFeatureVisible("func-hunter-groups");
+  const hunterGroupsLocked = isFeatureLocked("func-hunter-groups");
 
   const { data: hunterGroupsMeta } = useQuery<{ canCreate: boolean; groups: HunterGroupSummary[] }>({
     queryKey: ["/api/hunter-groups", user?.id],
@@ -108,13 +116,14 @@ export default function InternalMessagingShell({
       if (!res.ok) return { canCreate: false, groups: [] };
       return res.json();
     },
-    enabled: Boolean(user?.id),
+    enabled: Boolean(user?.id) && hunterGroupsVisible,
     staleTime: 30_000,
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,
   });
   const canUseHunterGroups =
-    Boolean(hunterGroupsMeta?.canCreate) || (hunterGroupsMeta?.groups?.length ?? 0) > 0;
+    hunterGroupsVisible &&
+    (Boolean(hunterGroupsMeta?.canCreate) || (hunterGroupsMeta?.groups?.length ?? 0) > 0);
   const hunterGroupsUnread = (hunterGroupsMeta?.groups || []).reduce(
     (sum, g) => sum + (g.unreadCount || 0),
     0
@@ -123,8 +132,8 @@ export default function InternalMessagingShell({
   const safeInbox = Array.isArray(inbox) ? inbox : [];
   const safeSent = Array.isArray(sent) ? sent : [];
   const unreadCount = safeInbox.filter((m: any) => m?.isRead === false).length;
-  const canCompose = !inboxOnly && typeof onSubmitCompose === "function";
-  const showDirectPhoneLookup = canCompose && isPhoneSearchQuery(query);
+  const canCompose = !inboxOnly && typeof onSubmitCompose === "function" && smsSendVisible;
+  const showDirectPhoneLookup = canCompose && smsSendAllowed && isPhoneSearchQuery(query);
 
   const handleDirectPhoneLookup = async () => {
     const raw = query.trim();
@@ -201,12 +210,30 @@ export default function InternalMessagingShell({
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={() => setHunterGroupsOpen(true)}
-                  className="border-emerald-300 bg-emerald-50/70 hover:bg-emerald-100 text-emerald-900 rounded-lg gap-2 px-3.5 h-9 sm:h-10 text-xs sm:text-sm font-medium shrink-0 whitespace-nowrap"
+                  onClick={() => {
+                    if (hunterGroupsLocked) {
+                      toast({
+                        title: "Fonction verrouillée",
+                        description: "L'accès aux Groupes Chasseurs est verrouillé par l'administrateur.",
+                        variant: "destructive",
+                      });
+                      return;
+                    }
+                    setHunterGroupsOpen(true);
+                  }}
+                  className={`rounded-lg gap-2 px-3.5 h-9 sm:h-10 text-xs sm:text-sm font-medium shrink-0 whitespace-nowrap ${
+                    hunterGroupsLocked
+                      ? "border-amber-300 bg-amber-50/70 text-amber-900 opacity-80"
+                      : "border-emerald-300 bg-emerald-50/70 hover:bg-emerald-100 text-emerald-900"
+                  }`}
                 >
-                  <Users className="h-4 w-4 text-emerald-700 shrink-0" />
+                  {hunterGroupsLocked ? (
+                    <Lock className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+                  ) : (
+                    <Users className="h-4 w-4 text-emerald-700 shrink-0" />
+                  )}
                   <span>Groupes Chasseurs</span>
-                  {hunterGroupsUnread > 0 && (
+                  {!hunterGroupsLocked && hunterGroupsUnread > 0 && (
                     <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-700 text-white text-[11px] font-bold">
                       {hunterGroupsUnread > 99 ? "99+" : hunterGroupsUnread}
                     </span>
@@ -217,13 +244,25 @@ export default function InternalMessagingShell({
                 <Button
                   type="button"
                   onClick={() => {
+                    if (smsSendLocked) {
+                      toast({
+                        title: "Fonction verrouillée",
+                        description: "L'envoi de messages est verrouillé par l'administrateur.",
+                        variant: "destructive",
+                      });
+                      return;
+                    }
                     setComposeInitialRecipient("");
                     setComposeInitialLabel("");
                     setComposeOpen(true);
                   }}
-                  className="bg-neutral-900 hover:bg-neutral-800 text-white rounded-lg shadow-sm gap-2 px-4 h-9 sm:h-10 text-xs sm:text-sm font-medium shrink-0 whitespace-nowrap"
+                  className={`rounded-lg shadow-sm gap-2 px-4 h-9 sm:h-10 text-xs sm:text-sm font-medium shrink-0 whitespace-nowrap ${
+                    smsSendLocked
+                      ? "bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300"
+                      : "bg-neutral-900 hover:bg-neutral-800 text-white"
+                  }`}
                 >
-                  <PenSquare className="h-4 w-4" />
+                  {smsSendLocked ? <Lock className="h-4 w-4" /> : <PenSquare className="h-4 w-4" />}
                   <span>Nouveau message</span>
                 </Button>
               )}

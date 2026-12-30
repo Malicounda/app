@@ -28,9 +28,10 @@ import {
   resolveConversationDeleteIdentifier,
 } from "@/lib/messagingUtils";
 import { useInternalMessaging } from "@/hooks/useInternalMessaging";
+import { useNavMenuPolicy } from "@/hooks/useNavMenuPolicy";
 import { compressImageFileToWebp, isImageUploadFile } from "@/lib/imageCompression";
 import { getMessagingDomaineIdForHook } from "@/utils/messagingDomain";
-import { ArrowLeft, Download, Maximize2, MoreVertical, Pencil, Phone, Plus, Search, Send, Trash2, User, Users, X, Paperclip, Check, CheckCheck, Clock, Camera, Image as ImageIcon, Loader2 } from "lucide-react";
+import { ArrowLeft, Download, Lock, Maximize2, MoreVertical, Pencil, Phone, Plus, Search, Send, Trash2, User, Users, X, Paperclip, Check, CheckCheck, Clock, Camera, Image as ImageIcon, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
 
@@ -86,6 +87,14 @@ function renderFormattedMessageText(text: string, isSentBubble = false) {
 function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
   const { toast } = useToast();
   const { user } = useAuth();
+  const { isFeatureVisible, isFeatureLocked, isFeatureAllowed } = useNavMenuPolicy();
+  const smsSendVisible = isFeatureVisible("func-sms-send");
+  const smsSendLocked = isFeatureLocked("func-sms-send");
+  const smsSendAllowed = isFeatureAllowed("func-sms-send");
+  const smsAttachmentsVisible = isFeatureVisible("func-sms-attachments");
+  const smsAttachmentsLocked = isFeatureLocked("func-sms-attachments");
+  const smsCameraVisible = isFeatureVisible("func-sms-camera");
+  const smsCameraLocked = isFeatureLocked("func-sms-camera");
   const role = (user?.role || '').toLowerCase();
   const isSupervisorRole = !!(user as any)?.isSupervisorRole;
   const _smsDomain = (typeof window !== 'undefined' ? localStorage.getItem('domain') || '' : '').toUpperCase();
@@ -1017,7 +1026,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                     )}
                   </div>
                 )}
-                {!isSelectionMode && isPhoneLikeSearch(query) && (
+                {!isSelectionMode && smsSendAllowed && isPhoneLikeSearch(query) && (
                   <div className="px-3 py-2 border-b border-emerald-100 bg-emerald-50/80 shrink-0 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0 text-xs text-emerald-950">
                       <Phone className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
@@ -1329,10 +1338,21 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                       }}
                     />
                     <input id="camera-capture-input-2" type="file" accept="image/*" capture="environment" className="hidden" onChange={async e => { const f = e.target.files?.[0]; if (f) { setDefaultAttachment(await optimizeSmsAttachment(f)); setShowAttachMenu(false); } }} />
+                    {(smsAttachmentsVisible || smsCameraVisible) && (
                     <div className="relative shrink-0">
                       <button
                         type="button"
-                        onClick={() => setShowAttachMenu(!showAttachMenu)}
+                        onClick={() => {
+                          if (!smsSendAllowed) {
+                            toast({
+                              title: "Fonction verrouillée",
+                              description: "L'envoi de messages est verrouillé par l'administrateur.",
+                              variant: "destructive",
+                            });
+                            return;
+                          }
+                          setShowAttachMenu(!showAttachMenu);
+                        }}
                         title={inboxOnly ? "Joindre une photo" : "Joindre une pièce jointe"}
                         className="shrink-0 h-9 w-9 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center transition-colors"
                       >
@@ -1341,19 +1361,68 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                       {showAttachMenu && (
                         <>
                           <div className="fixed inset-0 z-40" onClick={() => setShowAttachMenu(false)} />
-                          <div className="absolute bottom-11 left-0 w-44 bg-white rounded-xl shadow-xl border border-gray-200 py-1.5 z-50 animate-in fade-in slide-in-from-bottom-2 duration-150">
-                            <button type="button" onClick={() => { defaultFileRef.current?.click(); }} className="w-full text-left px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 flex items-center gap-3 transition-colors">
-                              {inboxOnly ? <ImageIcon className="h-4 w-4 text-gray-500" /> : <Plus className="h-4 w-4 text-gray-500" />}
-                              <span>{inboxOnly ? 'Galerie photo' : 'Fichier'}</span>
-                            </button>
-                            <button type="button" onClick={() => { setShowAttachMenu(false); setShowCameraModal(true); }} className="w-full text-left px-4 py-2.5 text-sm font-medium text-gray-700 hover:bg-gray-50 flex items-center gap-3 transition-colors">
-                              <Camera className="h-4 w-4 text-gray-500" />
-                              <span>Caméra</span>
-                            </button>
+                          <div className="absolute bottom-11 left-0 w-48 bg-white rounded-xl shadow-xl border border-gray-200 py-1.5 z-50 animate-in fade-in slide-in-from-bottom-2 duration-150">
+                            {smsAttachmentsVisible && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (smsAttachmentsLocked) {
+                                    setShowAttachMenu(false);
+                                    toast({
+                                      title: "Fonction verrouillée",
+                                      description: "L'envoi de pièces jointes est verrouillé par l'administrateur.",
+                                      variant: "destructive",
+                                    });
+                                    return;
+                                  }
+                                  defaultFileRef.current?.click();
+                                }}
+                                className={`w-full text-left px-4 py-2.5 text-sm font-medium flex items-center gap-3 transition-colors ${
+                                  smsAttachmentsLocked ? "text-amber-800 bg-amber-50/50" : "text-gray-700 hover:bg-gray-50"
+                                }`}
+                              >
+                                {smsAttachmentsLocked ? (
+                                  <Lock className="h-4 w-4 text-amber-600 shrink-0" />
+                                ) : inboxOnly ? (
+                                  <ImageIcon className="h-4 w-4 text-gray-500 shrink-0" />
+                                ) : (
+                                  <Plus className="h-4 w-4 text-gray-500 shrink-0" />
+                                )}
+                                <span>{inboxOnly ? 'Galerie photo' : 'Fichier'}</span>
+                              </button>
+                            )}
+                            {smsCameraVisible && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setShowAttachMenu(false);
+                                  if (smsCameraLocked) {
+                                    toast({
+                                      title: "Fonction verrouillée",
+                                      description: "L'utilisation de la caméra dans les messages est verrouillée par l'administrateur.",
+                                      variant: "destructive",
+                                    });
+                                    return;
+                                  }
+                                  setShowCameraModal(true);
+                                }}
+                                className={`w-full text-left px-4 py-2.5 text-sm font-medium flex items-center gap-3 transition-colors ${
+                                  smsCameraLocked ? "text-amber-800 bg-amber-50/50" : "text-gray-700 hover:bg-gray-50"
+                                }`}
+                              >
+                                {smsCameraLocked ? (
+                                  <Lock className="h-4 w-4 text-amber-600 shrink-0" />
+                                ) : (
+                                  <Camera className="h-4 w-4 text-gray-500 shrink-0" />
+                                )}
+                                <span>Caméra</span>
+                              </button>
+                            )}
                           </div>
                         </>
                       )}
                     </div>
+                    )}
 
                     <div className="flex-1 relative">
                       {editingMessage && (
@@ -1362,15 +1431,25 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                           <button onClick={() => { setEditingMessage(null); setDefaultMsg(''); }} className="text-yellow-900 hover:text-yellow-700">Annuler</button>
                         </div>
                       )}
-                      <textarea value={defaultMsg} onChange={e => {
+                      <textarea value={defaultMsg} disabled={!smsSendAllowed} onChange={e => {
                         setDefaultMsg(e.target.value);
                         e.target.style.height = 'auto';
                         e.target.style.height = Math.min(e.target.scrollHeight, 120) + 'px';
-                      }} placeholder="Message..." maxLength={160} rows={1} style={{ maxHeight: '120px' }} className={`w-full resize-none no-scrollbar ${editingMessage ? 'rounded-b-2xl rounded-t-none border-t-0' : 'rounded-2xl'} border border-gray-200 bg-gray-50 px-4 py-2 pr-12 text-sm focus:outline-none focus:border-green-400`} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSendToContact(selectedConversation.contactIdentifier); } }} />
+                      }} placeholder={!smsSendAllowed ? "Envoi de messages verrouillé..." : "Message..."} maxLength={160} rows={1} style={{ maxHeight: '120px' }} className={`w-full resize-none no-scrollbar ${editingMessage ? 'rounded-b-2xl rounded-t-none border-t-0' : 'rounded-2xl'} border border-gray-200 bg-gray-50 px-4 py-2 pr-12 text-sm focus:outline-none focus:border-green-400 disabled:opacity-60`} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && smsSendAllowed) { e.preventDefault(); handleSendToContact(selectedConversation.contactIdentifier); } }} />
                       <span className="absolute right-3 bottom-2 text-[9px] text-gray-400 pointer-events-none">{defaultMsg.length}/160</span>
                     </div>
-                    <button type="button" onClick={() => handleSendToContact(selectedConversation.contactIdentifier)} disabled={defaultSending || (!defaultMsg.trim() && !defaultAttachment)} className="shrink-0 h-9 w-9 rounded-full bg-green-600 hover:bg-green-700 flex items-center justify-center disabled:opacity-40 transition-colors">
-                      {defaultSending ? <Loader2 className="h-4 w-4 text-white animate-spin" /> : editingMessage ? <Check className="h-4 w-4 text-white" /> : <Send className="h-4 w-4 text-white" />}
+                    <button type="button" onClick={() => {
+                      if (!smsSendAllowed) {
+                        toast({
+                          title: "Fonction verrouillée",
+                          description: "L'envoi de messages est verrouillé par l'administrateur.",
+                          variant: "destructive",
+                        });
+                        return;
+                      }
+                      handleSendToContact(selectedConversation.contactIdentifier);
+                    }} disabled={defaultSending || (smsSendAllowed && !defaultMsg.trim() && !defaultAttachment)} className={`shrink-0 h-9 w-9 rounded-full flex items-center justify-center disabled:opacity-40 transition-colors ${!smsSendAllowed ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-green-600 hover:bg-green-700'}`}>
+                      {!smsSendAllowed ? <Lock className="h-4 w-4" /> : defaultSending ? <Loader2 className="h-4 w-4 text-white animate-spin" /> : editingMessage ? <Check className="h-4 w-4 text-white" /> : <Send className="h-4 w-4 text-white" />}
                     </button>
                   </div>
                 </div>
@@ -1931,7 +2010,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                         />
                       </div>
                     </div>
-                    {isPhoneLikeSearch(query) && (
+                    {smsSendAllowed && isPhoneLikeSearch(query) && (
                       <div className="px-3 py-2 border-b border-emerald-100 bg-emerald-50/80 shrink-0 flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0 text-xs text-emerald-950">
                           <Phone className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
@@ -1970,9 +2049,30 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                         </button>
                       ))}
                     </div>
-                    <button onClick={() => { setPhoneView('new'); setNewRecipientSearch(''); setDefaultMsg(''); }} className="absolute bottom-6 right-6 h-14 w-14 rounded-full bg-green-600 hover:bg-green-700 shadow-lg flex items-center justify-center transition-all active:scale-90 z-10">
-                      <Plus className="h-7 w-7 text-white" />
-                    </button>
+                    {smsSendVisible && (
+                      <button
+                        onClick={() => {
+                          if (smsSendLocked) {
+                            toast({
+                              title: "Fonction verrouillée",
+                              description: "L'envoi de messages est verrouillé par l'administrateur.",
+                              variant: "destructive",
+                            });
+                            return;
+                          }
+                          setPhoneView('new');
+                          setNewRecipientSearch('');
+                          setDefaultMsg('');
+                        }}
+                        className={`absolute bottom-6 right-6 h-14 w-14 rounded-full shadow-lg flex items-center justify-center transition-all active:scale-90 z-10 ${
+                          smsSendLocked
+                            ? 'bg-amber-100 hover:bg-amber-200 text-amber-800 border border-amber-300'
+                            : 'bg-green-600 hover:bg-green-700'
+                        }`}
+                      >
+                        {smsSendLocked ? <Lock className="h-6 w-6" /> : <Plus className="h-7 w-7 text-white" />}
+                      </button>
+                    )}
                   </>
                 )}
 
@@ -2155,23 +2255,77 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                     )}
                     <div className="px-1 sm:px-3 py-2 border-t border-gray-200 bg-white shrink-0">
                       <div className="flex items-end gap-1 sm:gap-2">
-                        <input ref={defaultFileRef} type="file" className="hidden" onChange={async e => { const f = e.target.files?.[0]; if (f) setDefaultAttachment(await optimizeSmsAttachment(f)); }} />
-                        <button type="button" onClick={() => defaultFileRef.current?.click()} className="shrink-0 h-9 w-9 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center"><Plus className="h-4 w-4 text-gray-500" /></button>
+                        {smsAttachmentsVisible && (
+                          <>
+                            <input ref={defaultFileRef} type="file" className="hidden" onChange={async e => { const f = e.target.files?.[0]; if (f) setDefaultAttachment(await optimizeSmsAttachment(f)); }} />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (smsAttachmentsLocked) {
+                                  toast({
+                                    title: "Fonction verrouillée",
+                                    description: "L'envoi de pièces jointes est verrouillé par l'administrateur.",
+                                    variant: "destructive",
+                                  });
+                                  return;
+                                }
+                                defaultFileRef.current?.click();
+                              }}
+                              className="shrink-0 h-9 w-9 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center"
+                            >
+                              {smsAttachmentsLocked ? <Lock className="h-4 w-4 text-amber-600" /> : <Plus className="h-4 w-4 text-gray-500" />}
+                            </button>
+                          </>
+                        )}
 
-                        {/* Hidden input and button for direct Camera capture */}
-                        <input id="camera-capture-input" type="file" accept="image/*" capture="environment" className="hidden" onChange={async e => { const f = e.target.files?.[0]; if (f) setDefaultAttachment(await optimizeSmsAttachment(f)); }} />
-                        <button type="button" onClick={() => setShowCameraModal(true)} className="shrink-0 h-9 w-9 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center"><Camera className="h-4 w-4 text-gray-500" /></button>
+                        {smsCameraVisible && (
+                          <>
+                            <input id="camera-capture-input" type="file" accept="image/*" capture="environment" className="hidden" onChange={async e => { const f = e.target.files?.[0]; if (f) setDefaultAttachment(await optimizeSmsAttachment(f)); }} />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (smsCameraLocked) {
+                                  toast({
+                                    title: "Fonction verrouillée",
+                                    description: "L'utilisation de la caméra dans les messages est verrouillée par l'administrateur.",
+                                    variant: "destructive",
+                                  });
+                                  return;
+                                }
+                                setShowCameraModal(true);
+                              }}
+                              className="shrink-0 h-9 w-9 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center"
+                            >
+                              {smsCameraLocked ? <Lock className="h-4 w-4 text-amber-600" /> : <Camera className="h-4 w-4 text-gray-500" />}
+                            </button>
+                          </>
+                        )}
 
                         <div className="flex-1 relative">
-                          <textarea value={defaultMsg} onChange={e => {
+                          <textarea value={defaultMsg} disabled={!smsSendAllowed} onChange={e => {
                             setDefaultMsg(e.target.value);
                             e.target.style.height = 'auto';
                             e.target.style.height = Math.min(e.target.scrollHeight, 120) + 'px';
-                          }} placeholder="Message..." maxLength={160} rows={1} style={{ maxHeight: '120px' }} className="w-full resize-none no-scrollbar rounded-2xl border border-gray-200 bg-gray-50 px-4 py-2 pr-12 text-sm focus:outline-none focus:border-green-400" onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSendToContact(selectedConversation.contactIdentifier); } }} />
+                          }} placeholder={!smsSendAllowed ? "Envoi de messages verrouillé..." : "Message..."} maxLength={160} rows={1} style={{ maxHeight: '120px' }} className="w-full resize-none no-scrollbar rounded-2xl border border-gray-200 bg-gray-50 px-4 py-2 pr-12 text-sm focus:outline-none focus:border-green-400 disabled:opacity-60" onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && smsSendAllowed) { e.preventDefault(); handleSendToContact(selectedConversation.contactIdentifier); } }} />
                           <span className="absolute right-3 bottom-2 text-[9px] text-gray-400 pointer-events-none">{defaultMsg.length}/160</span>
                         </div>
-                        <button type="button" onClick={() => handleSendToContact(selectedConversation.contactIdentifier)} disabled={defaultSending || (!defaultMsg.trim() && !defaultAttachment)} className="shrink-0 h-9 w-9 rounded-full bg-green-600 hover:bg-green-700 flex items-center justify-center disabled:opacity-40 transition-colors">
-                          {defaultSending ? <Loader2 className="h-4 w-4 text-white animate-spin" /> : <Send className="h-4 w-4 text-white" />}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!smsSendAllowed) {
+                              toast({
+                                title: "Fonction verrouillée",
+                                description: "L'envoi de messages est verrouillé par l'administrateur.",
+                                variant: "destructive",
+                              });
+                              return;
+                            }
+                            handleSendToContact(selectedConversation.contactIdentifier);
+                          }}
+                          disabled={defaultSending || (smsSendAllowed && !defaultMsg.trim() && !defaultAttachment)}
+                          className={`shrink-0 h-9 w-9 rounded-full flex items-center justify-center disabled:opacity-40 transition-colors ${!smsSendAllowed ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-green-600 hover:bg-green-700'}`}
+                        >
+                          {!smsSendAllowed ? <Lock className="h-4 w-4" /> : defaultSending ? <Loader2 className="h-4 w-4 text-white animate-spin" /> : <Send className="h-4 w-4 text-white" />}
                         </button>
                       </div>
                     </div>
@@ -2472,6 +2626,10 @@ function GuideZoneGroupBanner() {
 
 function HunterGroupsBanner() {
   const { user } = useAuth();
+  const { toast } = useToast();
+  const { isFeatureVisible, isFeatureLocked } = useNavMenuPolicy();
+  const groupsVisible = isFeatureVisible("func-hunter-groups");
+  const groupsLocked = isFeatureLocked("func-hunter-groups");
   const [open, setOpen] = useState(false);
 
   const { data } = useQuery<{ canCreate: boolean; groups: HunterGroupSummary[] }>({
@@ -2481,7 +2639,7 @@ function HunterGroupsBanner() {
       if (!res.ok) return { canCreate: false, groups: [] };
       return res.json();
     },
-    enabled: Boolean(user?.id),
+    enabled: Boolean(user?.id) && groupsVisible,
     staleTime: 30_000,
     gcTime: 15 * 60_000,
     refetchInterval: 25_000,
@@ -2490,6 +2648,7 @@ function HunterGroupsBanner() {
     placeholderData: keepPreviousData,
   });
 
+  if (!groupsVisible) return null;
   const groups = data?.groups || [];
   const canCreate = Boolean(data?.canCreate);
   if (groups.length === 0 && !canCreate) return null;
@@ -2501,12 +2660,26 @@ function HunterGroupsBanner() {
       <div className="shrink-0 px-3 pt-2 bg-transparent">
         <button
           type="button"
-          onClick={() => setOpen(true)}
-          className="w-full max-w-3xl mx-auto flex items-center justify-between gap-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2.5 shadow-sm transition-colors"
+          onClick={() => {
+            if (groupsLocked) {
+              toast({
+                title: "Fonction verrouillée",
+                description: "L'accès aux Groupes Chasseurs est verrouillé par l'administrateur.",
+                variant: "destructive",
+              });
+              return;
+            }
+            setOpen(true);
+          }}
+          className={`w-full max-w-3xl mx-auto flex items-center justify-between gap-3 rounded-xl px-4 py-2.5 shadow-sm transition-colors ${
+            groupsLocked
+              ? "bg-amber-700/90 text-white opacity-90"
+              : "bg-emerald-700 hover:bg-emerald-800 text-white"
+          }`}
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/15 shrink-0">
-              <Users className="h-4 w-4" />
+              {groupsLocked ? <Lock className="h-4 w-4" /> : <Users className="h-4 w-4" />}
             </span>
             <div className="text-left min-w-0">
               <div className="text-xs sm:text-sm font-bold truncate">
@@ -2517,19 +2690,23 @@ function HunterGroupsBanner() {
                     : "Groupes Chasseurs"}
               </div>
               <div className="text-[11px] text-emerald-100 truncate">
-                {canCreate
-                  ? "Créer et animer vos groupes de discussion chasseurs"
-                  : "Informations et discussions de groupe avec vos agents"}
+                {groupsLocked
+                  ? "Accès temporairement verrouillé par l'administrateur"
+                  : canCreate
+                    ? "Créer et animer vos groupes de discussion chasseurs"
+                    : "Informations et discussions de groupe avec vos agents"}
               </div>
             </div>
           </div>
           <div className="flex items-center gap-2 shrink-0">
-            {totalUnread > 0 && (
+            {!groupsLocked && totalUnread > 0 && (
               <span className="inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 rounded-full bg-amber-400 text-emerald-950 text-[11px] font-extrabold">
                 {totalUnread > 99 ? "99+" : totalUnread}
               </span>
             )}
-            <span className="text-xs font-semibold bg-white/15 px-2.5 py-1 rounded-lg whitespace-nowrap">Ouvrir</span>
+            <span className="text-xs font-semibold bg-white/15 px-2.5 py-1 rounded-lg whitespace-nowrap">
+              {groupsLocked ? "Verrouillé" : "Ouvrir"}
+            </span>
           </div>
         </button>
       </div>

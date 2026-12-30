@@ -25,6 +25,7 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
+import { useNavMenuPolicy } from "@/hooks/useNavMenuPolicy";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { compressImageFileToWebp, isImageUploadFile } from "@/lib/imageCompression";
 import { AuthenticatedImage } from "@/components/carnet/AuthenticatedImage";
@@ -36,11 +37,13 @@ import {
   Loader2,
   Lock,
   Megaphone,
+  Mic,
   Paperclip,
   Plus,
   Search,
   Send,
   Settings2,
+  Square,
   Trash2,
   UserMinus,
   UserPlus,
@@ -134,6 +137,97 @@ function isImageMimeOrName(mime?: string | null, name?: string | null): boolean 
   return /\.(jpg|jpeg|png|webp|gif|bmp)$/i.test(n);
 }
 
+function isAudioMimeOrName(mime?: string | null, name?: string | null): boolean {
+  const m = String(mime || "").toLowerCase();
+  if (m.startsWith("audio/")) return true;
+  const n = String(name || "").toLowerCase();
+  return /\.(webm|ogg|opus|mp3|m4a|wav|aac)$/i.test(n);
+}
+
+function formatRecordingDuration(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const mins = Math.floor(s / 60);
+  const secs = s % 60;
+  return `${mins}:${String(secs).padStart(2, "0")}`;
+}
+
+function GroupAudioPlayer({
+  url,
+  name,
+  onDownload,
+}: {
+  url: string;
+  name: string;
+  onDownload: () => void;
+}) {
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [loadFailed, setLoadFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let createdUrl: string | null = null;
+    setLoadFailed(false);
+    setBlobUrl(null);
+    (async () => {
+      try {
+        const res = await authenticatedFetch(url);
+        if (!res.ok) throw new Error("audio fetch failed");
+        const blob = await res.blob();
+        if (!active || !blob.size) return;
+        createdUrl = URL.createObjectURL(blob);
+        setBlobUrl(createdUrl);
+      } catch {
+        if (active) setLoadFailed(true);
+      }
+    })();
+    return () => {
+      active = false;
+      if (createdUrl) {
+        try {
+          URL.revokeObjectURL(createdUrl);
+        } catch {}
+      }
+    };
+  }, [url]);
+
+  if (loadFailed) {
+    return (
+      <button
+        type="button"
+        onClick={onDownload}
+        className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 px-2.5 py-2 text-left max-w-full"
+      >
+        <Mic className="h-4 w-4 text-emerald-700 shrink-0" />
+        <span className="text-xs font-medium text-slate-800 truncate">{name || "Note vocale"}</span>
+        <Download className="h-3.5 w-3.5 text-slate-500 shrink-0" />
+      </button>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-1 min-w-[210px] max-w-full">
+      <div className="flex items-center gap-2">
+        <div className="h-7 w-7 rounded-full bg-emerald-700/15 text-emerald-800 flex items-center justify-center shrink-0">
+          <Mic className="h-3.5 w-3.5" />
+        </div>
+        {blobUrl ? (
+          <audio
+            controls
+            preload="metadata"
+            src={blobUrl}
+            className="h-8 w-48 sm:w-56 max-w-full"
+          />
+        ) : (
+          <div className="flex items-center gap-1.5 text-[11px] text-slate-500 py-1">
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-700" />
+            <span>Chargement audio...</span>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 interface HunterGroupsWhatsAppChatProps {
   initialGroupId?: number | null;
   onClose?: () => void;
@@ -144,13 +238,31 @@ export default function HunterGroupsWhatsAppChat({
 }: HunterGroupsWhatsAppChatProps) {
   const { user } = useAuth();
   const { toast } = useToast();
+  const { isFeatureVisible, isFeatureLocked, isFeatureAllowed } = useNavMenuPolicy();
   const queryClient = useQueryClient();
+
+  const smsSendVisible = isFeatureVisible("func-sms-send");
+  const smsSendLocked = isFeatureLocked("func-sms-send");
+  const smsSendAllowed = isFeatureAllowed("func-sms-send");
+  const attachmentsVisible = isFeatureVisible("func-sms-attachments");
+  const attachmentsLocked = isFeatureLocked("func-sms-attachments");
+  const audioVisible = isFeatureVisible("func-sms-audio");
+  const audioLocked = isFeatureLocked("func-sms-audio");
 
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(initialGroupId);
   const [groupSearch, setGroupSearch] = useState("");
   const [draftText, setDraftText] = useState("");
   const [draftFile, setDraftFile] = useState<File | null>(null);
   const [sending, setSending] = useState(false);
+
+  // Enregistrement vocal (note vocale façon WhatsApp)
+  const [isRecordingAudio, setIsRecordingAudio] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const recordingTimerRef = useRef<number | null>(null);
+  const recordingActionRef = useRef<"send" | "cancel">("cancel");
 
   // Modales création, gestion membres / paramètres, confirmation suppression et aperçu photo
   const [createOpen, setCreateOpen] = useState(false);
@@ -433,17 +545,18 @@ export default function HunterGroupsWhatsAppChat({
     },
   });
 
-  const handleSendMessage = async () => {
-    if (!selectedGroupId || !effectiveCanPost || sending) return;
-    const trimmed = draftText.trim();
-    if (!trimmed && !draftFile) return;
+  const handleSendMessage = async (overrideFile?: File | null) => {
+    const fileToSend = overrideFile !== undefined ? overrideFile : draftFile;
+    if (!selectedGroupId || !effectiveCanPost || !smsSendAllowed || sending) return;
+    const trimmed = overrideFile ? "" : draftText.trim();
+    if (!trimmed && !fileToSend) return;
 
     setSending(true);
     try {
       const fd = new FormData();
       fd.append("content", trimmed);
-      if (draftFile) {
-        fd.append("attachment", draftFile);
+      if (fileToSend) {
+        fd.append("attachment", fileToSend);
       }
       const res = await authenticatedFetch(`/api/hunter-groups/${selectedGroupId}/messages`, {
         method: "POST",
@@ -453,9 +566,11 @@ export default function HunterGroupsWhatsAppChat({
       if (!res.ok) {
         throw new Error(json?.message || "Échec de l'envoi du message.");
       }
-      setDraftText("");
-      setDraftFile(null);
-      if (fileInputRef.current) fileInputRef.current.value = "";
+      if (!overrideFile) {
+        setDraftText("");
+        setDraftFile(null);
+        if (fileInputRef.current) fileInputRef.current.value = "";
+      }
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["/api/hunter-groups", selectedGroupId, "messages"] }),
         queryClient.invalidateQueries({ queryKey: ["/api/hunter-groups", user?.id] }),
@@ -469,6 +584,142 @@ export default function HunterGroupsWhatsAppChat({
     } finally {
       setSending(false);
     }
+  };
+
+  const cleanupAudioRecorder = () => {
+    if (recordingTimerRef.current !== null) {
+      window.clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((t) => {
+        try {
+          t.stop();
+        } catch {}
+      });
+      mediaStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+    audioChunksRef.current = [];
+    setIsRecordingAudio(false);
+    setRecordingSeconds(0);
+  };
+
+  useEffect(() => {
+    return () => {
+      recordingActionRef.current = "cancel";
+      try {
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+          mediaRecorderRef.current.stop();
+        }
+      } catch {}
+      cleanupAudioRecorder();
+    };
+  }, [selectedGroupId]);
+
+  const startAudioRecording = async () => {
+    if (!effectiveCanPost || !smsSendAllowed || sending) return;
+    if (audioLocked) {
+      toast({
+        title: "Fonction verrouillée",
+        description: "L'envoi de notes vocales est verrouillé par l'administrateur.",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      toast({
+        title: "Micro indisponible",
+        description: "Votre appareil ne prend pas en charge l'enregistrement audio direct.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      const preferredMimes = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/mp4",
+        "audio/ogg;codecs=opus",
+        "audio/ogg",
+      ];
+      const supportedMime = preferredMimes.find((m) => MediaRecorder.isTypeSupported(m)) || "";
+      const recorder = supportedMime
+        ? new MediaRecorder(stream, { mimeType: supportedMime })
+        : new MediaRecorder(stream);
+
+      mediaRecorderRef.current = recorder;
+      audioChunksRef.current = [];
+      recordingActionRef.current = "cancel";
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const action = recordingActionRef.current;
+        const mime = recorder.mimeType || supportedMime || "audio/webm";
+        const chunks = audioChunksRef.current.slice();
+        cleanupAudioRecorder();
+
+        if (action === "send" && chunks.length > 0) {
+          const blob = new Blob(chunks, { type: mime });
+          if (blob.size > 5 * 1024 * 1024) {
+            toast({
+              title: "Audio trop volumineux",
+              description: "La note vocale dépasse la limite de 5 Mo.",
+              variant: "destructive",
+            });
+            return;
+          }
+          const ext = mime.includes("mp4") ? "m4a" : mime.includes("ogg") ? "ogg" : "webm";
+          const audioFile = new File([blob], `note-vocale-${Date.now()}.${ext}`, { type: mime });
+          void handleSendMessage(audioFile);
+        }
+      };
+
+      recorder.start(250);
+      setIsRecordingAudio(true);
+      setRecordingSeconds(0);
+      recordingTimerRef.current = window.setInterval(() => {
+        setRecordingSeconds((prev) => {
+          const next = prev + 1;
+          if (next >= 120) {
+            // Auto-envoi propre à 2 minutes maximum
+            recordingActionRef.current = "send";
+            try {
+              if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+                mediaRecorderRef.current.stop();
+              }
+            } catch {}
+          }
+          return next;
+        });
+      }, 1000);
+    } catch {
+      cleanupAudioRecorder();
+      toast({
+        title: "Accès au micro refusé",
+        description: "Autorisez le microphone pour enregistrer une note vocale.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const stopAudioRecording = (action: "send" | "cancel") => {
+    recordingActionRef.current = action;
+    try {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        mediaRecorderRef.current.stop();
+        return;
+      }
+    } catch {}
+    cleanupAudioRecorder();
   };
 
   const handleDeleteMessage = async (messageId: number) => {
@@ -751,6 +1002,7 @@ export default function HunterGroupsWhatsAppChat({
                 ) : (
                   messages.map((m) => {
                     const isImg = m.hasAttachment && isImageMimeOrName(m.attachmentMime, m.attachmentName);
+                    const isAudio = m.hasAttachment && !isImg && isAudioMimeOrName(m.attachmentMime, m.attachmentName);
                     return (
                       <div
                         key={m.id}
@@ -795,6 +1047,17 @@ export default function HunterGroupsWhatsAppChat({
                                     className="max-h-52 w-auto object-contain bg-white"
                                   />
                                 </button>
+                              ) : isAudio ? (
+                                <GroupAudioPlayer
+                                  url={m.attachmentUrl}
+                                  name={m.attachmentName || "Note vocale"}
+                                  onDownload={() =>
+                                    void handleDownloadAttachment(
+                                      m.attachmentUrl!,
+                                      m.attachmentName || "note-vocale.webm"
+                                    )
+                                  }
+                                />
                               ) : (
                                 <button
                                   type="button"
@@ -845,78 +1108,163 @@ export default function HunterGroupsWhatsAppChat({
                 <div ref={messagesEndRef} />
               </div>
 
-              {/* Zone de saisie ou bandeau Annonces uniquement */}
-              {effectiveCanPost ? (
-                <div className="shrink-0 bg-white border-t border-slate-200 px-3 py-2 space-y-1.5">
-                  {draftFile && (
-                    <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-xs text-emerald-900">
-                      <span className="truncate">{draftFile.name}</span>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setDraftFile(null);
-                          if (fileInputRef.current) fileInputRef.current.value = "";
-                        }}
-                        className="text-red-600 hover:text-red-700 shrink-0"
-                        aria-label="Retirer la pièce jointe"
-                      >
-                        <X className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  )}
-                  <div className="flex items-end gap-2">
-                    <input
-                      ref={fileInputRef}
-                      type="file"
-                      className="hidden"
-                      onChange={handlePickFile}
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon"
-                      onClick={() => fileInputRef.current?.click()}
-                      className="h-9 w-9 rounded-full shrink-0 border-slate-200"
-                      title="Joindre une photo ou un document (max 5 Mo)"
-                    >
-                      <Paperclip className="h-4 w-4 text-slate-600" />
-                    </Button>
-                    <Textarea
-                      value={draftText}
-                      onChange={(e) => setDraftText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey) {
-                          e.preventDefault();
-                          void handleSendMessage();
-                        }
-                      }}
-                      placeholder="Écrire un message au groupe..."
-                      rows={1}
-                      maxLength={2000}
-                      className="min-h-[38px] max-h-28 resize-none rounded-2xl text-sm py-2"
-                    />
-                    <Button
-                      type="button"
-                      size="icon"
-                      disabled={sending || (!draftText.trim() && !draftFile)}
-                      onClick={() => void handleSendMessage()}
-                      className="h-9 w-9 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white shrink-0"
-                      title="Envoyer"
-                    >
-                      {sending ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <Send className="h-4 w-4" />
-                      )}
-                    </Button>
+              {/* Zone de saisie ou bandeau Annonces / Verrouillé */}
+              {effectiveCanPost && smsSendVisible ? (
+                smsSendLocked ? (
+                  <div className="shrink-0 bg-amber-50 border-t border-amber-200 px-4 py-2.5 flex items-center justify-center gap-2 text-xs text-amber-900">
+                    <Lock className="h-3.5 w-3.5 text-amber-700 shrink-0" />
+                    <span>L&apos;envoi de messages est verrouillé par l&apos;administrateur.</span>
                   </div>
-                </div>
-              ) : (
+                ) : isRecordingAudio ? (
+                  <div className="shrink-0 bg-red-50/90 border-t border-red-200 px-3 py-2.5 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="h-2.5 w-2.5 rounded-full bg-red-600 animate-pulse shrink-0" />
+                      <span className="text-xs sm:text-sm font-semibold text-red-900 whitespace-nowrap">
+                        Enregistrement vocal {formatRecordingDuration(recordingSeconds)}
+                      </span>
+                      <span className="text-[11px] text-red-700/80 hidden sm:inline whitespace-nowrap">
+                        (max 2:00)
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => stopAudioRecording("cancel")}
+                        className="h-8 px-2.5 border-red-200 text-red-700 hover:bg-red-100 text-xs whitespace-nowrap"
+                      >
+                        <Trash2 className="h-3.5 w-3.5 mr-1 shrink-0" />
+                        Annuler
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => stopAudioRecording("send")}
+                        className="h-8 px-3 bg-emerald-700 hover:bg-emerald-800 text-white text-xs whitespace-nowrap"
+                      >
+                        <Square className="h-3 w-3 mr-1 fill-current shrink-0" />
+                        Envoyer
+                      </Button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="shrink-0 bg-white border-t border-slate-200 px-3 py-2 space-y-1.5">
+                    {draftFile && (
+                      <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-xs text-emerald-900">
+                        <span className="truncate">{draftFile.name}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDraftFile(null);
+                            if (fileInputRef.current) fileInputRef.current.value = "";
+                          }}
+                          className="text-red-600 hover:text-red-700 shrink-0"
+                          aria-label="Retirer la pièce jointe"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    )}
+                    <div className="flex items-end gap-2">
+                      {attachmentsVisible && (
+                        <>
+                          <input
+                            ref={fileInputRef}
+                            type="file"
+                            className="hidden"
+                            onChange={handlePickFile}
+                          />
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="icon"
+                            onClick={() => {
+                              if (attachmentsLocked) {
+                                toast({
+                                  title: "Fonction verrouillée",
+                                  description: "L'envoi de pièces jointes est verrouillé par l'administrateur.",
+                                  variant: "destructive",
+                                });
+                                return;
+                              }
+                              fileInputRef.current?.click();
+                            }}
+                            className={`h-9 w-9 rounded-full shrink-0 border-slate-200 relative ${
+                              attachmentsLocked ? "opacity-60" : ""
+                            }`}
+                            title={
+                              attachmentsLocked
+                                ? "Pièces jointes verrouillées"
+                                : "Joindre une photo ou un document (max 5 Mo)"
+                            }
+                          >
+                            {attachmentsLocked ? (
+                              <Lock className="h-3.5 w-3.5 text-amber-600" />
+                            ) : (
+                              <Paperclip className="h-4 w-4 text-slate-600" />
+                            )}
+                          </Button>
+                        </>
+                      )}
+                      <Textarea
+                        value={draftText}
+                        onChange={(e) => setDraftText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.shiftKey) {
+                            e.preventDefault();
+                            void handleSendMessage();
+                          }
+                        }}
+                        placeholder="Écrire un message au groupe..."
+                        rows={1}
+                        maxLength={2000}
+                        className="min-h-[38px] max-h-28 resize-none rounded-2xl text-sm py-2"
+                      />
+                      {!draftText.trim() && !draftFile && audioVisible ? (
+                        <Button
+                          type="button"
+                          size="icon"
+                          disabled={sending}
+                          onClick={() => void startAudioRecording()}
+                          className={`h-9 w-9 rounded-full shrink-0 ${
+                            audioLocked
+                              ? "bg-amber-100 hover:bg-amber-200 text-amber-800 border border-amber-300"
+                              : "bg-emerald-700 hover:bg-emerald-800 text-white"
+                          }`}
+                          title={audioLocked ? "Notes vocales verrouillées" : "Enregistrer une note vocale"}
+                        >
+                          {audioLocked ? (
+                            <Lock className="h-4 w-4" />
+                          ) : (
+                            <Mic className="h-4 w-4" />
+                          )}
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="icon"
+                          disabled={sending || (!draftText.trim() && !draftFile)}
+                          onClick={() => void handleSendMessage()}
+                          className="h-9 w-9 rounded-full bg-emerald-700 hover:bg-emerald-800 text-white shrink-0"
+                          title="Envoyer"
+                        >
+                          {sending ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Send className="h-4 w-4" />
+                          )}
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                )
+              ) : !effectiveCanPost ? (
                 <div className="shrink-0 bg-slate-100 border-t border-slate-200 px-4 py-2.5 flex items-center justify-center gap-2 text-xs text-slate-600">
                   <Lock className="h-3.5 w-3.5 text-slate-500 shrink-0" />
                   <span>Seuls les agents peuvent publier dans ce groupe (mode annonces).</span>
                 </div>
-              )}
+              ) : null}
             </>
           )}
         </section>
