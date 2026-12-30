@@ -1202,10 +1202,15 @@ export interface DuplicatePhotoMatch {
 async function findDuplicatePrelevementPhoto(
   imageSha256: string,
   imageDhash: string | null,
-  exclude?: { recordSource: 'activity' | 'declaration'; recordId: number }
+  opts?: {
+    exclude?: { recordSource: 'activity' | 'declaration'; recordId: number };
+    hunterId?: number | null;
+    declaredSpeciesName?: string | null;
+  }
 ): Promise<DuplicatePhotoMatch | null> {
   try {
     await ensureAiSpeciesTables();
+    const exclude = opts?.exclude;
     const excludeClause = exclude
       ? `NOT (record_source = $1 AND record_id = $2)`
       : `TRUE`;
@@ -1257,14 +1262,17 @@ async function findDuplicatePrelevementPhoto(
     const mId = Number(matchedRow.record_id);
     const similarityPct = Math.round(((64 - bestDist) / 64) * 100);
 
-    // Enrichir avec date / nom du chasseur pour une alerte immédiatement exploitable par l'agent
+    // Enrichir avec chasseur / espèce / date et exclure le cas légitime d'une photo épinglée
+    // réutilisée par le MÊME chasseur pour la MÊME espèce (carnet personnalisé).
     let metaSuffix = '';
     try {
       const detailRes =
         mSource === 'activity'
           ? await pg.query(
               `
-                SELECT ha.hunting_date AS dt,
+                SELECT ha.hunter_id,
+                       ha.species_name AS sp_name,
+                       ha.hunting_date AS dt,
                        COALESCE(NULLIF(TRIM(CONCAT(h.first_name, ' ', h.last_name)), ''), '') AS hunter_name
                 FROM hunting_activities ha
                 LEFT JOIN hunters h ON h.id = ha.hunter_id
@@ -1275,7 +1283,9 @@ async function findDuplicatePrelevementPhoto(
             )
           : await pg.query(
               `
-                SELECT de.date_declaration AS dt,
+                SELECT de.hunter_id,
+                       de.nom_espece AS sp_name,
+                       de.date_declaration AS dt,
                        COALESCE(NULLIF(TRIM(CONCAT(h.first_name, ' ', h.last_name)), ''), '') AS hunter_name
                 FROM declaration_especes de
                 LEFT JOIN hunters h ON h.id = de.hunter_id
@@ -1285,6 +1295,20 @@ async function findDuplicatePrelevementPhoto(
               [mId]
             );
       const det = detailRes.rows?.[0];
+      const matchedHunterId = det?.hunter_id != null ? Number(det.hunter_id) : null;
+      const matchedSpName = det?.sp_name ? String(det.sp_name).trim() : String(matchedRow.declared_species_name || '');
+      const sameHunter =
+        opts?.hunterId != null &&
+        matchedHunterId != null &&
+        Number(opts.hunterId) === matchedHunterId;
+      const sameSpecies =
+        (isUnknownSpeciesName(opts?.declaredSpeciesName) && isUnknownSpeciesName(matchedSpName)) ||
+        speciesNamesMatch(opts?.declaredSpeciesName, matchedSpName, '');
+      // Même chasseur + même espèce => réutilisation légitime d'une espèce épinglée au carnet
+      if (sameHunter && sameSpecies) {
+        return null;
+      }
+
       const dtStr = det?.dt ? new Date(det.dt).toLocaleDateString('fr-FR') : '';
       const hName = det?.hunter_name ? String(det.hunter_name).trim() : '';
       const parts = [dtStr, hName].filter(Boolean);
@@ -1418,6 +1442,7 @@ export async function analyzePhotoBufferWithAi(
   dedupOpts?: {
     skipDuplicateCheck?: boolean;
     exclude?: { recordSource: 'activity' | 'declaration'; recordId: number };
+    hunterId?: number | null;
   }
 ) {
   const baseCfg = await getInternalAiConfig();
@@ -1482,7 +1507,11 @@ export async function analyzePhotoBufferWithAi(
   const finalized = finalizeClassification(raw, catalog, declaredSpeciesName, cfg.minConfidencePct);
   const duplicateMatch = dedupOpts?.skipDuplicateCheck
     ? null
-    : await findDuplicatePrelevementPhoto(imageSha256, finalized.imageDhash, dedupOpts?.exclude);
+    : await findDuplicatePrelevementPhoto(imageSha256, finalized.imageDhash, {
+        exclude: dedupOpts?.exclude,
+        hunterId: dedupOpts?.hunterId ?? null,
+        declaredSpeciesName,
+      });
 
   return {
     ...finalized,
@@ -1709,11 +1738,11 @@ export async function analyzePrelevementById(
   const rowRes =
     recordSource === 'activity'
       ? await pg.query(
-          `SELECT id, species_id, species_name AS declared_name, scientific_name, photo_data, photo_mime FROM hunting_activities WHERE id = $1 LIMIT 1`,
+          `SELECT id, hunter_id, species_id, species_name AS declared_name, scientific_name, photo_data, photo_mime FROM hunting_activities WHERE id = $1 LIMIT 1`,
           [recordId]
         )
       : await pg.query(
-          `SELECT id, espece_id AS species_id, nom_espece AS declared_name, nom_scientifique AS scientific_name, photo_data, photo_mime FROM declaration_especes WHERE id = $1 LIMIT 1`,
+          `SELECT id, hunter_id, espece_id AS species_id, nom_espece AS declared_name, nom_scientifique AS scientific_name, photo_data, photo_mime FROM declaration_especes WHERE id = $1 LIMIT 1`,
           [recordId]
         );
   const row = rowRes.rows?.[0];
@@ -1749,6 +1778,7 @@ export async function analyzePrelevementById(
     const result = await analyzePhotoBufferWithAi(binary, imageMime, declaredName, undefined, {
       skipDuplicateCheck: isDefaultPhoto,
       exclude: { recordSource, recordId },
+      hunterId: row.hunter_id != null ? Number(row.hunter_id) : null,
     });
     const upserted = await pg.query(
       `

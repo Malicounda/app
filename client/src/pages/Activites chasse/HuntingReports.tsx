@@ -1,3 +1,13 @@
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -17,7 +27,15 @@ import { setSharedLastGpsFix } from '@/lib/fastGps';
 import { hapticSaveLight, hapticScanError } from '@/lib/haptics';
 import { isCapacitorNative } from '@/utils/environment';
 import { App as CapacitorApp } from '@capacitor/app';
-import { Preferences } from '@capacitor/preferences';
+import {
+  compressFileForPinnedSpecies,
+  dataUrlToFile,
+  loadPinnedCameraSpeciesAsync,
+  loadPinnedCameraSpeciesSync,
+  persistPinnedCameraSpecies,
+  upsertPinnedEntry,
+  type PinnedCameraSpecies,
+} from '@/lib/pinnedCameraSpecies';
 import { AuthenticatedImage } from '@/components/carnet/AuthenticatedImage';
 import { CarnetSyncBanner } from '@/components/carnet/CarnetSyncBanner';
 import { FullscreenCameraOverlay } from '@/components/carnet/FullscreenCameraOverlay';
@@ -34,10 +52,10 @@ import {
   Loader,
   MapPin,
   Minus,
+  Pin,
   Plus,
   RefreshCw,
   RotateCcw,
-  Star,
   X
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -421,112 +439,42 @@ export default function HuntingReports() {
   // Affichage conditionnel des champs texte pour espèce non listée (un seul interrupteur)
   const [showCustomName, setShowCustomName] = useState(false);
 
-  // Espèces épinglées (favoris rapides par utilisateur, persistées hors-ligne + Capacitor Preferences)
-  const pinnedStorageKey = `scodi_carnet_pinned_species_v1:${user?.id ?? 'guest'}`;
-  const [pinnedSpeciesIds, setPinnedSpeciesIds] = useState<string[]>(() => {
-    try {
-      const raw = localStorage.getItem(`scodi_carnet_pinned_species_v1:${user?.id ?? 'guest'}`);
-      const parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed.map(String).slice(0, 8) : [];
-    } catch {
-      return [];
-    }
-  });
+  // Espèces épinglées au carnet avec photo caméra (liste par défaut personnalisée propre au chasseur)
+  const [pinnedCameraList, setPinnedCameraList] = useState<PinnedCameraSpecies[]>(() =>
+    loadPinnedCameraSpeciesSync(user?.id)
+  );
+  const [pinOnConfirm, setPinOnConfirm] = useState(false);
+  const [activePinnedEntry, setActivePinnedEntry] = useState<PinnedCameraSpecies | null>(null);
+  const [unpinTarget, setUnpinTarget] = useState<PinnedCameraSpecies | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    try {
-      const raw = localStorage.getItem(pinnedStorageKey);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          setPinnedSpeciesIds(parsed.map(String).slice(0, 8));
-        }
-      } else {
-        setPinnedSpeciesIds([]);
-      }
-    } catch {
-      setPinnedSpeciesIds([]);
-    }
-    if (isCapacitorNative()) {
-      Preferences.get({ key: pinnedStorageKey })
-        .then(({ value }) => {
-          if (cancelled || !value) return;
-          try {
-            const parsed = JSON.parse(value);
-            if (Array.isArray(parsed)) {
-              const cleaned = parsed.map(String).slice(0, 8);
-              setPinnedSpeciesIds(cleaned);
-              localStorage.setItem(pinnedStorageKey, JSON.stringify(cleaned));
-            }
-          } catch {}
-        })
-        .catch(() => {});
-    }
+    setPinnedCameraList(loadPinnedCameraSpeciesSync(user?.id));
+    loadPinnedCameraSpeciesAsync(user?.id)
+      .then((list) => {
+        if (!cancelled) setPinnedCameraList(list);
+      })
+      .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [pinnedStorageKey]);
+  }, [user?.id]);
 
-  const togglePinSpecies = useCallback(
-    (species: Species) => {
-      const idStr = String(species.id);
-      if (!idStr || idStr === 'custom') return;
-      let added = false;
-      let limitHit = false;
-      setPinnedSpeciesIds((prev) => {
-        const exists = prev.includes(idStr);
-        let next: string[];
-        if (exists) {
-          next = prev.filter((k) => k !== idStr);
-          added = false;
-        } else if (prev.length >= 8) {
-          limitHit = true;
-          return prev;
-        } else {
-          next = [idStr, ...prev];
-          added = true;
-        }
-        try {
-          localStorage.setItem(pinnedStorageKey, JSON.stringify(next));
-        } catch {}
-        if (isCapacitorNative()) {
-          Preferences.set({ key: pinnedStorageKey, value: JSON.stringify(next) }).catch(() => {});
-        }
-        return next;
-      });
-      if (limitHit) {
-        toast({
-          title: 'Maximum atteint (8 espèces)',
-          description: 'Retirez une espèce épinglée avant d\'en ajouter une nouvelle.',
-        });
-        return;
-      }
-      void hapticSaveLight();
-      toast({
-        title: added ? 'Espèce épinglée' : 'Espèce retirée des favoris',
-        description: added
-          ? `${species.name} apparaît désormais en accès rapide en haut du carnet.`
-          : `${species.name} a été retirée de vos espèces épinglées.`,
-      });
-    },
-    [pinnedStorageKey, toast]
-  );
-
-  const pinnedSpeciesList = useMemo<Species[]>(() => {
-    if (pinnedSpeciesIds.length === 0 || availableSpecies.length === 0) return [];
-    const byId = new Map(availableSpecies.map((s) => [String(s.id), s]));
-    const allowedSet = new Set(allowedCategories);
-    const ordered: Species[] = [];
-    for (const pid of pinnedSpeciesIds) {
-      const sp = byId.get(pid);
-      if (!sp) continue;
-      if ((sp as any).chassable === false) continue;
-      if (!allowedSet.has(sp.category)) continue;
-      ordered.push(sp);
-    }
-    return ordered;
-  }, [pinnedSpeciesIds, availableSpecies, allowedCategories]);
+  const handleConfirmUnpin = useCallback(() => {
+    if (!unpinTarget) return;
+    const target = unpinTarget;
+    setUnpinTarget(null);
+    setPinnedCameraList((prev) => {
+      const next = prev.filter((p) => p.pinId !== target.pinId);
+      void persistPinnedCameraSpecies(user?.id, next);
+      return next;
+    });
+    void hapticSaveLight();
+    toast({
+      title: 'Espèce détachée du carnet',
+      description: `${target.name} a été retirée de votre liste personnalisée.`,
+    });
+  }, [unpinTarget, user?.id, toast]);
 
   const setPreviewObjectUrl = useCallback((nextUrl: string | null) => {
     setCapturedDataUrl((prev) => {
@@ -570,6 +518,7 @@ export default function HuntingReports() {
     setHasCaptured(false);
     setPhotoFile(null);
     setPreviewObjectUrl(null);
+    setActivePinnedEntry(null);
     setIsCameraOpen(true);
   }, [setPreviewObjectUrl]);
 
@@ -1255,6 +1204,65 @@ export default function HuntingReports() {
     getDialogGeolocation(true);
   };
 
+  const handleSelectPinnedCameraSpecies = (pin: PinnedCameraSpecies) => {
+    if (pin.speciesId !== 'custom') {
+      const matched = availableSpecies.find((s) => String(s.id) === String(pin.speciesId));
+      if (matched) {
+        const isChassable = (matched as any).chassable !== false;
+        const isTaxable = (matched as any).taxable !== false;
+        const remaining = remainingBySpeciesId[matched.id] ?? undefined;
+        if (!isChassable) {
+          toast({ title: "Espèce non chassable", description: "Cette espèce n'est pas autorisée à la chasse.", variant: 'destructive' });
+          return;
+        }
+        if (isTaxable && !paidBySpeciesId[matched.id]) {
+          toast({ title: "Taxe non payée", description: "Vous n'avez pas payé la taxe d'abattage pour cette espèce avec ce permis.", variant: 'destructive' });
+          return;
+        }
+        if (isTaxable && paidBySpeciesId[matched.id] && remaining !== undefined && remaining <= 0) {
+          toast({ title: "Taxes épuisées", description: "Le quota de cette espèce pour ce permis est épuisé.", variant: 'destructive' });
+          return;
+        }
+        setIsCustomSpecies(false);
+        setSelectedSpecies(matched);
+      } else {
+        setIsCustomSpecies(true);
+        setSelectedSpecies({
+          id: 'custom',
+          name: pin.name,
+          scientificName: pin.scientificName,
+          category: pin.category,
+          emoji: '🦌',
+        });
+        setCustomSpeciesName(pin.name);
+        setCustomScientificName(pin.scientificName || '');
+      }
+    } else {
+      setIsCustomSpecies(true);
+      setSelectedSpecies({
+        id: 'custom',
+        name: pin.name,
+        scientificName: pin.scientificName,
+        category: pin.category,
+        emoji: '🦌',
+      });
+      setCustomSpeciesName(pin.name);
+      setCustomScientificName(pin.scientificName || '');
+      setShowCustomName(false);
+    }
+
+    const file = dataUrlToFile(pin.photoDataUrl, pin.photoName || 'espece-epinglee.webp', pin.photoMime || 'image/webp');
+    setActivePinnedEntry(pin);
+    setPinOnConfirm(false);
+    setPhotoFile(file);
+    setHasCaptured(true);
+    setPreviewObjectUrl(pin.photoDataUrl);
+    setQuantityInput('1');
+    setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Mâle' }));
+    setIsCameraOpen(false);
+    getDialogGeolocation(true);
+  };
+
   const handleConfirmSpecies = async (sex: 'Mâle' | 'Femelle' | 'Inconnu') => {
     if (isCameraOpen && !hasCaptured) {
       toast({
@@ -1384,12 +1392,53 @@ export default function HuntingReports() {
         await autoSubmitReport(payload);
       }
 
+      // Si le chasseur a activé « Épingler au carnet » avec sa photo caméra, sauvegarder dans sa liste personnalisée
+      if (pinOnConfirm && photoFile) {
+        try {
+          const compact = await compressFileForPinnedSpecies(photoFile);
+          if (compact.dataUrl) {
+            const cat = (selectedSpecies?.category || selectedCategory) as 'water' | 'small' | 'large';
+            const resolvedPinName = isCustomSpecies
+              ? (customSpeciesName?.trim() || `Espèce épinglée #${pinnedCameraList.length + 1}`)
+              : (selectedSpecies?.name || 'Espèce épinglée');
+            const resolvedPinSci = isCustomSpecies
+              ? customScientificName?.trim() || undefined
+              : selectedSpecies?.scientificName;
+            const { next, limitHit } = upsertPinnedEntry(pinnedCameraList, {
+              pinId: activePinnedEntry?.pinId,
+              speciesId: isCustomSpecies ? 'custom' : String(selectedSpecies?.id || 'custom'),
+              name: resolvedPinName,
+              scientificName: resolvedPinSci,
+              category: cat,
+              photoDataUrl: compact.dataUrl,
+              photoMime: compact.mime,
+              photoName: compact.name,
+            });
+            if (limitHit) {
+              toast({
+                title: 'Limite atteinte (12 espèces épinglées)',
+                description: 'Détachez une espèce épinglée avant d\'en ajouter une nouvelle.',
+              });
+            } else {
+              setPinnedCameraList(next);
+              await persistPinnedCameraSpecies(user?.id, next);
+              toast({
+                title: 'Espèce épinglée au carnet',
+                description: `${resolvedPinName} apparaît désormais dans votre liste personnalisée avec sa photo.`,
+              });
+            }
+          }
+        } catch {}
+      }
+
       // Nettoyage et fermeture uniquement de la modale d'espèce pour enchaîner sans quitter la déclaration
       setSelectedSpecies(null);
       setIsCustomSpecies(false);
       setShowCustomName(false);
       setCustomSpeciesName('');
       setCustomScientificName('');
+      setPinOnConfirm(false);
+      setActivePinnedEntry(null);
       setQuantityInput('1');
       setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Mâle' }));
       setPhotoFile(null);
@@ -1758,101 +1807,6 @@ export default function HuntingReports() {
                       </div>
                     ) : (
                       <div className="space-y-3">
-                        {/* Accès rapide : espèces épinglées par le chasseur (1 tap -> quantité et photo) */}
-                        {pinnedSpeciesList.length > 0 && (
-                          <div className="rounded-xl border border-amber-300/90 bg-gradient-to-r from-amber-50/90 via-white to-emerald-50/60 p-2.5 space-y-2">
-                            <div className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-1.5 text-xs font-bold text-amber-950">
-                                <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-500 shrink-0" />
-                                <span>Mes espèces épinglées ({pinnedSpeciesList.length})</span>
-                              </div>
-                              <span className="text-[10px] text-amber-800/80 hidden sm:inline">
-                                Accès direct en 1 clic
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap gap-2">
-                              {pinnedSpeciesList.map((sp) => {
-                                const remaining = remainingBySpeciesId[sp.id] ?? undefined;
-                                const isChassable = (sp as any).chassable !== false;
-                                const isTaxable = (sp as any).taxable !== false;
-                                const disabled =
-                                  !isChassable ||
-                                  (isTaxable && (!paidBySpeciesId[sp.id] || (remaining !== undefined && remaining <= 0)));
-                                return (
-                                  <div
-                                    key={`pin-${sp.id}`}
-                                    role="button"
-                                    tabIndex={0}
-                                    onClick={() => {
-                                      if (disabled) {
-                                        if (!isChassable) {
-                                          toast({ title: "Espèce non chassable", description: "Cette espèce n'est pas autorisée à la chasse.", variant: 'destructive' });
-                                        } else if (isTaxable && !paidBySpeciesId[sp.id]) {
-                                          toast({ title: "Taxe non payée", description: "Vous n'avez pas payé la taxe d'abattage pour cette espèce avec ce permis.", variant: 'destructive' });
-                                        } else if (isTaxable && paidBySpeciesId[sp.id] && remaining !== undefined && remaining <= 0) {
-                                          toast({ title: "Taxes épuisées", description: "Le quota de cette espèce pour ce permis est épuisé.", variant: 'destructive' });
-                                        }
-                                        return;
-                                      }
-                                      handleSpeciesSelect(sp);
-                                    }}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter' || e.key === ' ') {
-                                        e.preventDefault();
-                                        if (!disabled) handleSpeciesSelect(sp);
-                                      }
-                                    }}
-                                    className={`inline-flex items-center gap-2 rounded-full border pl-1.5 pr-2 py-1 text-xs font-semibold transition-all max-w-full select-none ${
-                                      disabled
-                                        ? 'bg-gray-100 border-gray-200 text-gray-500 opacity-65 cursor-not-allowed'
-                                        : 'bg-white border-amber-300 text-amber-950 hover:border-emerald-500 hover:bg-emerald-50/50 shadow-2xs active:scale-95 cursor-pointer'
-                                    }`}
-                                  >
-                                    {sp.image ? (
-                                      <AuthenticatedImage
-                                        src={sp.image}
-                                        alt={sp.name}
-                                        className="w-6 h-6 rounded-full object-cover border border-amber-200 shrink-0 bg-white"
-                                        fallback={
-                                          <span className="w-6 h-6 rounded-full bg-amber-100 flex items-center justify-center text-xs shrink-0">
-                                            {sp.emoji || '🦌'}
-                                          </span>
-                                        }
-                                      />
-                                    ) : (
-                                      <span className="w-6 h-6 rounded-full bg-amber-100 flex items-center justify-center text-xs shrink-0">
-                                        {sp.emoji || '🦌'}
-                                      </span>
-                                    )}
-                                    <span className="truncate max-w-[140px]">{sp.name}</span>
-                                    {isTaxable && paidBySpeciesId[sp.id] && remaining !== undefined && (
-                                      <span
-                                        className={`text-[10px] px-1.5 py-0.5 rounded-full font-bold tabular-nums shrink-0 ${
-                                          remaining > 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-200 text-gray-700'
-                                        }`}
-                                      >
-                                        {remaining}
-                                      </span>
-                                    )}
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        togglePinSpecies(sp);
-                                      }}
-                                      aria-label={`Retirer ${sp.name} des favoris`}
-                                      title="Retirer des favoris"
-                                      className="h-5 w-5 rounded-full flex items-center justify-center text-amber-600 hover:bg-amber-100 hover:text-amber-900 shrink-0"
-                                    >
-                                      <X className="h-3 w-3" />
-                                    </button>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        )}
-
                       <Tabs value={selectedCategory} onValueChange={(v) => setSelectedCategory(v as any)} className="w-full">
                         <TabsList className={`grid w-full bg-amber-200/50 text-xs sm:text-sm ${allowedCategories.length === 1 ? 'grid-cols-1' :
                           allowedCategories.length === 2 ? 'grid-cols-2' :
@@ -1875,6 +1829,8 @@ export default function HuntingReports() {
                                     setHasCaptured(false);
                                     setPhotoFile(null);
                                     setPreviewObjectUrl(null);
+                                    setActivePinnedEntry(null);
+                                    setPinOnConfirm(false);
                                     setQuantityInput('1');
                                     setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Mâle' }));
                                     setSelectedSpecies({ id: 'custom', name: 'Espèce non listée', category: cat as any, emoji: '🦌' });
@@ -1885,6 +1841,45 @@ export default function HuntingReports() {
                                   <div className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center rounded-md mb-1 sm:mb-2 bg-amber-50 text-xl sm:text-2xl md:text-3xl">➕</div>
                                   <CardTitle className="text-xs sm:text-sm font-semibold text-amber-900 break-words">Ajouter une espèce non listée</CardTitle>
                                 </Card>
+
+                                {/* Espèces épinglées personnalisées du chasseur (photo caméra déjà enregistrée -> choix direct + quantité) */}
+                                {pinnedCameraList
+                                  .filter((pin) => pin.category === cat)
+                                  .map((pin) => (
+                                    <Card
+                                      key={pin.pinId}
+                                      className="relative cursor-pointer transition-shadow duration-200 flex flex-col items-center text-center p-1.5 sm:p-2 bg-emerald-50/85 border-emerald-400 ring-1 ring-emerald-300/60 hover:shadow-lg"
+                                      onClick={() => handleSelectPinnedCameraSpecies(pin)}
+                                    >
+                                      <span
+                                        className="absolute top-1.5 left-1.5 z-10 inline-flex items-center gap-0.5 rounded-full bg-emerald-700 text-white px-1.5 py-0.5 text-[9px] font-bold shadow-2xs"
+                                        title="Espèce épinglée avec votre photo caméra"
+                                      >
+                                        <Pin className="h-2.5 w-2.5 shrink-0" />
+                                        <span>Épinglée</span>
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          setUnpinTarget(pin);
+                                        }}
+                                        aria-label={`Détacher ${pin.name}`}
+                                        title="Retirer de ma liste personnalisée"
+                                        className="absolute top-1.5 right-1.5 z-10 h-5 w-5 rounded-full bg-white/90 text-slate-500 hover:text-red-600 hover:bg-red-50 border border-slate-200 flex items-center justify-center"
+                                      >
+                                        <X className="h-3 w-3" />
+                                      </button>
+                                      <img
+                                        src={pin.photoDataUrl}
+                                        alt={pin.name}
+                                        className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 object-cover rounded-md mb-1 sm:mb-2 border border-emerald-300 bg-white"
+                                      />
+                                      <CardTitle className="text-xs sm:text-sm font-semibold text-emerald-950 break-words line-clamp-2">
+                                        {pin.name}
+                                      </CardTitle>
+                                    </Card>
+                                  ))}
 
                                 {availableSpecies
                                   .filter(s => s.category === cat)
@@ -1900,9 +1895,8 @@ export default function HuntingReports() {
                                     const isTaxable = (s as any).taxable !== false;
                                     // Désactiver si: non chassable OU (taxable ET (pas de taxe payée OU taxes épuisées))
                                     const disabled = !isChassable || (isTaxable && (!paidBySpeciesId[s.id] || (remaining !== undefined && remaining <= 0)));
-                                    const isPinned = pinnedSpeciesIds.includes(String(s.id));
                                     return (
-                                      <Card key={s.id} className={`relative cursor-pointer transition-shadow duration-200 flex flex-col items-center text-center p-1.5 sm:p-2 ${disabled ? 'bg-gray-100 border-gray-200 opacity-60' : isPinned ? 'bg-amber-50 border-amber-400 ring-1 ring-amber-300/60 hover:shadow-lg' : 'bg-amber-50 border-amber-200 hover:shadow-lg hover:border-amber-400'}`}
+                                      <Card key={s.id} className={`relative cursor-pointer transition-shadow duration-200 flex flex-col items-center text-center p-1.5 sm:p-2 ${disabled ? 'bg-gray-100 border-gray-200 opacity-60' : 'bg-amber-50 border-amber-200 hover:shadow-lg hover:border-amber-400'}`}
                                         onClick={() => {
                                           if (disabled) {
                                             // Message contextuel: non chassable, taxe non payée ou taxes épuisées
@@ -1915,25 +1909,11 @@ export default function HuntingReports() {
                                             }
                                             return;
                                           }
+                                          setActivePinnedEntry(null);
+                                          setPinOnConfirm(false);
                                           handleSpeciesSelect(s);
                                         }}
                                       >
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            togglePinSpecies(s);
-                                          }}
-                                          aria-label={isPinned ? `Retirer ${s.name} des favoris` : `Épingler ${s.name}`}
-                                          title={isPinned ? 'Retirer des espèces épinglées' : 'Épingler en accès rapide'}
-                                          className={`absolute top-1.5 right-1.5 z-10 h-6 w-6 rounded-full flex items-center justify-center transition-colors ${
-                                            isPinned
-                                              ? 'bg-amber-100/95 text-amber-600 border border-amber-300 shadow-2xs'
-                                              : 'bg-white/85 text-slate-400 hover:text-amber-600 hover:bg-amber-50 border border-slate-200/80'
-                                          }`}
-                                        >
-                                          <Star className={`h-3.5 w-3.5 ${isPinned ? 'fill-amber-400 text-amber-500' : ''}`} />
-                                        </button>
                                         {s.image ? (
                                           <AuthenticatedImage
                                             src={s.image}
@@ -2002,6 +1982,8 @@ export default function HuntingReports() {
             setShowCustomName(false);
             setCustomSpeciesName('');
             setCustomScientificName('');
+            setPinOnConfirm(false);
+            setActivePinnedEntry(null);
             setIsCameraOpen(false);
             setHasCaptured(false);
             setPhotoFile(null);
@@ -2035,7 +2017,11 @@ export default function HuntingReports() {
                 <div className="shrink-0 px-4 pt-3 pb-2.5 border-b border-stone-200/90 bg-gradient-to-r from-emerald-50/80 via-white to-amber-50/50 flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <h2 className="text-base sm:text-lg font-bold text-slate-900 leading-tight truncate">
-                      {isCustomSpecies ? 'Espèce non listée' : selectedSpecies.name}
+                      {activePinnedEntry
+                        ? activePinnedEntry.name
+                        : isCustomSpecies
+                          ? 'Espèce non listée'
+                          : selectedSpecies.name}
                     </h2>
                     {!isCustomSpecies && (selectedSpecies.scientificName || selectedSpecies.habitat) && (
                       <p className="text-xs text-slate-500 mt-0.5 truncate">
@@ -2043,42 +2029,19 @@ export default function HuntingReports() {
                         {selectedSpecies.habitat ? ` · ${selectedSpecies.habitat}` : ''}
                       </p>
                     )}
-                    {isCustomSpecies && (
+                    {activePinnedEntry && (
+                      <p className="text-xs text-emerald-700 font-medium mt-0.5 inline-flex items-center gap-1">
+                        <Pin className="h-3 w-3 shrink-0" />
+                        <span>Espèce épinglée - choisissez la quantité</span>
+                      </p>
+                    )}
+                    {!activePinnedEntry && isCustomSpecies && (
                       <p className="text-xs text-amber-700 font-medium mt-0.5">
                         Photo caméra obligatoire
                       </p>
                     )}
                   </div>
                   <div className="flex items-center gap-1 shrink-0">
-                    {!isCustomSpecies && selectedSpecies && (
-                      <button
-                        type="button"
-                        onClick={() => togglePinSpecies(selectedSpecies)}
-                        aria-label={
-                          pinnedSpeciesIds.includes(String(selectedSpecies.id))
-                            ? 'Retirer des espèces épinglées'
-                            : 'Épingler cette espèce'
-                        }
-                        title={
-                          pinnedSpeciesIds.includes(String(selectedSpecies.id))
-                            ? 'Retirer des espèces épinglées'
-                            : 'Épingler en accès rapide'
-                        }
-                        className={`h-8 w-8 rounded-full flex items-center justify-center transition-colors shrink-0 ${
-                          pinnedSpeciesIds.includes(String(selectedSpecies.id))
-                            ? 'bg-amber-100 text-amber-600'
-                            : 'text-slate-400 hover:bg-amber-50 hover:text-amber-600'
-                        }`}
-                      >
-                        <Star
-                          className={`h-4 w-4 ${
-                            pinnedSpeciesIds.includes(String(selectedSpecies.id))
-                              ? 'fill-amber-400 text-amber-500'
-                              : ''
-                          }`}
-                        />
-                      </button>
-                    )}
                     <button
                       type="button"
                       onClick={closeSpeciesModal}
@@ -2102,8 +2065,17 @@ export default function HuntingReports() {
                           className="block w-full aspect-[4/3] max-h-64 object-cover object-center"
                         />
                         <div className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-full bg-emerald-600 text-white px-2.5 py-1 text-xs font-semibold shadow whitespace-nowrap">
-                          <Check className="h-3.5 w-3.5 shrink-0" />
-                          Capturée
+                          {activePinnedEntry ? (
+                            <>
+                              <Pin className="h-3.5 w-3.5 shrink-0" />
+                              Photo épinglée
+                            </>
+                          ) : (
+                            <>
+                              <Check className="h-3.5 w-3.5 shrink-0" />
+                              Capturée
+                            </>
+                          )}
                         </div>
                         <button
                           type="button"
@@ -2178,6 +2150,31 @@ export default function HuntingReports() {
                       </div>
                     )}
                   </div>
+
+                  {/* Épingler cette photo au carnet (ajout dans la liste d'espèces personnalisée du chasseur) */}
+                  {hasCaptured && capturedDataUrl && !activePinnedEntry && (
+                    <div className="flex items-center justify-between gap-2.5 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50/75">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="h-7 w-7 rounded-lg bg-emerald-100 border border-emerald-300 flex items-center justify-center text-emerald-800 shrink-0">
+                          <Pin className="h-3.5 w-3.5" />
+                        </div>
+                        <div className="min-w-0">
+                          <Label htmlFor="toggle-pin-carnet" className="m-0 text-xs font-semibold text-emerald-950 block cursor-pointer">
+                            Épingler au carnet
+                          </Label>
+                          <p className="text-[10.5px] text-emerald-800/90 leading-tight">
+                            Conserver cette espèce et sa photo dans ma liste personnalisée
+                          </p>
+                        </div>
+                      </div>
+                      <Switch
+                        id="toggle-pin-carnet"
+                        checked={pinOnConfirm}
+                        onCheckedChange={setPinOnConfirm}
+                        className="shrink-0"
+                      />
+                    </div>
+                  )}
 
                   {/* Sexe de l'animal - sélecteur segmenté horizontal */}
                   <div>
@@ -2409,6 +2406,25 @@ export default function HuntingReports() {
           onCapture={handleFullscreenCapture}
           onClose={handleCloseCamera}
         />
+        <AlertDialog open={Boolean(unpinTarget)} onOpenChange={(o) => !o && setUnpinTarget(null)}>
+          <AlertDialogContent className="w-[calc(100%-2rem)] max-w-sm rounded-2xl">
+            <AlertDialogHeader>
+              <AlertDialogTitle className="text-base">Détacher du carnet ?</AlertDialogTitle>
+              <AlertDialogDescription className="text-xs">
+                « {unpinTarget?.name} » sera retirée de votre liste d&apos;espèces personnalisée. Vos déclarations déjà envoyées restent intactes.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter className="flex-row justify-end gap-2">
+              <AlertDialogCancel className="mt-0">Annuler</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={handleConfirmUnpin}
+                className="bg-red-600 hover:bg-red-700 text-white"
+              >
+                Retirer
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </div>
     </div>
   </div>

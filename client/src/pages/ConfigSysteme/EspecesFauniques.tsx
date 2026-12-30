@@ -1,6 +1,7 @@
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -10,8 +11,46 @@ import { useVirtualTableWindow } from '@/hooks/useVirtualTableWindow';
 import { apiRequest } from '@/lib/api';
 import { compressImageFileToDataUrlWebp, isImageUploadFile, readFileAsDataUrl } from '@/lib/imageCompression';
 import { queryClient } from '@/lib/queryClient';
-import { AlertTriangle, Edit, Eye, Image, Loader2, Plus, Trash2 } from 'lucide-react';
+import { AlertTriangle, Check, Edit, Eye, Image, Lightbulb, Loader2, Plus, Sparkles, Trash2 } from 'lucide-react';
 import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
+
+interface SpeciesPhotoAiCandidate {
+  speciesFr: string;
+  scientificName: string;
+  confidencePct: number;
+}
+
+interface SpeciesPhotoAiSuggestion {
+  matchStatus: string;
+  primarySpeciesFr: string | null;
+  primaryScientificName: string | null;
+  confidencePct: number;
+  top3: SpeciesPhotoAiCandidate[];
+  reasoningFr: string | null;
+  invalidCategory?: string | null;
+  invalidLabelFr?: string | null;
+  providerUsed?: string;
+  modelUsed?: string;
+  durationMs?: number;
+}
+
+function deriveSpeciesNameFromFilename(rawFilename: string): string {
+  const withoutExt = String(rawFilename || '').replace(/\.[a-z0-9]{2,5}$/i, '').trim();
+  if (!withoutExt) return '';
+  const cleaned = withoutExt
+    .replace(/[_\-.]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || cleaned.length < 2) return '';
+  // Ignorer les noms génériques d'appareil photo / captures / chiffres purs
+  if (
+    /^(img|dsc|pxl|vid|photo|image|capture|screenshot|whatsapp\s*image|media|scan|file)[\s0-9a-f]*$/i.test(cleaned) ||
+    /^[0-9\s]+$/.test(cleaned)
+  ) {
+    return '';
+  }
+  return cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
+}
 
 interface Species {
   id: number;
@@ -107,6 +146,58 @@ const EspecesFauniques: React.FC = () => {
   const [deleteTarget, setDeleteTarget] = useState<Species | null>(null);
   const [deleteForceRequired, setDeleteForceRequired] = useState(false);
   const [deleteSubmitting, setDeleteSubmitting] = useState(false);
+
+  // Assistant IA photo sur la modale d'ajout / édition (bouton Ampoule éclairée + popup d'application)
+  const [aiSuggestLoading, setAiSuggestLoading] = useState(false);
+  const [aiSuggestTarget, setAiSuggestTarget] = useState<'create' | 'edit'>('create');
+  const [aiSuggestion, setAiSuggestion] = useState<SpeciesPhotoAiSuggestion | null>(null);
+  const [aiSuggestError, setAiSuggestError] = useState<string | null>(null);
+  const [aiSuggestModalOpen, setAiSuggestModalOpen] = useState(false);
+  const [selectedAiIdx, setSelectedAiIdx] = useState<number>(0);
+  const aiSuggestSeqRef = useRef<number>(0);
+  const lastAutoNameRef = useRef<string>('');
+
+  const resetAiPhotoSuggestion = useCallback(() => {
+    aiSuggestSeqRef.current += 1;
+    setAiSuggestLoading(false);
+    setAiSuggestion(null);
+    setAiSuggestError(null);
+    setAiSuggestModalOpen(false);
+    setSelectedAiIdx(0);
+  }, []);
+
+  const runAiSuggestForSpeciesPhoto = useCallback(
+    async (photoDataUrl: string, target: 'create' | 'edit', hintName?: string) => {
+      const seq = ++aiSuggestSeqRef.current;
+      setAiSuggestTarget(target);
+      setAiSuggestLoading(true);
+      setAiSuggestion(null);
+      setAiSuggestError(null);
+      setSelectedAiIdx(0);
+      try {
+        const resp = await apiRequest<{ ok: boolean; suggestion?: SpeciesPhotoAiSuggestion; error?: string }>(
+          'POST',
+          '/api/settings/species/ai-suggest-photo',
+          { photoDataUrl, ...(hintName ? { hintName } : {}) }
+        );
+        if (aiSuggestSeqRef.current !== seq) return;
+        const body = resp.data;
+        if (resp.ok && body?.ok && body.suggestion) {
+          setAiSuggestion(body.suggestion);
+        } else {
+          setAiSuggestError(body?.error || resp.error || "Aucune proposition IA disponible pour cette photo.");
+        }
+      } catch (err: any) {
+        if (aiSuggestSeqRef.current !== seq) return;
+        setAiSuggestError(err?.message || "Le service d'identification IA est momentanément indisponible.");
+      } finally {
+        if (aiSuggestSeqRef.current === seq) {
+          setAiSuggestLoading(false);
+        }
+      }
+    },
+    []
+  );
 
   const [newSpecies, setNewSpecies] = useState<Partial<Species>>({
     groupe: 'petite_chasse',
@@ -489,6 +580,7 @@ const EspecesFauniques: React.FC = () => {
     }
 
     setUploadingPhoto(true);
+    const derivedFromFile = deriveSpeciesNameFromFilename(rawFile.name);
     const applyPhoto = (photoData: string, mime: string, name: string) => {
       if (isEdit) {
         editPhotoActionRef.current = 'replaced';
@@ -501,16 +593,28 @@ const EspecesFauniques: React.FC = () => {
           has_photo: true,
         } : null);
       } else {
-        setNewSpecies(prev => ({
-          ...prev,
-          photo_data: photoData,
-          photo_url: undefined,
-          photo_mime: mime,
-          photo_name: name,
-          has_photo: true,
-        }));
+        setNewSpecies(prev => {
+          const currentNom = String(prev.nom || '').trim();
+          const shouldAutoFillNom =
+            Boolean(derivedFromFile) &&
+            (!currentNom || currentNom === lastAutoNameRef.current);
+          if (shouldAutoFillNom) {
+            lastAutoNameRef.current = derivedFromFile;
+          }
+          return {
+            ...prev,
+            ...(shouldAutoFillNom ? { nom: derivedFromFile } : {}),
+            photo_data: photoData,
+            photo_url: undefined,
+            photo_mime: mime,
+            photo_name: name,
+            has_photo: true,
+          };
+        });
       }
       setUploadingPhoto(false);
+      // Lancer automatiquement l'analyse IA en arrière-plan dès le téléversement
+      void runAiSuggestForSpeciesPhoto(photoData, isEdit ? 'edit' : 'create', derivedFromFile || undefined);
     };
 
     try {
@@ -536,7 +640,7 @@ const EspecesFauniques: React.FC = () => {
         toast({ title: 'Erreur', description: "Impossible de lire le fichier image sélectionné.", variant: 'destructive' });
       }
     }
-  }, [toast]);
+  }, [toast, runAiSuggestForSpeciesPhoto]);
 
   // Prévisualisation rapide et adaptative de photo
   const previewSpeciesPhoto = useCallback(async (sp: Species) => {
@@ -742,7 +846,16 @@ const EspecesFauniques: React.FC = () => {
         </Dialog>
 
         {/* Modal Nouvelle Espèce */}
-        <Dialog open={newSpeciesOpen} onOpenChange={setNewSpeciesOpen}>
+        <Dialog
+          open={newSpeciesOpen}
+          onOpenChange={(open) => {
+            setNewSpeciesOpen(open);
+            if (!open) {
+              resetAiPhotoSuggestion();
+              lastAutoNameRef.current = '';
+            }
+          }}
+        >
           <DialogContent className="w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] sm:max-w-xl max-h-[90dvh] overflow-y-auto rounded-2xl p-4 sm:p-6 gap-0">
             <DialogHeader className="border-b pb-3 text-left pr-8">
               <DialogTitle className="text-base sm:text-lg font-semibold">Ajouter une Nouvelle Espèce</DialogTitle>
@@ -844,10 +957,51 @@ const EspecesFauniques: React.FC = () => {
                     }}
                   />
                   {newSpecies.photo_data && (
-                    <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+                    <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
                       <img src={newSpecies.photo_data} alt="Aperçu" className="w-14 h-14 object-contain rounded-lg border bg-white p-0.5 shrink-0" />
+                      {aiSuggestTarget === 'create' && (aiSuggestLoading || aiSuggestion || aiSuggestError) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!aiSuggestLoading) setAiSuggestModalOpen(true);
+                          }}
+                          disabled={aiSuggestLoading}
+                          title={
+                            aiSuggestLoading
+                              ? 'Analyse IA de la photo en cours...'
+                              : aiSuggestion
+                                ? 'Voir la proposition IA (nom et nom scientifique)'
+                                : aiSuggestError || 'Information IA'
+                          }
+                          className={`inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+                            aiSuggestLoading
+                              ? 'bg-amber-50 border-amber-200 text-amber-700 cursor-wait'
+                              : aiSuggestion?.matchStatus === 'no_animal'
+                                ? 'bg-red-50 border-red-300 text-red-700 hover:bg-red-100'
+                                : aiSuggestion
+                                  ? 'bg-amber-100 border-amber-400 text-amber-800 hover:bg-amber-200 shadow-sm ring-2 ring-amber-300/60'
+                                  : 'bg-slate-100 border-slate-300 text-slate-600 hover:bg-slate-200'
+                          }`}
+                        >
+                          {aiSuggestLoading ? (
+                            <Loader2 className="h-4 w-4 animate-spin text-amber-600 shrink-0" />
+                          ) : (
+                            <Lightbulb
+                              className={`h-4 w-4 shrink-0 ${
+                                aiSuggestion && aiSuggestion.matchStatus !== 'no_animal'
+                                  ? 'fill-amber-400 text-amber-600'
+                                  : ''
+                              }`}
+                            />
+                          )}
+                          {!aiSuggestLoading && aiSuggestion && aiSuggestion.matchStatus !== 'no_animal' && aiSuggestion.confidencePct > 0 && (
+                            <span className="tabular-nums">{aiSuggestion.confidencePct} %</span>
+                          )}
+                        </button>
+                      )}
                       <Button type="button" size="sm" variant="outline" className="shrink-0 h-8 text-xs text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700" onClick={() => {
                         if (newFileInputRef.current) newFileInputRef.current.value = '';
+                        resetAiPhotoSuggestion();
                         setNewSpecies(prev => ({ ...prev, photo_data: undefined, photo_mime: undefined, photo_name: undefined, photo_url: undefined }));
                       }}>
                         Supprimer
@@ -911,7 +1065,13 @@ const EspecesFauniques: React.FC = () => {
         </Dialog>
 
         {/* Modal Édition Espèce */}
-        <Dialog open={editSpeciesOpen} onOpenChange={setEditSpeciesOpen}>
+        <Dialog
+          open={editSpeciesOpen}
+          onOpenChange={(open) => {
+            setEditSpeciesOpen(open);
+            if (!open) resetAiPhotoSuggestion();
+          }}
+        >
           <DialogContent className="w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] sm:max-w-xl max-h-[90dvh] overflow-y-auto rounded-2xl p-4 sm:p-6 gap-0">
             <DialogHeader className="border-b pb-3 text-left pr-8">
               <DialogTitle className="text-base sm:text-lg font-semibold">Modifier l'Espèce</DialogTitle>
@@ -1007,12 +1167,52 @@ const EspecesFauniques: React.FC = () => {
                         <span>Traitement...</span>
                       </div>
                     ) : (selectedSpecies.photo_data || selectedSpecies.photo_url) && (
-                      <div className="flex items-center justify-between sm:justify-end gap-2.5 shrink-0">
+                      <div className="flex items-center justify-between sm:justify-end gap-2 shrink-0">
                         <img
                           src={selectedSpecies.photo_data || selectedSpecies.photo_url}
                           alt="Aperçu"
                           className="w-14 h-14 object-contain rounded-lg border bg-white p-0.5 shrink-0"
                         />
+                        {aiSuggestTarget === 'edit' && (aiSuggestLoading || aiSuggestion || aiSuggestError) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!aiSuggestLoading) setAiSuggestModalOpen(true);
+                            }}
+                            disabled={aiSuggestLoading}
+                            title={
+                              aiSuggestLoading
+                                ? 'Analyse IA de la photo en cours...'
+                                : aiSuggestion
+                                  ? 'Voir la proposition IA (nom et nom scientifique)'
+                                  : aiSuggestError || 'Information IA'
+                            }
+                            className={`inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+                              aiSuggestLoading
+                                ? 'bg-amber-50 border-amber-200 text-amber-700 cursor-wait'
+                                : aiSuggestion?.matchStatus === 'no_animal'
+                                  ? 'bg-red-50 border-red-300 text-red-700 hover:bg-red-100'
+                                  : aiSuggestion
+                                    ? 'bg-amber-100 border-amber-400 text-amber-800 hover:bg-amber-200 shadow-sm ring-2 ring-amber-300/60'
+                                    : 'bg-slate-100 border-slate-300 text-slate-600 hover:bg-slate-200'
+                            }`}
+                          >
+                            {aiSuggestLoading ? (
+                              <Loader2 className="h-4 w-4 animate-spin text-amber-600 shrink-0" />
+                            ) : (
+                              <Lightbulb
+                                className={`h-4 w-4 shrink-0 ${
+                                  aiSuggestion && aiSuggestion.matchStatus !== 'no_animal'
+                                    ? 'fill-amber-400 text-amber-600'
+                                    : ''
+                                }`}
+                              />
+                            )}
+                            {!aiSuggestLoading && aiSuggestion && aiSuggestion.matchStatus !== 'no_animal' && aiSuggestion.confidencePct > 0 && (
+                              <span className="tabular-nums">{aiSuggestion.confidencePct} %</span>
+                            )}
+                          </button>
+                        )}
                         <Button
                           type="button"
                           size="sm"
@@ -1021,6 +1221,7 @@ const EspecesFauniques: React.FC = () => {
                           onClick={() => {
                             editPhotoActionRef.current = 'removed';
                             if (editFileInputRef.current) editFileInputRef.current.value = '';
+                            resetAiPhotoSuggestion();
                             setSelectedSpecies(prev => prev ? ({
                               ...prev,
                               photo_data: undefined,
@@ -1160,6 +1361,169 @@ const EspecesFauniques: React.FC = () => {
                 </div>
               )}
             </div>
+          </DialogContent>
+        </Dialog>
+
+        {/* Popup Assistant IA (Ampoule éclairée) : avis d'identification avec choix libre et bouton Appliquer */}
+        <Dialog open={aiSuggestModalOpen} onOpenChange={setAiSuggestModalOpen}>
+          <DialogContent className="w-[calc(100vw-1.5rem)] max-w-[calc(100vw-1.5rem)] sm:max-w-md max-h-[85dvh] overflow-y-auto rounded-2xl p-4 sm:p-5 gap-3">
+            <DialogHeader className="text-left pr-8 space-y-1">
+              <DialogTitle className="text-base font-semibold flex items-center gap-2">
+                <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-amber-100 border border-amber-300 text-amber-700 shrink-0">
+                  <Lightbulb className="h-4 w-4 fill-amber-400 text-amber-600" />
+                </span>
+                <span>Avis IA sur la photo</span>
+              </DialogTitle>
+              <DialogDescription className="text-xs">
+                Sélectionnez une proposition pour remplir automatiquement le Nom et le Nom scientifique, ou fermez pour conserver votre saisie.
+              </DialogDescription>
+            </DialogHeader>
+
+            {aiSuggestError ? (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+                {aiSuggestError}
+              </div>
+            ) : !aiSuggestion ? (
+              <div className="py-6 text-center text-xs text-slate-500">
+                Aucune analyse IA disponible pour cette photo.
+              </div>
+            ) : aiSuggestion.matchStatus === 'no_animal' ? (
+              <div className="rounded-lg border border-red-200 bg-red-50 p-3 space-y-1.5">
+                <Badge className="bg-red-600 text-white text-[11px]">
+                  {aiSuggestion.invalidLabelFr || 'Photo non conforme'}
+                </Badge>
+                <p className="text-xs text-red-900">
+                  {aiSuggestion.reasoningFr || "L'IA n'a pas reconnu d'animal sauvage exploitable sur cette image."}
+                </p>
+              </div>
+            ) : (() => {
+              const candidates: SpeciesPhotoAiCandidate[] =
+                Array.isArray(aiSuggestion.top3) && aiSuggestion.top3.length > 0
+                  ? aiSuggestion.top3
+                  : aiSuggestion.primarySpeciesFr
+                    ? [
+                        {
+                          speciesFr: aiSuggestion.primarySpeciesFr,
+                          scientificName: aiSuggestion.primaryScientificName || '',
+                          confidencePct: aiSuggestion.confidencePct,
+                        },
+                      ]
+                    : [];
+              const activeCand = candidates[selectedAiIdx] || candidates[0] || null;
+
+              return (
+                <div className="space-y-3">
+                  {candidates.length === 0 ? (
+                    <p className="text-xs text-slate-600">
+                      L&apos;IA n&apos;a pas pu identifier d&apos;espèce avec suffisamment de certitude.
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {candidates.map((cand, idx) => {
+                        const isSelected = idx === selectedAiIdx;
+                        const pct = Math.max(0, Math.min(100, Math.round(Number(cand.confidencePct || 0))));
+                        return (
+                          <button
+                            key={`${cand.speciesFr}-${idx}`}
+                            type="button"
+                            onClick={() => setSelectedAiIdx(idx)}
+                            className={`w-full text-left rounded-xl border p-3 transition-all space-y-1.5 ${
+                              isSelected
+                                ? 'border-emerald-500 bg-emerald-50/75 ring-1 ring-emerald-300'
+                                : 'border-slate-200 bg-white hover:bg-slate-50'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-sm font-semibold text-slate-900 flex items-center gap-1.5">
+                                  {isSelected && <Check className="h-3.5 w-3.5 text-emerald-700 shrink-0" />}
+                                  <span className="truncate">{cand.speciesFr}</span>
+                                </div>
+                                <div className="text-xs italic text-slate-600 truncate">
+                                  {cand.scientificName || 'Nom scientifique non précisé'}
+                                </div>
+                              </div>
+                              <Badge
+                                className={`shrink-0 tabular-nums text-[11px] ${
+                                  pct >= 75
+                                    ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                                    : pct >= 50
+                                      ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                                      : 'bg-slate-100 text-slate-700 border border-slate-300'
+                                }`}
+                              >
+                                {pct} %
+                              </Badge>
+                            </div>
+                            <div className="h-1.5 w-full rounded-full bg-slate-200 overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${
+                                  pct >= 75 ? 'bg-emerald-600' : pct >= 50 ? 'bg-amber-500' : 'bg-slate-400'
+                                }`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {aiSuggestion.reasoningFr && (
+                    <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2 text-[11px] text-slate-700 flex items-start gap-1.5">
+                      <Sparkles className="h-3.5 w-3.5 text-emerald-700 shrink-0 mt-0.5" />
+                      <span>{aiSuggestion.reasoningFr}</span>
+                    </div>
+                  )}
+
+                  <DialogFooter className="pt-2 border-t flex-row justify-end gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setAiSuggestModalOpen(false)}
+                      className="whitespace-nowrap"
+                    >
+                      Fermer
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={!activeCand}
+                      onClick={() => {
+                        if (!activeCand) return;
+                        if (aiSuggestTarget === 'edit') {
+                          setSelectedSpecies((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  nom: activeCand.speciesFr || prev.nom,
+                                  nom_scientifique: activeCand.scientificName || prev.nom_scientifique,
+                                }
+                              : null
+                          );
+                        } else {
+                          lastAutoNameRef.current = activeCand.speciesFr || '';
+                          setNewSpecies((prev) => ({
+                            ...prev,
+                            nom: activeCand.speciesFr || prev.nom,
+                            nom_scientifique: activeCand.scientificName || prev.nom_scientifique,
+                          }));
+                        }
+                        setAiSuggestModalOpen(false);
+                        toast({
+                          title: 'Proposition IA appliquée',
+                          description: `${activeCand.speciesFr}${activeCand.scientificName ? ` (${activeCand.scientificName})` : ''} renseigné. Complétez les autres champs si nécessaire.`,
+                        });
+                      }}
+                      className="bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap"
+                    >
+                      Appliquer
+                    </Button>
+                  </DialogFooter>
+                </div>
+              );
+            })()}
           </DialogContent>
         </Dialog>
       </div>

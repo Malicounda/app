@@ -3,7 +3,9 @@ import { sql } from 'drizzle-orm';
 import { Router } from 'express';
 import multer from 'multer';
 import path from 'path';
+import { z } from 'zod';
 import { db } from '../db.js';
+import { analyzePhotoBufferWithAi } from '../lib/speciesAiService.js';
 import {
   guessMimeFromFilename,
   persistMessageAttachment,
@@ -13,7 +15,7 @@ import { resolveStoredBinary } from '../lib/objectStorage.js';
 import { resolveSpeciesPhotoBinary } from '../lib/speciesPhotoFallback.js';
 import { invalidateProtectedZonesCache } from '../controllers/protectedZones.controller.js';
 import { storage } from '../storage.js';
-import { isAuthenticated } from './middlewares/auth.middleware.js';
+import { isAdmin, isAuthenticated } from './middlewares/auth.middleware.js';
 import {
   DEFAULT_CARNET_DESIGN_CONFIG,
   sanitizeCarnetDesignConfig,
@@ -150,6 +152,62 @@ router.get('/species', isAuthenticated, async (req, res) => {
   } catch (error) {
     console.error('Error fetching species:', error);
     res.status(500).json({ ok: false, error: 'Erreur lors du chargement des espèces' });
+  }
+});
+
+// Assistant IA pour suggérer le nom vernaculaire et le nom scientifique à partir d'une photo d'espèce (Admin / SuperAdmin)
+const speciesPhotoSuggestSchema = z.object({
+  photoDataUrl: z.string().min(20).max(12_000_000),
+  hintName: z.string().max(180).optional(),
+});
+
+router.post('/species/ai-suggest-photo', isAuthenticated, isAdmin, async (req, res) => {
+  try {
+    const parsed = speciesPhotoSuggestSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ ok: false, error: 'Image invalide pour analyse IA.' });
+    }
+    const rawDataUrl = String(parsed.data.photoDataUrl || '').trim();
+    const m = rawDataUrl.match(/^data:(image\/[a-z0-9.+-]+);base64,([\s\S]+)$/i);
+    if (!m) {
+      return res.status(400).json({ ok: false, error: 'Format DataURL image attendu.' });
+    }
+    const imageMime = m[1].toLowerCase();
+    const imageBuffer = Buffer.from(m[2], 'base64');
+    if (!imageBuffer || imageBuffer.length === 0) {
+      return res.status(400).json({ ok: false, error: 'Fichier image vide.' });
+    }
+
+    const analysis = await analyzePhotoBufferWithAi(
+      imageBuffer,
+      imageMime,
+      parsed.data.hintName?.trim() || null,
+      undefined,
+      { skipDuplicateCheck: true }
+    );
+
+    return res.json({
+      ok: true,
+      suggestion: {
+        matchStatus: analysis.matchStatus,
+        primarySpeciesFr: analysis.primarySpeciesFr,
+        primaryScientificName: analysis.primaryScientificName,
+        confidencePct: analysis.confidencePct,
+        top3: analysis.top3,
+        reasoningFr: analysis.reasoningFr,
+        invalidCategory: analysis.invalidCategory,
+        invalidLabelFr: analysis.invalidLabelFr,
+        providerUsed: analysis.providerUsed,
+        modelUsed: analysis.modelUsed,
+        durationMs: analysis.durationMs,
+      },
+    });
+  } catch (error: any) {
+    console.warn('[POST /api/settings/species/ai-suggest-photo]', error?.message || error);
+    return res.status(503).json({
+      ok: false,
+      error: error?.message || "Le service d'identification IA est momentanément indisponible.",
+    });
   }
 });
 

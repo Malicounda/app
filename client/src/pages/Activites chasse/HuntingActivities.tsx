@@ -14,6 +14,14 @@ import { AuthenticatedImage } from '@/components/carnet/AuthenticatedImage';
 import { CarnetHarvestStatusBadge, CarnetSyncBanner } from '@/components/carnet/CarnetSyncBanner';
 import CitesMobileScrollArea from '@/pages/Cites/CitesMobileScrollArea';
 import { apiRequest } from '@/lib/api';
+import { authenticatedFetch } from '@/lib/authenticatedFetch';
+import {
+  compressFileForPinnedSpecies,
+  loadPinnedCameraSpeciesSync,
+  persistPinnedCameraSpecies,
+  upsertPinnedEntry,
+} from '@/lib/pinnedCameraSpecies';
+import { hapticSaveLight } from '@/lib/haptics';
 import {
   assignDenseSequenceNumbers,
   compareCarnetActivitiesDesc,
@@ -21,7 +29,7 @@ import {
 } from '../../../../shared/carnetOfflineHelpers';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { format, isValid, parseISO } from 'date-fns';
-import { Camera, Eye, Feather, FileText, Hourglass, X, ZoomIn } from 'lucide-react';
+import { Camera, Eye, Feather, FileText, Hourglass, Loader2, Pin, X, ZoomIn } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 
@@ -295,6 +303,59 @@ export default function HuntingActivities() {
   };
 
   // Récupérer les activités de chasse unifiées (secours uniquement tant que le snapshot local n'est pas hydraté)
+  const [pinningActivityId, setPinningActivityId] = useState<string | null>(null);
+
+  const handlePinActivityToCarnet = async (activity: HuntingActivity, photoUrl: string) => {
+    const sp = activity.species?.[0];
+    const resolvedName = (sp?.name || 'Espèce épinglée').trim();
+    const rawCat = String(sp?.category || '').toLowerCase();
+    const category: 'water' | 'small' | 'large' =
+      rawCat.includes('water') || rawCat.includes('eau') || rawCat.includes('gibier')
+        ? 'water'
+        : rawCat.includes('large') || rawCat.includes('grande')
+          ? 'large'
+          : 'small';
+    setPinningActivityId(activity.id);
+    try {
+      const resp = await authenticatedFetch(photoUrl);
+      if (!resp.ok) throw new Error('Photo indisponible');
+      const blob = await resp.blob();
+      const file = new File([blob], 'espece-epinglee.webp', { type: blob.type || 'image/webp' });
+      const compact = await compressFileForPinnedSpecies(file);
+      if (!compact.dataUrl) throw new Error('Conversion impossible');
+      const current = loadPinnedCameraSpeciesSync(user?.id);
+      const { next, limitHit } = upsertPinnedEntry(current, {
+        speciesId: 'custom',
+        name: resolvedName,
+        scientificName: sp?.scientificName || undefined,
+        category,
+        photoDataUrl: compact.dataUrl,
+        photoMime: compact.mime,
+        photoName: compact.name,
+      });
+      if (limitHit) {
+        toast({
+          title: 'Limite atteinte (12 espèces épinglées)',
+          description: 'Détachez une espèce épinglée dans le carnet avant d\'en ajouter une nouvelle.',
+        });
+        return;
+      }
+      await persistPinnedCameraSpecies(user?.id, next);
+      void hapticSaveLight();
+      toast({
+        title: 'Espèce épinglée au carnet',
+        description: `${resolvedName} apparaît désormais dans votre liste personnalisée avec sa photo.`,
+      });
+    } catch {
+      toast({
+        title: 'Épinglage impossible',
+        description: 'Impossible de récupérer la photo pour l\'épingler au carnet.',
+        variant: 'destructive',
+      });
+    } finally {
+      setPinningActivityId(null);
+    }
+  };
   const { data: unifiedActivities = [] } = useQuery({
     queryKey: ['/api/hunting-activities', endpointPath, queryId],
     queryFn: async () => {
@@ -1155,20 +1216,35 @@ export default function HuntingActivities() {
                       </span>
                     </button>
                   ) : serverPhotoUrl ? (
-                    <button
-                      type="button"
-                      onClick={() => setZoomPhoto({ src: serverPhotoUrl, alt: `Photo: ${speciesName}` })}
-                      className="relative w-full rounded-xl overflow-hidden border border-stone-200 bg-stone-900 shadow-sm block text-left group"
-                    >
-                      <AuthenticatedImage
-                        src={serverPhotoUrl}
-                        alt={`Photo: ${speciesName}`}
-                        className="w-full max-h-56 object-cover"
-                      />
-                      <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full bg-black/65 text-white text-[11px] font-medium px-2.5 py-1">
-                        <ZoomIn className="w-3.5 h-3.5" /> Agrandir
-                      </span>
-                    </button>
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => setZoomPhoto({ src: serverPhotoUrl, alt: `Photo: ${speciesName}` })}
+                        className="relative w-full rounded-xl overflow-hidden border border-stone-200 bg-stone-900 shadow-sm block text-left group"
+                      >
+                        <AuthenticatedImage
+                          src={serverPhotoUrl}
+                          alt={`Photo: ${speciesName}`}
+                          className="w-full max-h-56 object-cover"
+                        />
+                        <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-full bg-black/65 text-white text-[11px] font-medium px-2.5 py-1">
+                          <ZoomIn className="w-3.5 h-3.5" /> Agrandir
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={pinningActivityId === activity.id}
+                        onClick={() => void handlePinActivityToCarnet(activity, serverPhotoUrl)}
+                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-60 whitespace-nowrap"
+                      >
+                        {pinningActivityId === activity.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                        ) : (
+                          <Pin className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span>Épingler cette espèce et sa photo au carnet</span>
+                      </button>
+                    </div>
                   ) : catalogPhotoUrl ? (
                     <button
                       type="button"
