@@ -2,6 +2,13 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -11,7 +18,7 @@ import { useVirtualTableWindow } from '@/hooks/useVirtualTableWindow';
 import { apiRequest } from '@/lib/api';
 import { compressImageFileToDataUrlWebp, isImageUploadFile, readFileAsDataUrl } from '@/lib/imageCompression';
 import { queryClient } from '@/lib/queryClient';
-import { AlertTriangle, Check, Edit, Eye, Image, Lightbulb, Loader2, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { AlertTriangle, Check, Edit, Eye, Image, Lightbulb, Loader2, MoreVertical, Plus, Sparkles, Trash2 } from 'lucide-react';
 import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 
 interface SpeciesPhotoAiCandidate {
@@ -307,10 +314,10 @@ const EspecesFauniques: React.FC = () => {
               </div>
             )}
           </td>
-          <td className="p-2 sm:p-3 font-medium text-xs sm:text-sm">{sp.nom}</td>
-          <td className="p-2 sm:p-3 text-gray-600 italic text-xs sm:text-sm">{sp.nom_scientifique || '-'}</td>
+          <td className="p-2 sm:p-3 font-medium text-xs sm:text-sm truncate" title={sp.nom}>{sp.nom}</td>
+          <td className="p-2 sm:p-3 text-gray-600 italic text-xs sm:text-sm truncate" title={sp.nom_scientifique || '-'}>{sp.nom_scientifique || '-'}</td>
           <td className="p-2 sm:p-3">
-            <span className={`px-2 py-1 rounded-full text-xs font-medium ${
+            <span className={`inline-block whitespace-nowrap px-2 py-1 rounded-full text-xs font-medium ${
               cat === 'petite_chasse' ? 'bg-green-100 text-green-800' :
               cat === 'grande_chasse' ? 'bg-orange-100 text-orange-800' :
               cat === 'gibier_eau' ? 'bg-blue-100 text-blue-800' :
@@ -321,7 +328,7 @@ const EspecesFauniques: React.FC = () => {
             </span>
           </td>
           <td className="p-2 sm:p-3">
-            <span className={`px-2 py-1 rounded-full text-xs font-medium ${
+            <span className={`inline-block whitespace-nowrap px-2 py-1 rounded-full text-xs font-medium ${
               statut === 'Aucun' ? 'bg-green-100 text-green-800' :
               statut === 'Partiel' ? 'bg-yellow-100 text-yellow-800' :
               'bg-red-100 text-red-800'
@@ -330,56 +337,84 @@ const EspecesFauniques: React.FC = () => {
             </span>
           </td>
           <td className="p-2 sm:p-3 text-center hidden md:table-cell">{sp.quota == null ? '-' : sp.quota}</td>
-          <td className="p-2 sm:p-3 hidden lg:table-cell">{cites}</td>
+          <td className="p-2 sm:p-3 hidden lg:table-cell whitespace-nowrap">{cites}</td>
           <td className="p-2 sm:p-3 hidden sm:table-cell">
-            <span className={`px-2 py-1 rounded-full text-xs font-medium ${isChassable ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
+            <span className={`inline-block whitespace-nowrap px-2 py-1 rounded-full text-xs font-medium ${isChassable ? 'bg-green-100 text-green-800' : 'bg-red-100 text-red-800'}`}>
               {isChassable ? 'Oui' : 'Non'}
             </span>
           </td>
           <td className="p-2 sm:p-3 hidden lg:table-cell">
-            <span className={`px-2 py-1 rounded-full text-xs font-medium ${isTaxable ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}`}>
+            <span className={`inline-block whitespace-nowrap px-2 py-1 rounded-full text-xs font-medium ${isTaxable ? 'bg-green-100 text-green-800' : 'bg-gray-100 text-gray-800'}`}>
               {isTaxable ? 'Taxable' : 'Non taxable'}
             </span>
           </td>
-          <td className="p-2 sm:p-3">
-            <div className="flex gap-2">
-              <Button size="sm" variant="outline" className="h-8 w-8 p-0" onClick={async () => {
-                editPhotoActionRef.current = 'unchanged';
-                if (editFileInputRef.current) editFileInputRef.current.value = '';
-                const cached = photoCacheRef.current[sp.id];
-                const initial = cached ? { ...sp, ...cached } : sp;
-                setSelectedSpecies(initial);
-                setEditSpeciesOpen(true);
-                if ((sp.has_photo || sp.photo_url) && !initial.photo_data && !initial.photo_url) {
-                  setEditPhotoLoading(true);
-                  try {
-                    const photoInfo = await fetchSpeciesPhoto(sp.id);
-                    // Ne jamais écraser si l'utilisateur a déjà supprimé ou remplacé la photo entre-temps
-                    if (photoInfo && editPhotoActionRef.current === 'unchanged') {
-                      setSelectedSpecies(prev => prev && prev.id === sp.id ? { ...prev, ...photoInfo } : prev);
+          <td className="p-2 sm:p-3 text-center">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-8 w-8 p-0 text-slate-600 hover:text-slate-900"
+                  aria-label={`Actions pour ${sp.nom}`}
+                >
+                  <MoreVertical className="h-4 w-4" />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                {(sp.has_photo || sp.photo_data || sp.photo_url) && (
+                  <DropdownMenuItem
+                    onClick={() => {
+                      void previewSpeciesPhoto(sp);
+                    }}
+                    className="cursor-pointer gap-2 text-xs"
+                  >
+                    <Eye className="h-3.5 w-3.5 text-slate-600" />
+                    <span>Voir la photo</span>
+                  </DropdownMenuItem>
+                )}
+                <DropdownMenuItem
+                  onClick={async () => {
+                    editPhotoActionRef.current = 'unchanged';
+                    if (editFileInputRef.current) editFileInputRef.current.value = '';
+                    const cached = photoCacheRef.current[sp.id];
+                    const initial = cached ? { ...sp, ...cached } : sp;
+                    setSelectedSpecies(initial);
+                    setEditSpeciesOpen(true);
+                    if ((sp.has_photo || sp.photo_url) && !initial.photo_data && !initial.photo_url) {
+                      setEditPhotoLoading(true);
+                      try {
+                        const photoInfo = await fetchSpeciesPhoto(sp.id);
+                        // Ne jamais écraser si l'utilisateur a déjà supprimé ou remplacé la photo entre-temps
+                        if (photoInfo && editPhotoActionRef.current === 'unchanged') {
+                          setSelectedSpecies(prev => prev && prev.id === sp.id ? { ...prev, ...photoInfo } : prev);
+                        }
+                      } finally {
+                        setEditPhotoLoading(false);
+                      }
+                    } else {
+                      setEditPhotoLoading(false);
                     }
-                  } finally {
-                    setEditPhotoLoading(false);
-                  }
-                } else {
-                  setEditPhotoLoading(false);
-                }
-              }}>
-                <Edit className="h-4 w-4" />
-              </Button>
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-8 w-8 p-0 text-red-500 hover:bg-red-50"
-                onClick={() => {
-                  setDeleteTarget(sp);
-                  setDeleteForceRequired(false);
-                  setDeleteConfirmOpen(true);
-                }}
-              >
-                <Trash2 className="h-4 w-4" />
-              </Button>
-            </div>
+                  }}
+                  className="cursor-pointer gap-2 text-xs"
+                >
+                  <Edit className="h-3.5 w-3.5 text-emerald-700" />
+                  <span>Modifier</span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  onClick={() => {
+                    setDeleteTarget(sp);
+                    setDeleteForceRequired(false);
+                    setDeleteConfirmOpen(true);
+                  }}
+                  className="cursor-pointer gap-2 text-xs text-red-600 focus:text-red-700 focus:bg-red-50"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Supprimer</span>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </td>
         </tr>
       );
@@ -675,8 +710,8 @@ const EspecesFauniques: React.FC = () => {
   }, [fetchSpeciesPhoto, toast]);
 
   return (
-    <main className="page-frame-container h-full min-h-0 flex flex-col overflow-hidden">
-      <div className="page-frame-inner container mx-auto px-3 sm:px-6 pt-2 pb-2 flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
+    <div className="w-full h-full flex-1 min-h-0 flex flex-col overflow-hidden">
+      <div className="w-full max-w-[1440px] mx-auto px-3 sm:px-6 pt-3 pb-3 flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
         <div className="shrink-0 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
             <span className="inline-flex items-center px-2 py-0.5 rounded font-medium bg-green-100 text-green-800">
@@ -717,8 +752,8 @@ const EspecesFauniques: React.FC = () => {
                     <col className="w-[72px] hidden md:table-column" />
                     <col className="w-[92px] hidden lg:table-column" />
                     <col className="w-[88px] hidden sm:table-column" />
-                    <col className="w-[98px] hidden lg:table-column" />
-                    <col className="w-[92px]" />
+                    <col className="w-[112px] hidden lg:table-column" />
+                    <col className="w-[70px]" />
                   </colgroup>
                   <thead className="bg-gray-100 sticky top-0 z-10 shadow-[0_1px_0_0_rgba(229,231,235,1)]">
                     <tr>
@@ -731,7 +766,7 @@ const EspecesFauniques: React.FC = () => {
                       <th className="p-2 sm:p-3 text-left font-semibold text-gray-700 hidden lg:table-cell truncate">CITES</th>
                       <th className="p-2 sm:p-3 text-left font-semibold text-gray-700 hidden sm:table-cell truncate">Chassable</th>
                       <th className="p-2 sm:p-3 text-left font-semibold text-gray-700 hidden lg:table-cell truncate">Taxable</th>
-                      <th className="p-2 sm:p-3 text-left font-semibold text-gray-700 truncate">Actions</th>
+                      <th className="p-2 sm:p-3 text-center font-semibold text-gray-700 truncate">Actions</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1530,7 +1565,7 @@ const EspecesFauniques: React.FC = () => {
           </DialogContent>
         </Dialog>
       </div>
-    </main>
+    </div>
   );
 };
 

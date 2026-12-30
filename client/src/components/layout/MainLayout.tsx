@@ -494,7 +494,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
             ref={mainScrollRef}
             className={[
               "main-content flex-1 min-h-0 overflow-x-hidden transition-colors duration-200",
-              isChromelessViewportLocked || hideAmodiataireChrome || hidePilotageChrome
+              isChromelessViewportLocked || hideAmodiataireChrome || hidePilotageChrome || location === '/especes-fauniques'
                 ? "overflow-hidden flex flex-col"
                 : "overflow-y-auto",
               hideAmodiataireChrome && !smsChatOpen
@@ -505,7 +505,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                 : chromeless ? "bg-[#f8fafc]" : "bg-[#f4f6f9]",
             ].join(' ')}
             style={{
-              scrollbarGutter: (isChromelessViewportLocked || hideAmodiataireChrome || hidePilotageChrome) ? undefined : 'stable',
+              scrollbarGutter: (isChromelessViewportLocked || hideAmodiataireChrome || hidePilotageChrome || location === '/especes-fauniques') ? undefined : 'stable',
               WebkitOverflowScrolling: 'touch',
               overscrollBehaviorY: 'contain',
               touchAction: 'pan-x pan-y',
@@ -559,6 +559,12 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                 </Suspense>
               </div>
             ) : hidePilotageChrome ? (
+              <div className="w-full h-full flex-1 min-h-0 flex flex-col overflow-hidden">
+                <Suspense fallback={<PageLoader />}>
+                  {children}
+                </Suspense>
+              </div>
+            ) : location === '/especes-fauniques' ? (
               <div className="w-full h-full flex-1 min-h-0 flex flex-col overflow-hidden">
                 <Suspense fallback={<PageLoader />}>
                   {children}
