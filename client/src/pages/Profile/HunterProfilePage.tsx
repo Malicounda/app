@@ -5,11 +5,21 @@ import {
 } from "@/components/auth/PasswordStrengthMeter";
 import { useAuth } from "@/contexts/AuthContext";
 import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import {
   Save, Edit, Check, X, Briefcase, Target, LogOut,
-  UserRound, Calendar, BadgeCheck, Mail, Phone, MapPin, Clock, Eye, EyeOff, Pencil
+  UserRound, Calendar, BadgeCheck, Mail, Phone, MapPin, Clock, Eye, EyeOff, Pencil, Trash2, Users
 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -278,8 +288,11 @@ export default function HunterProfilePage() {
       const safeIsoDate = (raw?: string | null) => {
         if (!raw) return "";
         const parsed = new Date(raw);
-        return Number.isNaN(parsed.getTime()) ? "" : parsed.toISOString().split('T')[0];
+        if (Number.isNaN(parsed.getTime())) return "";
+        const iso = parsed.toISOString().split('T')[0];
+        return iso === "1900-01-01" ? "" : iso;
       };
+      const cleanIdNum = String(hd.idNumber || "").startsWith("TEMP-") ? "" : (hd.idNumber || "");
       setFormData({
         firstName: user.firstName || "",
         lastName: user.lastName || "",
@@ -287,7 +300,7 @@ export default function HunterProfilePage() {
         phone: (hd.phone || user.phone || "") as string,
         address: (hd.address || "") as string,
         dateOfBirth: safeIsoDate(hd.dateOfBirth),
-        idNumber: (hd.idNumber || "") as string,
+        idNumber: cleanIdNum as string,
         nationality: (hd.nationality || hd.pays || "") as string,
         profession: (hd.profession || "") as string,
         // region: hd.region || "",
@@ -313,6 +326,65 @@ export default function HunterProfilePage() {
   const [showPassword, setShowPassword] = useState(false);
   const [unlockUsername, setUnlockUsername] = useState(false);
   const [unlockPassword, setUnlockPassword] = useState(false);
+  const [confirmUnlinkGuideOpen, setConfirmUnlinkGuideOpen] = useState(false);
+
+  // Association active avec un guide de chasse (permet de se dissocier même si Validation directe est activée)
+  const { data: guideAssociation } = useQuery<{
+    associationId: number;
+    guide: { firstName?: string; lastName?: string; phone?: string; region?: string };
+  } | null>({
+    queryKey: ["/api/guide-hunter-associations", hunterId],
+    queryFn: async () => {
+      if (!hunterId) return null;
+      try {
+        return await apiRequest({
+          url: `/api/guide-hunter-associations/hunter/${hunterId}`,
+          method: "GET",
+          silent: true,
+        });
+      } catch {
+        return null;
+      }
+    },
+    enabled: Boolean(hunterId),
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+  });
+
+  const activeGuideAssoc =
+    guideAssociation && typeof guideAssociation === "object" && guideAssociation.guide
+      ? guideAssociation
+      : null;
+  const activeGuideName = activeGuideAssoc
+    ? [activeGuideAssoc.guide?.firstName, activeGuideAssoc.guide?.lastName]
+        .filter(Boolean)
+        .join(" ")
+        .trim() || "Guide de chasse"
+    : "";
+
+  const unlinkGuideMutation = useMutation({
+    mutationFn: (associationId: number) =>
+      apiRequest({
+        url: `/api/guide-hunter-associations/${associationId}`,
+        method: "DELETE",
+      }),
+    onSuccess: () => {
+      toast({
+        title: "Guide retiré",
+        description: "Votre association avec ce guide de chasse a été supprimée.",
+      });
+      setConfirmUnlinkGuideOpen(false);
+      queryClient.invalidateQueries({ queryKey: ["/api/guide-hunter-associations"] });
+      queryClient.invalidateQueries({ queryKey: ["hunter-active-guide"] });
+    },
+    onError: () => {
+      toast({
+        title: "Erreur",
+        description: "Impossible de retirer l'association avec ce guide.",
+        variant: "destructive",
+      });
+    },
+  });
 
   useEffect(() => {
     if (user?.username) {
@@ -933,8 +1005,64 @@ export default function HunterProfilePage() {
               </div>
             </CardContent>
           </Card>
+
+          {activeGuideAssoc && (
+            <Card className="border-blue-200/80 shadow-xs">
+              <CardHeader className="p-4 sm:p-5 pb-3">
+                <CardTitle className="text-base flex items-center gap-2 text-slate-900">
+                  <Users className="h-4 w-4 text-blue-600 shrink-0" />
+                  <span>Guide de chasse associé</span>
+                </CardTitle>
+                <CardDescription className="text-xs">
+                  Vous pouvez retirer cette association à tout moment si vous changez de guide.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="p-4 sm:p-5 pt-0 flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-bold text-slate-900 truncate">{activeGuideName}</p>
+                  {(activeGuideAssoc.guide?.phone || activeGuideAssoc.guide?.region) && (
+                    <p className="text-xs text-slate-500 truncate mt-0.5">
+                      {[activeGuideAssoc.guide?.phone, activeGuideAssoc.guide?.region].filter(Boolean).join(" - ")}
+                    </p>
+                  )}
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={unlinkGuideMutation.isPending}
+                  onClick={() => setConfirmUnlinkGuideOpen(true)}
+                  className="text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700 shrink-0 whitespace-nowrap"
+                >
+                  <Trash2 className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+                  <span>Retirer</span>
+                </Button>
+              </CardContent>
+            </Card>
+          )}
         </div>
       </div>
+
+      <AlertDialog open={confirmUnlinkGuideOpen} onOpenChange={setConfirmUnlinkGuideOpen}>
+        <AlertDialogContent className="w-[calc(100vw-2rem)] max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Retirer le guide associé ?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Êtes-vous sûr de vouloir supprimer votre association avec <strong>{activeGuideName}</strong> ? Ce guide ne pourra plus soumettre de nouvelles déclarations pour votre compte.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Annuler</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => activeGuideAssoc && unlinkGuideMutation.mutate(activeGuideAssoc.associationId)}
+              className="bg-red-600 hover:bg-red-700 text-white"
+            >
+              Retirer
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <div className="mt-8 pt-6 border-t border-gray-100 pb-10 flex flex-col items-center gap-0.5 select-none pointer-events-none">
         <img
           src="/logo-scodi.png"

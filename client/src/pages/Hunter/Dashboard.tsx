@@ -681,12 +681,16 @@ export default function HunterDashboard() {
     staleTime: 5 * 60_000,
   });
 
-  // Vérification de l'association avec un guide + compteur temps réel de déclarations à valider
+  // Vérification de l'association avec un guide + compteur temps réel de déclarations à valider + mode validation directe
   const { data: guideStatus } = useQuery({
     queryKey: ['hunter-active-guide', user?.id],
     enabled: Boolean(user?.id),
     initialData: () =>
-      readOfflineSnapshot<{ hasActiveGuide: boolean; pendingDeclarationsCount?: number }>(
+      readOfflineSnapshot<{
+        hasActiveGuide: boolean;
+        pendingDeclarationsCount?: number;
+        autoApproveImmediate?: boolean;
+      }>(
         user?.id,
         'hunter_active_guide'
       )?.data,
@@ -695,11 +699,13 @@ export default function HunterDashboard() {
       const existing = readOfflineSnapshot<{
         hasActiveGuide: boolean;
         pendingDeclarationsCount?: number;
+        autoApproveImmediate?: boolean;
       }>(user?.id, 'hunter_active_guide')?.data;
       try {
         const response = await apiRequest<{
           hasActiveGuide: boolean;
           pendingDeclarationsCount?: number;
+          autoApproveImmediate?: boolean;
         }>('GET', '/api/hunters/me/active-guide');
         if (
           response &&
@@ -711,6 +717,7 @@ export default function HunterDashboard() {
           const normalized = {
             hasActiveGuide: response.data.hasActiveGuide,
             pendingDeclarationsCount: Math.max(0, Number(response.data.pendingDeclarationsCount ?? 0)),
+            autoApproveImmediate: Boolean(response.data.autoApproveImmediate),
           };
           if (!isNetworkLikelyOffline()) {
             writeOfflineSnapshot(user?.id, 'hunter_active_guide', normalized);
@@ -720,7 +727,7 @@ export default function HunterDashboard() {
       } catch {
         // Fallback sécurisé
       }
-      return existing ?? { hasActiveGuide: false, pendingDeclarationsCount: 0 };
+      return existing ?? { hasActiveGuide: false, pendingDeclarationsCount: 0, autoApproveImmediate: false };
     },
     refetchOnMount: true,
     refetchOnWindowFocus: false,
@@ -1260,9 +1267,15 @@ export default function HunterDashboard() {
                   );
                 })()}
 
-                {/* Déclarations du Guide - Visible uniquement si module actif et associé à un guide */}
-                {isMenuPageVisible('hunting-activities') && !isMenuPageLocked('hunting-activities') && (guideStatus?.hasActiveGuide || (guideStatus?.pendingDeclarationsCount ?? 0) > 0) && (() => {
+                {/* Déclarations du Guide - Masqué lorsque la validation directe est activée (sauf reliquat en attente) */}
+                {(() => {
                   const pendingCount = Math.max(0, Number(guideStatus?.pendingDeclarationsCount ?? 0));
+                  const autoApproveDirect = Boolean(guideStatus?.autoApproveImmediate);
+                  const shouldShowGuideButton =
+                    isMenuPageVisible('hunting-activities') &&
+                    !isMenuPageLocked('hunting-activities') &&
+                    (pendingCount > 0 || (Boolean(guideStatus?.hasActiveGuide) && !autoApproveDirect));
+                  if (!shouldShowGuideButton) return null;
                   return (
                     <motion.button
                       whileTap={{ scale: 0.98 }}

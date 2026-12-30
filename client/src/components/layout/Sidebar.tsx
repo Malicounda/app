@@ -287,8 +287,8 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
     ? hunterPermits.some((permit: any) => permit?.status === 'active')
     : false;
 
-  // Vérifier l'association avec un guide pour les chasseurs
-  const { data: guideAssociation } = useQuery({
+  // Vérifier l'association avec un guide + mode validation directe pour les chasseurs
+  const { data: guideAssociationResp } = useQuery({
     queryKey: [`/api/guide-hunter-associations/hunter/${user?.hunterId}`],
     queryFn: () => apiRequest('GET', `/api/guide-hunter-associations/hunter/${user?.hunterId}`),
     enabled: user?.role === 'hunter' && !!user?.hunterId && isOnline,
@@ -297,7 +297,22 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
     gcTime: 5 * 60_000,
   });
 
-  const hasActiveGuideAssociation = !!guideAssociation;
+  const { data: guideValidationResp } = useQuery({
+    queryKey: ['/api/settings/guide-declaration-validation', 'sidebar'],
+    queryFn: () => apiRequest<{ autoApproveImmediate?: boolean }>('GET', '/api/settings/guide-declaration-validation'),
+    enabled: user?.role === 'hunter' && isOnline,
+    retry: false,
+    staleTime: 60_000,
+    gcTime: 5 * 60_000,
+  });
+
+  const rawGuideAssoc = (guideAssociationResp as any)?.data ?? guideAssociationResp;
+  const hasActiveGuideAssociation = Boolean(
+    rawGuideAssoc && typeof rawGuideAssoc === 'object' && rawGuideAssoc.guide
+  );
+  const guideAutoApproveImmediate = Boolean(
+    ((guideValidationResp as any)?.data ?? guideValidationResp)?.autoApproveImmediate
+  );
   // Déterminer l'onglet courant pour la page unifiée des demandes de permis
   const currentSearch = typeof window !== 'undefined' ? window.location.search : '';
   let currentPermitTab: 'create' | 'list' = 'create';
@@ -1683,7 +1698,7 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
               <span className={labelCls}>Activités de Chasse</span>
             </Link>
 
-            {hasActiveGuideAssociation ? (
+            {!guideAutoApproveImmediate && (hasActiveGuideAssociation ? (
               <Link
                 href="/hunting-declarations"
                 onClick={handleLinkClick}
@@ -1704,7 +1719,7 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
                 </span>
                 <span className={labelCls}>Déclarations Guide</span>
               </div>
-            )}
+            ))}
 
 
             <Link

@@ -165,11 +165,21 @@ router.get('/me/active-guide', isAuthenticated, async (req: Request, res: Respon
     const user = await storage.getUser(currentUserId);
     const hunterId = (user as any)?.hunterId || (user as any)?.hunter_id as number | undefined;
 
+    const { getGuideDeclarationValidationConfig } = await import('../lib/declarationValidationSettings.js');
+
     if (!hunterId) {
-      return res.json({ hasActiveGuide: false, pendingDeclarationsCount: 0 });
+      const validationCfg = await getGuideDeclarationValidationConfig().catch(() => ({
+        autoApproveImmediate: false,
+        autoApproveDelayHours: 24,
+      }));
+      return res.json({
+        hasActiveGuide: false,
+        pendingDeclarationsCount: 0,
+        autoApproveImmediate: Boolean(validationCfg?.autoApproveImmediate),
+      });
     }
 
-    const [associations, pendingCountRows] = await Promise.all([
+    const [associations, pendingCountRows, validationCfg] = await Promise.all([
       db.execute(sql`
         SELECT gha.id
         FROM guide_hunter_associations gha
@@ -183,18 +193,23 @@ router.get('/me/active-guide', isAuthenticated, async (req: Request, res: Respon
           AND guide_id IS NOT NULL
           AND (status IS NULL OR status = 'pending')
       ` as any) as Promise<any[]>,
+      getGuideDeclarationValidationConfig().catch(() => ({
+        autoApproveImmediate: false,
+        autoApproveDelayHours: 24,
+      })),
     ]);
 
     const pendingRow = Array.isArray(pendingCountRows)
       ? pendingCountRows[0]
       : (pendingCountRows as any)?.rows?.[0];
     const pendingDeclarationsCount = Math.max(0, Number(pendingRow?.cnt ?? 0));
+    const autoApproveImmediate = Boolean(validationCfg?.autoApproveImmediate);
 
     if (associations && associations.length > 0) {
-      return res.json({ hasActiveGuide: true, pendingDeclarationsCount });
+      return res.json({ hasActiveGuide: true, pendingDeclarationsCount, autoApproveImmediate });
     }
 
-    return res.json({ hasActiveGuide: false, pendingDeclarationsCount });
+    return res.json({ hasActiveGuide: false, pendingDeclarationsCount, autoApproveImmediate });
   } catch (error) {
     console.error('Erreur lors de la vérification du guide actif:', error);
     return res.status(500).json({ message: 'Erreur serveur' });
