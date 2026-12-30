@@ -1,5 +1,6 @@
 import AccountMenuDropdown from "@/components/layout/AccountMenuDropdown";
 import { useAuth } from "@/contexts/AuthContext";
+import { useNavMenuPolicy } from "@/hooks/useNavMenuPolicy";
 import { useToast } from "@/hooks/use-toast";
 import { useUnreadMessagesCount } from "@/lib/hooks/useUnreadMessages";
 import { useUnreadNotificationsCount } from "@/lib/hooks/useUnreadNotifications";
@@ -8,6 +9,7 @@ import {
   Bell,
   ChevronDown,
   LayoutDashboard,
+  Lock,
   Map as MapIcon,
   MessageSquare,
   RefreshCw,
@@ -24,6 +26,7 @@ interface AmodiataireNavBarProps {
 export default function AmodiataireNavBar({ smsChatOpen = false }: AmodiataireNavBarProps) {
   const [location, setLocation] = useLocation();
   const { user, logout } = useAuth();
+  const { isPathVisible, isPathLocked } = useNavMenuPolicy();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [refreshing, setRefreshing] = useState(false);
@@ -100,7 +103,7 @@ export default function AmodiataireNavBar({ smsChatOpen = false }: AmodiataireNa
       badge: 0,
       match: (loc: string) => loc === "/profile",
     },
-  ];
+  ].filter((item) => isPathVisible(item.path));
 
   return (
     <>
@@ -133,17 +136,21 @@ export default function AmodiataireNavBar({ smsChatOpen = false }: AmodiataireNa
         >
           {navItems.map((item) => {
             const Icon = item.icon;
-            const active = item.match(location);
+            const locked = isPathLocked(item.path);
+            const active = !locked && item.match(location);
             return (
               <button
                 key={item.path}
                 type="button"
-                onClick={() => setLocation(item.path)}
+                disabled={locked}
+                onClick={() => { if (!locked) setLocation(item.path); }}
                 aria-current={active ? "page" : undefined}
                 className={`relative h-full inline-flex items-center gap-2 px-3.5 lg:px-4 text-[13px] whitespace-nowrap transition-all focus-visible:outline-none ${
-                  active
-                    ? "text-amber-300 font-semibold bg-white/15"
-                    : "text-white/90 font-medium hover:text-white hover:bg-white/10"
+                  locked
+                    ? "text-white/50 cursor-not-allowed opacity-65"
+                    : active
+                      ? "text-amber-300 font-semibold bg-white/15"
+                      : "text-white/90 font-medium hover:text-white hover:bg-white/10"
                 }`}
               >
                 <Icon
@@ -152,7 +159,9 @@ export default function AmodiataireNavBar({ smsChatOpen = false }: AmodiataireNa
                   }`}
                 />
                 <span>{item.label}</span>
-                {item.badge > 0 && (
+                {locked ? (
+                  <Lock className="h-3.5 w-3.5 shrink-0 text-amber-200/90" />
+                ) : item.badge > 0 && (
                   <span className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-full bg-red-500 text-white text-[10px] font-bold leading-none shadow-xs">
                     {item.badge > 99 ? "99+" : item.badge}
                   </span>
@@ -227,18 +236,20 @@ export default function AmodiataireNavBar({ smsChatOpen = false }: AmodiataireNa
           className="sm:hidden fixed bottom-0 left-0 right-0 z-[110] bg-white/95 backdrop-blur-md border-t border-slate-200 shadow-[0_-4px_16px_rgba(15,23,42,0.08)]"
           style={{ paddingBottom: "var(--app-safe-bottom, env(safe-area-inset-bottom, 0px))" }}
         >
-          <div className="grid grid-cols-5 h-14">
+          <div className="flex items-center justify-around h-14">
             {navItems.map((item) => {
               const Icon = item.icon;
-              const active = item.match(location);
+              const locked = isPathLocked(item.path);
+              const active = !locked && item.match(location);
               return (
                 <button
                   key={item.path}
                   type="button"
-                  onClick={() => setLocation(item.path)}
+                  disabled={locked}
+                  onClick={() => { if (!locked) setLocation(item.path); }}
                   aria-current={active ? "page" : undefined}
-                  className={`relative flex flex-col items-center justify-center gap-0.5 transition-colors ${
-                    active ? "text-emerald-700" : "text-slate-500"
+                  className={`relative flex-1 flex flex-col items-center justify-center gap-0.5 transition-colors ${
+                    locked ? "text-slate-400 opacity-55 cursor-not-allowed" : active ? "text-emerald-700" : "text-slate-500"
                   }`}
                 >
                   {active && (
@@ -249,7 +260,11 @@ export default function AmodiataireNavBar({ smsChatOpen = false }: AmodiataireNa
                   )}
                   <span className="relative">
                     <Icon className="h-[18px] w-[18px]" />
-                    {item.badge > 0 && (
+                    {locked ? (
+                      <span className="absolute -top-1 -right-2 h-3.5 w-3.5 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center border border-white">
+                        <Lock className="w-2 h-2" />
+                      </span>
+                    ) : item.badge > 0 && (
                       <span className="absolute -top-1.5 -right-2.5 inline-flex items-center justify-center min-w-[15px] h-[15px] px-1 rounded-full bg-red-500 text-white text-[9px] font-bold leading-none">
                         {item.badge > 9 ? "9+" : item.badge}
                       </span>

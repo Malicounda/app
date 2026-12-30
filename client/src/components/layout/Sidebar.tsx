@@ -35,7 +35,7 @@ import { useNavMenuPolicy } from '@/hooks/useNavMenuPolicy';
 import { cn } from '@/lib/utils';
 import { getUserSubType, isUserSuperAdmin } from '@/utils/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { FileText, Activity, Server, Database, Archive, SlidersHorizontal, Globe, MonitorSmartphone, Sparkles, Rocket } from 'lucide-react';
+import { FileText, Activity, Server, Database, Archive, SlidersHorizontal, Globe, Lock, MonitorSmartphone, Sparkles, Rocket } from 'lucide-react';
 import { useAppearanceStore } from '@/stores/useAppearanceStore';
 import { resolvePageIconForPath, usePageIcons } from '@/lib/domainIcons';
 import { Children, cloneElement, isValidElement, type ComponentProps, type ReactElement, useCallback, useEffect, useState } from 'react';
@@ -56,7 +56,7 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
 
   const isSuperAdminNav = isUserSuperAdmin(user);
   const subType = getUserSubType(user);
-  const { disabledSet, hasActiveDomain, isPathAllowed, isMenuPageVisible, isLoading: isNavPolicyLoading } = useNavMenuPolicy();
+  const { disabledSet, lockedSet, hasActiveDomain, isPathVisible, isPathLocked, isMenuPageVisible, isMenuPageLocked, isLoading: isNavPolicyLoading } = useNavMenuPolicy();
   const pageIcons = usePageIcons();
   const canShowCitesSidebarLink =
     !isSuperAdminNav &&
@@ -64,35 +64,55 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
     hasActiveDomain('CITES');
   const openAppearancePanel = useAppearanceStore((s) => s.openPanel);
   const canShowAppearanceButton = isSuperAdminNav || isMenuPageVisible('appearance');
+  const isAppearanceLocked = !isSuperAdminNav && isMenuPageLocked('appearance');
 
-  // Enveloppe légère autour de Wouter Link : masque dynamiquement les pages désactivées par le SuperAdmin
+  // Enveloppe légère autour de Wouter Link : masque les pages désactivées, verrouille (cadenas) les pages verrouillées
   // et applique les icônes de pages personnalisées depuis la page Thème.
   const Link = useCallback(
     (props: ComponentProps<typeof WouterLink>) => {
       const targetHref = typeof props.href === 'string' ? props.href : '';
-      if (!isSuperAdminNav && targetHref && !isPathAllowed(targetHref)) {
+      if (!isSuperAdminNav && targetHref && !isPathVisible(targetHref)) {
         return null;
       }
+      const locked = !isSuperAdminNav && Boolean(targetHref) && isPathLocked(targetHref);
       const CustomIcon = targetHref ? resolvePageIconForPath(targetHref, pageIcons) : null;
-      if (CustomIcon && props.children) {
-        const kids = Children.toArray(props.children).map((child, idx) => {
-          if (idx === 0 && isValidElement(child)) {
-            const innerKids = Children.toArray((child.props as any)?.children);
-            if (innerKids.length === 1) {
-              return cloneElement(child as ReactElement<any>, {}, <CustomIcon className={cn(iconSize, 'text-current')} />);
-            }
-            if (innerKids.length > 1) {
-              const nextInner = [<CustomIcon key="custom-icon" className={cn(iconSize, 'text-current')} />, ...innerKids.slice(1)];
-              return cloneElement(child as ReactElement<any>, {}, nextInner);
-            }
-          }
-          return child;
-        });
-        return <WouterLink {...(props as any)}>{kids}</WouterLink>;
+      const renderedChildren =
+        CustomIcon && props.children
+          ? Children.toArray(props.children).map((child, idx) => {
+              if (idx === 0 && isValidElement(child)) {
+                const innerKids = Children.toArray((child.props as any)?.children);
+                if (innerKids.length === 1) {
+                  return cloneElement(child as ReactElement<any>, {}, <CustomIcon className={cn(iconSize, 'text-current')} />);
+                }
+                if (innerKids.length > 1) {
+                  const nextInner = [<CustomIcon key="custom-icon" className={cn(iconSize, 'text-current')} />, ...innerKids.slice(1)];
+                  return cloneElement(child as ReactElement<any>, {}, nextInner);
+                }
+              }
+              return child;
+            })
+          : props.children;
+
+      if (locked) {
+        const rawCls = (props as any)?.className;
+        return (
+          <div
+            aria-disabled="true"
+            title="Verrouillé"
+            className={cn(
+              typeof rawCls === 'string' ? rawCls : '',
+              'opacity-50 cursor-not-allowed select-none pointer-events-none relative'
+            )}
+          >
+            {renderedChildren}
+            <Lock className="w-3.5 h-3.5 shrink-0 ml-auto opacity-80" />
+          </div>
+        );
       }
-      return <WouterLink {...props} />;
+
+      return <WouterLink {...(props as any)}>{renderedChildren}</WouterLink>;
     },
-    [disabledSet, isSuperAdminNav, isNavPolicyLoading, pageIcons]
+    [disabledSet, lockedSet, isSuperAdminNav, isNavPolicyLoading, pageIcons, isPathVisible, isPathLocked]
   );
 
   // Fermer les sections au changement de page
@@ -1891,21 +1911,26 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
             {canShowAppearanceButton && (
               <button
                 type="button"
+                disabled={isAppearanceLocked}
                 onClick={() => {
+                  if (isAppearanceLocked) return;
                   handleLinkClick();
                   openAppearancePanel();
                 }}
-                title="Apparence et affichage"
+                title={isAppearanceLocked ? "Verrouillé" : "Apparence et affichage"}
                 className={cn(
                   "w-full flex items-center rounded-lg transition-colors whitespace-nowrap",
                   collapsed ? "justify-center px-2 py-2" : "gap-3 px-3 py-2 text-sm font-medium",
-                  isSuperAdminNav
-                    ? "text-slate-300 hover:bg-teal-900/30 hover:text-teal-300"
-                    : "text-gray-700 hover:bg-gray-100 hover:text-gray-900"
+                  isAppearanceLocked
+                    ? "opacity-50 cursor-not-allowed text-gray-500"
+                    : isSuperAdminNav
+                      ? "text-slate-300 hover:bg-teal-900/30 hover:text-teal-300"
+                      : "text-gray-700 hover:bg-gray-100 hover:text-gray-900"
                 )}
               >
                 <SlidersHorizontal className="h-5 w-5 shrink-0 text-emerald-600" />
                 {!collapsed && <span className="truncate">Apparence</span>}
+                {!collapsed && isAppearanceLocked && <Lock className="w-3.5 h-3.5 shrink-0 ml-auto opacity-80" />}
               </button>
             )}
             {isSuperAdminNav && (

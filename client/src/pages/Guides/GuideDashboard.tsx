@@ -69,22 +69,22 @@ export default function GuideDashboard() {
   const [activeTab, setActiveTab] = useState<'home' | 'hunters' | 'declarations'>('home');
   const [showAssociateModal, setShowAssociateModal] = useState(false);
   const [location, setLocation] = useLocation();
-  const { isMenuPageVisible } = useNavMenuPolicy();
+  const { isMenuPageVisible, isMenuPageLocked } = useNavMenuPolicy();
 
   useEffect(() => {
     document.title = "Espace Guide de Chasse | SCoDiPP - Systeme de Control";
   }, []);
 
-  // Sync activeTab with URL path (en respectant les verrous dynamiques SuperAdmin)
+  // Sync activeTab with URL path (en respectant visibilité et verrouillage SuperAdmin)
   useEffect(() => {
-    if (location === '/guide/hunters' && isMenuPageVisible('hunters')) {
+    if (location === '/guide/hunters' && isMenuPageVisible('hunters') && !isMenuPageLocked('hunters')) {
       setActiveTab('hunters');
-    } else if (location === '/guide/declarations' && isMenuPageVisible('guide-declarations')) {
+    } else if (location === '/guide/declarations' && isMenuPageVisible('guide-declarations') && !isMenuPageLocked('guide-declarations')) {
       setActiveTab('declarations');
     } else {
       setActiveTab('home');
     }
-  }, [location, isMenuPageVisible]);
+  }, [location, isMenuPageVisible, isMenuPageLocked]);
 
   // Données réelles: guide connecté puis ses chasseurs associés (snapshot instantané + cache persistant sans rechargement au changement d'onglet)
   const isHuntingGuide = user?.role === "hunting-guide";
@@ -282,18 +282,24 @@ export default function GuideDashboard() {
             <div className="relative z-10 mx-auto w-full max-w-md pt-0.5">
               <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 sm:gap-x-6 sm:gap-y-5">
                 {(() => {
-                  const canAssociate = isMenuPageVisible('associate-hunters');
-                  const canReports = isMenuPageVisible('hunting-activities');
-                  const canHunters = isMenuPageVisible('hunters');
-                  const canDeclarations = isMenuPageVisible('guide-declarations');
+                  const showAssociate = isMenuPageVisible('associate-hunters');
+                  const lockAssociate = isMenuPageLocked('associate-hunters');
+                  const showReports = isMenuPageVisible('hunting-activities');
+                  const lockReports = isMenuPageLocked('hunting-activities');
+                  const showHunters = isMenuPageVisible('hunters');
+                  const lockHunters = isMenuPageLocked('hunters');
+                  const showDeclarations = isMenuPageVisible('guide-declarations');
+                  const lockDeclarations = isMenuPageLocked('guide-declarations');
                   return (
                     <>
                 {/* Associer un chasseur */}
+                {showAssociate && (
                 <motion.button
-                  whileTap={canAssociate ? { scale: 0.95 } : {}}
-                  onClick={() => { if (canAssociate) setShowAssociateModal(true); }}
+                  whileTap={!lockAssociate ? { scale: 0.95 } : {}}
+                  disabled={lockAssociate}
+                  onClick={() => { if (!lockAssociate) setShowAssociateModal(true); }}
                   className={`group relative flex flex-col items-center justify-center gap-1.5 sm:gap-2 rounded-2xl bg-transparent p-1.5 sm:p-2 text-center transition-transform ${
-                    canAssociate ? 'hover:scale-[1.03] active:scale-95 cursor-pointer' : 'opacity-65 cursor-not-allowed grayscale'
+                    !lockAssociate ? 'hover:scale-[1.03] active:scale-95 cursor-pointer' : 'opacity-65 cursor-not-allowed grayscale'
                   }`}
                 >
                   <div className="relative h-[72px] w-[72px] sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
@@ -305,7 +311,7 @@ export default function GuideDashboard() {
                       decoding="async"
                       className="h-[72px] w-[72px] sm:h-24 sm:w-24 object-contain select-none pointer-events-none drop-shadow-sm"
                     />
-                    {!canAssociate && (
+                    {lockAssociate && (
                       <span className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-slate-200 text-slate-700 border-2 border-slate-50 flex items-center justify-center shadow-xs" title="Verrouillé">
                         <Lock className="h-3 w-3" />
                       </span>
@@ -316,13 +322,16 @@ export default function GuideDashboard() {
                     <span className="block text-[11px] font-medium text-slate-500 mt-0.5">un chasseur</span>
                   </div>
                 </motion.button>
+                )}
 
                 {/* Prélèvement */}
+                {showReports && (
                 <motion.button
-                  whileTap={canReports ? { scale: 0.95 } : {}}
-                  onClick={() => { if (canReports) setLocation('/hunting-activities'); }}
+                  whileTap={!lockReports ? { scale: 0.95 } : {}}
+                  disabled={lockReports}
+                  onClick={() => { if (!lockReports) setLocation('/hunting-activities'); }}
                   className={`group relative flex flex-col items-center justify-center gap-1.5 sm:gap-2 rounded-2xl bg-transparent p-1.5 sm:p-2 text-center transition-transform ${
-                    canReports ? 'hover:scale-[1.03] active:scale-95 cursor-pointer' : 'opacity-65 cursor-not-allowed grayscale'
+                    !lockReports ? 'hover:scale-[1.03] active:scale-95 cursor-pointer' : 'opacity-65 cursor-not-allowed grayscale'
                   }`}
                 >
                   <div className="relative h-[72px] w-[72px] sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
@@ -334,7 +343,7 @@ export default function GuideDashboard() {
                       decoding="async"
                       className="h-[72px] w-[72px] sm:h-24 sm:w-24 object-contain select-none pointer-events-none drop-shadow-sm"
                     />
-                    {!canReports && (
+                    {lockReports && (
                       <span className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-slate-200 text-slate-700 border-2 border-slate-50 flex items-center justify-center shadow-xs" title="Verrouillé">
                         <Lock className="h-3 w-3" />
                       </span>
@@ -344,16 +353,19 @@ export default function GuideDashboard() {
                     <span className="block text-[13px] sm:text-sm font-bold text-slate-800 leading-tight">Prélèvement</span>
                   </div>
                 </motion.button>
+                )}
 
                 {/* Mes chasseurs */}
+                {showHunters && (
                 <motion.button
-                  whileTap={canHunters ? { scale: 0.95 } : {}}
+                  whileTap={!lockHunters ? { scale: 0.95 } : {}}
+                  disabled={lockHunters}
                   onClick={() => {
-                    if (!canHunters) return;
-                    setLocation(canAssociate ? '/guides/associate-hunters' : '/guide/hunters');
+                    if (lockHunters) return;
+                    setLocation(showAssociate && !lockAssociate ? '/guides/associate-hunters' : '/guide/hunters');
                   }}
                   className={`group relative flex flex-col items-center justify-center gap-1.5 sm:gap-2 rounded-2xl bg-transparent p-1.5 sm:p-2 text-center transition-transform ${
-                    canHunters ? 'hover:scale-[1.03] active:scale-95 cursor-pointer' : 'opacity-65 cursor-not-allowed grayscale'
+                    !lockHunters ? 'hover:scale-[1.03] active:scale-95 cursor-pointer' : 'opacity-65 cursor-not-allowed grayscale'
                   }`}
                 >
                   <div className="relative h-[72px] w-[72px] sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
@@ -365,7 +377,7 @@ export default function GuideDashboard() {
                       decoding="async"
                       className="h-[72px] w-[72px] sm:h-24 sm:w-24 object-contain select-none pointer-events-none drop-shadow-sm"
                     />
-                    {!canHunters && (
+                    {lockHunters && (
                       <span className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-slate-200 text-slate-700 border-2 border-slate-50 flex items-center justify-center shadow-xs" title="Verrouillé">
                         <Lock className="h-3 w-3" />
                       </span>
@@ -376,17 +388,20 @@ export default function GuideDashboard() {
                     <span className="block text-[11px] font-medium text-slate-500 mt-0.5">{associatedHunters.length} associé{associatedHunters.length !== 1 ? 's' : ''}</span>
                   </div>
                 </motion.button>
+                )}
 
                 {/* Déclarations taxes */}
+                {showDeclarations && (
                 <motion.button
-                  whileTap={canDeclarations ? { scale: 0.95 } : {}}
+                  whileTap={!lockDeclarations ? { scale: 0.95 } : {}}
+                  disabled={lockDeclarations}
                   onClick={() => {
-                    if (!canDeclarations) return;
+                    if (lockDeclarations) return;
                     setActiveTab('declarations');
                     setLocation('/guide/declarations');
                   }}
                   className={`group relative flex flex-col items-center justify-center gap-1.5 sm:gap-2 rounded-2xl bg-transparent p-1.5 sm:p-2 text-center transition-transform ${
-                    canDeclarations ? 'hover:scale-[1.03] active:scale-95 cursor-pointer' : 'opacity-65 cursor-not-allowed grayscale'
+                    !lockDeclarations ? 'hover:scale-[1.03] active:scale-95 cursor-pointer' : 'opacity-65 cursor-not-allowed grayscale'
                   }`}
                 >
                   <div className="relative h-[72px] sm:h-24 flex items-center justify-center shrink-0">
@@ -398,7 +413,7 @@ export default function GuideDashboard() {
                       decoding="async"
                       className="h-[64px] sm:h-[84px] w-auto max-w-[152px] sm:max-w-[192px] object-contain rounded-xl select-none pointer-events-none drop-shadow-sm"
                     />
-                    {!canDeclarations && (
+                    {lockDeclarations && (
                       <span className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-slate-200 text-slate-700 border-2 border-slate-50 flex items-center justify-center shadow-xs" title="Verrouillé">
                         <Lock className="h-3 w-3" />
                       </span>
@@ -409,6 +424,7 @@ export default function GuideDashboard() {
                     <span className="block text-[11px] font-medium text-slate-500 mt-0.5">taxes</span>
                   </div>
                 </motion.button>
+                )}
                     </>
                   );
                 })()}
@@ -548,22 +564,24 @@ export default function GuideDashboard() {
                     </p>
                   </div>
                 </div>
+                {isMenuPageVisible('apk-declare-plus') && (
                 <Button
                   type="button"
                   size="sm"
-                  disabled={!isMenuPageVisible('apk-declare-plus')}
+                  disabled={isMenuPageLocked('apk-declare-plus')}
                   onClick={() => {
-                    if (isMenuPageVisible('apk-declare-plus')) setLocation('/hunting-reports?new=true');
+                    if (!isMenuPageLocked('apk-declare-plus')) setLocation('/hunting-reports?new=true');
                   }}
                   className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl h-9 px-3 text-xs font-semibold shrink-0 disabled:bg-slate-400"
                 >
-                  {isMenuPageVisible('apk-declare-plus') ? (
+                  {!isMenuPageLocked('apk-declare-plus') ? (
                     <Plus className="w-3.5 h-3.5 mr-1" />
                   ) : (
                     <Lock className="w-3.5 h-3.5 mr-1" />
                   )}
                   Déclarer
                 </Button>
+                )}
               </div>
 
               {/* Cartes de synthèse sobres et naturelles (Taxes & Quotas ; montant affiché individuellement par abattage) */}

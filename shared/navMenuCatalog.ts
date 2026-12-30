@@ -292,6 +292,7 @@ export interface NavMenuRuleRecord {
   targetUserId: number | null;
   pageKey: string;
   isEnabled: boolean;
+  isLocked?: boolean;
   updatedAt?: string;
 }
 
@@ -319,6 +320,41 @@ export function resolveUserNavRoleKey(user?: {
 }
 
 /**
+ * Résout l'état complet (visibilité + verrouillage cadenas) d'une page de menu pour un utilisateur donné.
+ * Priorité : règle spécifique `USER` > règle globale `ROLE` > `{ enabled: true, locked: false }` par défaut.
+ */
+export function resolveEffectiveNavPageState(
+  rules: NavMenuRuleRecord[],
+  roleKey: string,
+  userId: number | null | undefined,
+  pageKey: string,
+): { enabled: boolean; locked: boolean; source: 'user' | 'role' | 'default' } {
+  if (userId) {
+    const userRule = rules.find(
+      (r) => r.targetType === 'USER' && Number(r.targetUserId) === Number(userId) && r.pageKey === pageKey,
+    );
+    if (userRule) {
+      return {
+        enabled: userRule.isEnabled !== false,
+        locked: Boolean(userRule.isLocked),
+        source: 'user',
+      };
+    }
+  }
+  const roleRule = rules.find(
+    (r) => r.targetType === 'ROLE' && String(r.targetRole || '').toLowerCase() === String(roleKey || '').toLowerCase() && r.pageKey === pageKey,
+  );
+  if (roleRule) {
+    return {
+      enabled: roleRule.isEnabled !== false,
+      locked: Boolean(roleRule.isLocked),
+      source: 'role',
+    };
+  }
+  return { enabled: true, locked: false, source: 'default' };
+}
+
+/**
  * Résout si une page de menu est active pour un utilisateur donné.
  * Priorité : règle spécifique `USER` > règle globale `ROLE` > `true` par défaut.
  */
@@ -328,21 +364,8 @@ export function resolveEffectiveNavPageEnabled(
   userId: number | null | undefined,
   pageKey: string,
 ): { enabled: boolean; source: 'user' | 'role' | 'default' } {
-  if (userId) {
-    const userRule = rules.find(
-      (r) => r.targetType === 'USER' && Number(r.targetUserId) === Number(userId) && r.pageKey === pageKey,
-    );
-    if (userRule) {
-      return { enabled: userRule.isEnabled !== false, source: 'user' };
-    }
-  }
-  const roleRule = rules.find(
-    (r) => r.targetType === 'ROLE' && String(r.targetRole || '').toLowerCase() === String(roleKey || '').toLowerCase() && r.pageKey === pageKey,
-  );
-  if (roleRule) {
-    return { enabled: roleRule.isEnabled !== false, source: 'role' };
-  }
-  return { enabled: true, source: 'default' };
+  const st = resolveEffectiveNavPageState(rules, roleKey, userId, pageKey);
+  return { enabled: st.enabled, source: st.source };
 }
 
 /** Trouve la clé de page canonique associée à un chemin d'URL (correspondance la plus spécifique / plus longue). */

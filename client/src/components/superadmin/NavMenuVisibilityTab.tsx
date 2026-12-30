@@ -13,11 +13,11 @@ import {
   NAV_ROLE_OPTIONS,
   type NavMenuRuleRecord,
   type NavRoleKey,
-  resolveEffectiveNavPageEnabled,
+  resolveEffectiveNavPageState,
   resolveUserNavRoleKey,
 } from "@shared/navMenuCatalog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { LayoutGrid, RotateCcw, Search, UserCheck, Users } from "lucide-react";
+import { LayoutGrid, Lock, RotateCcw, Search, Unlock, UserCheck, Users } from "lucide-react";
 import { useMemo, useState } from "react";
 
 export type NavMenuTargetUser = {
@@ -82,7 +82,8 @@ export default function NavMenuVisibilityTab({ users }: NavMenuVisibilityTabProp
       targetRole?: string | null;
       targetUserId?: number | null;
       pageKey: string;
-      isEnabled: boolean;
+      isEnabled?: boolean;
+      isLocked?: boolean;
     }) =>
       apiRequest<NavMenuRuleRecord>({
         url: "/api/domaines/nav-menu/rules",
@@ -148,7 +149,7 @@ export default function NavMenuVisibilityTab({ users }: NavMenuVisibilityTabProp
               Menus et Visibilité des pages
             </CardTitle>
             <CardDescription className="mt-1">
-              Activez ou masquez les pages du volet de navigation par profil (rôle) ou de manière individuelle pour un compte précis. Les pages désactivées disparaissent du menu et leur accès direct est bloqué.
+              Activez, masquez ou verrouillez (cadenas) les pages et boutons par profil (rôle) ou pour un compte précis sur Web, Desktop et APK. Une page masquée disparaît du menu ; une page verrouillée reste visible avec un cadenas et son accès est bloqué.
             </CardDescription>
           </div>
 
@@ -274,14 +275,15 @@ export default function NavMenuVisibilityTab({ users }: NavMenuVisibilityTabProp
               <TableHeader>
                 <TableRow>
                   <TableHead>Page / Élément du menu</TableHead>
-                  <TableHead className="w-[140px]">Catégorie</TableHead>
-                  <TableHead className="w-[170px]">Origine</TableHead>
-                  <TableHead className="w-[180px] text-right">Visibilité</TableHead>
+                  <TableHead className="w-[130px]">Catégorie</TableHead>
+                  <TableHead className="w-[155px]">Origine</TableHead>
+                  <TableHead className="w-[165px] text-right">Visibilité</TableHead>
+                  <TableHead className="w-[175px] text-right">Verrouillage</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {visibleCatalogItems.map((item) => {
-                  const eff = resolveEffectiveNavPageEnabled(
+                  const eff = resolveEffectiveNavPageState(
                     rules,
                     activeRoleForDisplay,
                     mode === "USER" ? selectedUser?.id : null,
@@ -290,6 +292,7 @@ export default function NavMenuVisibilityTab({ users }: NavMenuVisibilityTabProp
                   const isLockedHome =
                     item.key === "dashboard" &&
                     (activeRoleForDisplay === "hunter" || activeRoleForDisplay === "hunting-guide");
+                  const isLockDisabled = upsertRuleMutation.isPending || isLockedHome || !eff.enabled;
                   return (
                     <TableRow key={item.key}>
                       <TableCell className="font-medium text-slate-900">
@@ -324,14 +327,14 @@ export default function NavMenuVisibilityTab({ users }: NavMenuVisibilityTabProp
                         )}
                       </TableCell>
                       <TableCell>
-                        <div className="flex items-center justify-end gap-2.5">
+                        <div className="flex items-center justify-end gap-2">
                           <Badge
                             variant={eff.enabled ? "secondary" : "outline"}
-                            className={
+                            className={`whitespace-nowrap ${
                               eff.enabled
                                 ? "bg-emerald-50 text-emerald-700 border-emerald-200"
                                 : "bg-slate-100 text-slate-600 border-slate-200"
-                            }
+                            }`}
                           >
                             {eff.enabled ? "Affichée" : "Masquée"}
                           </Badge>
@@ -346,6 +349,48 @@ export default function NavMenuVisibilityTab({ users }: NavMenuVisibilityTabProp
                                 targetUserId: mode === "USER" ? selectedUser?.id ?? null : null,
                                 pageKey: item.key,
                                 isEnabled: checked,
+                                isLocked: checked ? eff.locked : false,
+                              });
+                            }}
+                          />
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center justify-end gap-2">
+                          <Badge
+                            variant="outline"
+                            className={`whitespace-nowrap inline-flex items-center gap-1 ${
+                              !eff.enabled
+                                ? "bg-slate-50 text-slate-400 border-slate-200"
+                                : eff.locked
+                                  ? "bg-amber-50 text-amber-800 border-amber-300"
+                                  : "bg-white text-slate-600 border-slate-200"
+                            }`}
+                          >
+                            {eff.locked && eff.enabled ? (
+                              <>
+                                <Lock className="h-3 w-3 shrink-0" />
+                                <span>Verrouillée</span>
+                              </>
+                            ) : (
+                              <>
+                                <Unlock className="h-3 w-3 shrink-0 text-slate-400" />
+                                <span>Ouverte</span>
+                              </>
+                            )}
+                          </Badge>
+                          <Switch
+                            checked={isLockedHome || !eff.enabled ? false : eff.locked}
+                            disabled={isLockDisabled}
+                            onCheckedChange={(checked) => {
+                              if (isLockDisabled) return;
+                              upsertRuleMutation.mutate({
+                                targetType: mode,
+                                targetRole: mode === "ROLE" ? selectedRole : null,
+                                targetUserId: mode === "USER" ? selectedUser?.id ?? null : null,
+                                pageKey: item.key,
+                                isEnabled: eff.enabled,
+                                isLocked: checked,
                               });
                             }}
                           />

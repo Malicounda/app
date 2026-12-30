@@ -3,15 +3,17 @@ import {
   type NavMenuRuleRecord,
   parseDeviceSummary,
   resolveEffectiveNavPageEnabled,
+  resolveEffectiveNavPageState,
   resolveUserNavRoleKey,
 } from '../../shared/navMenuCatalog.js';
 
 describe('Navigation Menu Visibility Catalog & Device Parser', () => {
-  test('1. Priorité des règles : surcharge USER > règle ROLE > défaut actif (true)', () => {
+  test('1. Priorité des règles : surcharge USER > règle ROLE > défaut actif (true) et verrouillage (false)', () => {
     const rules: NavMenuRuleRecord[] = [
-      { id: 1, targetType: 'ROLE', targetRole: 'agent', targetUserId: null, pageKey: 'taxes', isEnabled: false },
-      { id: 2, targetType: 'USER', targetRole: null, targetUserId: 42, pageKey: 'taxes', isEnabled: true },
-      { id: 3, targetType: 'USER', targetRole: null, targetUserId: 42, pageKey: 'map', isEnabled: false },
+      { id: 1, targetType: 'ROLE', targetRole: 'agent', targetUserId: null, pageKey: 'taxes', isEnabled: false, isLocked: false },
+      { id: 2, targetType: 'USER', targetRole: null, targetUserId: 42, pageKey: 'taxes', isEnabled: true, isLocked: true },
+      { id: 3, targetType: 'USER', targetRole: null, targetUserId: 42, pageKey: 'map', isEnabled: false, isLocked: false },
+      { id: 4, targetType: 'ROLE', targetRole: 'hunter', targetUserId: null, pageKey: 'apk-declare-plus', isEnabled: true, isLocked: true },
     ];
 
     // Agent standard (userId 10) hérite du rôle -> taxes désactivé, map actif par défaut
@@ -24,10 +26,16 @@ describe('Navigation Menu Visibility Catalog & Device Parser', () => {
       source: 'default',
     });
 
-    // Agent spécifique (userId 42) : surcharge individuelle prioritaire sur le rôle
-    expect(resolveEffectiveNavPageEnabled(rules, 'agent', 42, 'taxes')).toEqual({
+    // Agent spécifique (userId 42) : surcharge individuelle prioritaire sur le rôle (visible + verrouillé)
+    expect(resolveEffectiveNavPageState(rules, 'agent', 42, 'taxes')).toEqual({
       enabled: true,
+      locked: true,
       source: 'user',
+    });
+    expect(resolveEffectiveNavPageState(rules, 'hunter', 77, 'apk-declare-plus')).toEqual({
+      enabled: true,
+      locked: true,
+      source: 'role',
     });
     expect(resolveEffectiveNavPageEnabled(rules, 'agent', 42, 'map')).toEqual({
       enabled: false,

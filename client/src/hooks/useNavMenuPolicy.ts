@@ -9,6 +9,7 @@ export const NAV_MENU_POLICY_ME_QUERY_KEY = ["/api/domaines/nav-menu/me"] as con
 
 type NavMenuPolicyMeResponse = {
   disabledKeys: string[];
+  lockedKeys?: string[];
   roleKey: string;
   activeDomains?: string[];
 };
@@ -20,6 +21,9 @@ export function useNavMenuPolicy() {
   // Règles déjà embarquées dans /api/auth/login et /api/auth/me -> zéro flash au premier rendu !
   const embeddedKeys = Array.isArray((user as any)?.disabledNavKeys)
     ? ((user as any).disabledNavKeys as string[])
+    : undefined;
+  const embeddedLockedKeys = Array.isArray((user as any)?.lockedNavKeys)
+    ? ((user as any).lockedNavKeys as string[])
     : undefined;
 
   const { data, isLoading, isFetched } = useQuery<NavMenuPolicyMeResponse>({
@@ -33,7 +37,7 @@ export function useNavMenuPolicy() {
     enabled: Boolean(isAuthenticated && user && !isSA),
     initialData:
       embeddedKeys !== undefined
-        ? { disabledKeys: embeddedKeys, roleKey: "" }
+        ? { disabledKeys: embeddedKeys, lockedKeys: embeddedLockedKeys ?? [], roleKey: "" }
         : undefined,
     initialDataUpdatedAt: embeddedKeys !== undefined ? Date.now() - 10_000 : undefined,
     staleTime: 15_000,
@@ -55,10 +59,42 @@ export function useNavMenuPolicy() {
     [data?.disabledKeys, embeddedKeys]
   );
 
+  const lockedSet = useMemo(
+    () =>
+      new Set(
+        Array.isArray(data?.lockedKeys)
+          ? data.lockedKeys
+          : embeddedLockedKeys ?? []
+      ),
+    [data?.lockedKeys, embeddedLockedKeys]
+  );
+
   const isMenuPageVisible = (pageKey: string): boolean => {
     if (isSA) return true;
     if (isPolicyPending) return false;
     return !disabledSet.has(pageKey);
+  };
+
+  const isMenuPageLocked = (pageKey: string): boolean => {
+    if (isSA) return false;
+    if (isPolicyPending) return false;
+    return lockedSet.has(pageKey);
+  };
+
+  const isPathVisible = (pathname: string): boolean => {
+    if (isSA) return true;
+    if (isPolicyPending) return false;
+    const key = findNavPageKeyForPath(pathname);
+    if (!key) return true;
+    return !disabledSet.has(key);
+  };
+
+  const isPathLocked = (pathname: string): boolean => {
+    if (isSA) return false;
+    if (isPolicyPending) return false;
+    const key = findNavPageKeyForPath(pathname);
+    if (!key) return false;
+    return lockedSet.has(key);
   };
 
   const isPathAllowed = (pathname: string): boolean => {
@@ -66,7 +102,7 @@ export function useNavMenuPolicy() {
     if (isPolicyPending) return false;
     const key = findNavPageKeyForPath(pathname);
     if (!key) return true;
-    return !disabledSet.has(key);
+    return !disabledSet.has(key) && !lockedSet.has(key);
   };
 
   const activeDomainSet = useMemo(
@@ -86,10 +122,14 @@ export function useNavMenuPolicy() {
 
   return {
     disabledSet,
+    lockedSet,
     activeDomains: Array.from(activeDomainSet),
     hasActiveDomain,
     isLoading: isPolicyPending,
     isMenuPageVisible,
+    isMenuPageLocked,
+    isPathVisible,
+    isPathLocked,
     isPathAllowed,
   };
 }

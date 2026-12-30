@@ -4,7 +4,7 @@ import {
   NAV_MENU_CATALOG,
   type NavMenuRuleRecord,
   parseDeviceSummary,
-  resolveEffectiveNavPageEnabled,
+  resolveEffectiveNavPageState,
   resolveUserNavRoleKey,
   VALID_NAV_PAGE_KEYS,
 } from '../../shared/navMenuCatalog.js';
@@ -26,10 +26,13 @@ export async function ensureNavMenuAndPasswordAuditSchema(): Promise<void> {
           target_user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
           page_key TEXT NOT NULL,
           is_enabled BOOLEAN NOT NULL DEFAULT true,
+          is_locked BOOLEAN NOT NULL DEFAULT false,
           updated_by_user_id INTEGER,
           created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
           updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         );
+        ALTER TABLE nav_menu_rules
+          ADD COLUMN IF NOT EXISTS is_locked BOOLEAN NOT NULL DEFAULT false;
         CREATE UNIQUE INDEX IF NOT EXISTS idx_nav_menu_rules_unique_target
           ON nav_menu_rules (target_type, COALESCE(target_role, ''), COALESCE(target_user_id, 0), page_key);
         ALTER TABLE users
@@ -52,31 +55,32 @@ function mapRuleRow(row: any): NavMenuRuleRecord {
     targetUserId: row.target_user_id != null ? Number(row.target_user_id) : null,
     pageKey: String(row.page_key),
     isEnabled: row.is_enabled !== false,
+    isLocked: Boolean(row.is_locked),
     updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : undefined,
   };
 }
 
-/** Calcule les clés de pages désactivées pour un utilisateur (partagé par `/login`, `/me` et `/nav-menu/me`). */
+/** Calcule les clés de pages désactivées et verrouillées pour un utilisateur (partagé par `/login`, `/me` et `/nav-menu/me`). */
 export async function resolveDisabledNavKeysForUser(user: {
   id: number;
   role?: string | null;
   isSuperAdmin?: boolean | null;
   territorialScope?: string | null;
-}): Promise<{ disabledKeys: string[]; roleKey: string }> {
+}): Promise<{ disabledKeys: string[]; lockedKeys: string[]; roleKey: string }> {
   await ensureNavMenuAndPasswordAuditSchema();
   const userId = Number(user?.id);
   if (!Number.isInteger(userId) || userId <= 0) {
-    return { disabledKeys: [], roleKey: 'unknown' };
+    return { disabledKeys: [], lockedKeys: [], roleKey: 'unknown' };
   }
 
   const isSA = Boolean(user?.isSuperAdmin || (await storage.isSuperAdmin(userId).catch(() => false)));
   if (isSA) {
-    return { disabledKeys: [], roleKey: 'superadmin' };
+    return { disabledKeys: [], lockedKeys: [], roleKey: 'superadmin' };
   }
 
   const roleKey = resolveUserNavRoleKey(user);
   const rulesRes = await pg.query(
-    `SELECT id, target_type, target_role, target_user_id, page_key, is_enabled, updated_at
+    `SELECT id, target_type, target_role, target_user_id, page_key, is_enabled, is_locked, updated_at
      FROM nav_menu_rules
      WHERE (target_type = 'USER' AND target_user_id = $1)
         OR (target_type = 'ROLE' AND LOWER(COALESCE(target_role, '')) = $2)`,
@@ -84,11 +88,15 @@ export async function resolveDisabledNavKeysForUser(user: {
   );
   const rules = (rulesRes?.rows || []).map(mapRuleRow);
 
-  const disabledKeys = NAV_MENU_CATALOG
-    .filter((item) => !resolveEffectiveNavPageEnabled(rules, roleKey, userId, item.key).enabled)
-    .map((item) => item.key);
+  const disabledKeys: string[] = [];
+  const lockedKeys: string[] = [];
+  for (const item of NAV_MENU_CATALOG) {
+    const st = resolveEffectiveNavPageState(rules, roleKey, userId, item.key);
+    if (!st.enabled) disabledKeys.push(item.key);
+    if (st.locked) lockedKeys.push(item.key);
+  }
 
-  return { disabledKeys, roleKey };
+  return { disabledKeys, lockedKeys, roleKey };
 }
 
 /** Retourne les pages désactivées pour l'utilisateur connecté (SuperAdmin jamais restreint). */
@@ -127,16 +135,16 @@ export async function getMyNavMenuPolicy(req: Request, res: Response) {
     return res.json({ ...policy, activeDomains });
   } catch (err) {
     console.error('[navMenu.getMyPolicy] failed', err);
-    return res.json({ disabledKeys: [], roleKey: 'unknown' });
+    return res.json({ disabledKeys: [], lockedKeys: [], roleKey: 'unknown' });
   }
 }
 
-/** SuperAdmin : liste toutes les règles de visibilité des menus. */
+/** SuperAdmin : liste toutes les règles de visibilité et de verrouillage des menus. */
 export async function listNavMenuRules(_req: Request, res: Response) {
   try {
     await ensureNavMenuAndPasswordAuditSchema();
     const result = await pg.query(
-      `SELECT id, target_type, target_role, target_user_id, page_key, is_enabled, updated_at
+      `SELECT id, target_type, target_role, target_user_id, page_key, is_enabled, is_locked, updated_at
        FROM nav_menu_rules
        ORDER BY target_type ASC, target_role ASC NULLS LAST, target_user_id ASC NULLS LAST, page_key ASC`,
     );
@@ -152,10 +160,11 @@ const upsertNavRuleSchema = z.object({
   targetRole: z.string().trim().min(1).max(60).optional().nullable(),
   targetUserId: z.number().int().positive().optional().nullable(),
   pageKey: z.string().trim().min(1).max(80),
-  isEnabled: z.boolean(),
+  isEnabled: z.boolean().optional(),
+  isLocked: z.boolean().optional(),
 });
 
-/** SuperAdmin : active ou désactive une page de menu pour un rôle ou un compte précis. */
+/** SuperAdmin : active/masque ou verrouille/déverrouille une page de menu pour un rôle ou un compte précis. */
 export async function upsertNavMenuRule(req: Request, res: Response) {
   try {
     await ensureNavMenuAndPasswordAuditSchema();
@@ -163,7 +172,7 @@ export async function upsertNavMenuRule(req: Request, res: Response) {
     if (!parsed.success) {
       return res.status(400).json({ message: 'Paramètres invalides', errors: parsed.error.issues });
     }
-    const { targetType, pageKey, isEnabled } = parsed.data;
+    const { targetType, pageKey } = parsed.data;
     if (!VALID_NAV_PAGE_KEYS.has(pageKey)) {
       return res.status(400).json({ message: `Page inconnue : ${pageKey}` });
     }
@@ -177,21 +186,9 @@ export async function upsertNavMenuRule(req: Request, res: Response) {
     if (targetType === 'USER' && (!targetUserId || !Number.isInteger(targetUserId))) {
       return res.status(400).json({ message: "L'utilisateur cible est requis." });
     }
-    if (
-      targetType === 'ROLE' &&
-      (targetRole === 'hunter' || targetRole === 'hunting-guide') &&
-      pageKey === 'dashboard' &&
-      !isEnabled
-    ) {
-      return res.status(400).json({
-        message: "La page d'accueil ne peut pas être désactivée pour les chasseurs ou les guides de chasse.",
-      });
-    }
-
-    const actorId = Number(((req.session as any)?.user || (req as any).user)?.id) || null;
 
     const existingRes = await pg.query(
-      `SELECT id FROM nav_menu_rules
+      `SELECT id, is_enabled, is_locked FROM nav_menu_rules
        WHERE target_type = $1
          AND COALESCE(target_role, '') = $2
          AND COALESCE(target_user_id, 0) = $3
@@ -199,23 +196,38 @@ export async function upsertNavMenuRule(req: Request, res: Response) {
        LIMIT 1`,
       [targetType, targetRole || '', targetUserId || 0, pageKey],
     );
+    const existingRow = existingRes?.rows?.[0] || null;
+    const nextEnabled = parsed.data.isEnabled !== undefined ? parsed.data.isEnabled : (existingRow ? existingRow.is_enabled !== false : true);
+    const nextLocked = parsed.data.isLocked !== undefined ? parsed.data.isLocked : (existingRow ? Boolean(existingRow.is_locked) : false);
+
+    if (
+      pageKey === 'dashboard' &&
+      (!nextEnabled || nextLocked) &&
+      (targetType === 'USER' || targetRole === 'hunter' || targetRole === 'hunting-guide')
+    ) {
+      return res.status(400).json({
+        message: "La page d'accueil ne peut pas être masquée ni verrouillée pour ce profil.",
+      });
+    }
+
+    const actorId = Number(((req.session as any)?.user || (req as any).user)?.id) || null;
 
     let savedRow: any;
-    if (existingRes?.rows?.[0]?.id) {
+    if (existingRow?.id) {
       const upd = await pg.query(
         `UPDATE nav_menu_rules
-         SET is_enabled = $1, updated_by_user_id = $2, updated_at = NOW()
-         WHERE id = $3
-         RETURNING id, target_type, target_role, target_user_id, page_key, is_enabled, updated_at`,
-        [isEnabled, actorId, existingRes.rows[0].id],
+         SET is_enabled = $1, is_locked = $2, updated_by_user_id = $3, updated_at = NOW()
+         WHERE id = $4
+         RETURNING id, target_type, target_role, target_user_id, page_key, is_enabled, is_locked, updated_at`,
+        [nextEnabled, nextLocked, actorId, existingRow.id],
       );
       savedRow = upd?.rows?.[0];
     } else {
       const ins = await pg.query(
-        `INSERT INTO nav_menu_rules (target_type, target_role, target_user_id, page_key, is_enabled, updated_by_user_id)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         RETURNING id, target_type, target_role, target_user_id, page_key, is_enabled, updated_at`,
-        [targetType, targetRole, targetUserId, pageKey, isEnabled, actorId],
+        `INSERT INTO nav_menu_rules (target_type, target_role, target_user_id, page_key, is_enabled, is_locked, updated_by_user_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         RETURNING id, target_type, target_role, target_user_id, page_key, is_enabled, is_locked, updated_at`,
+        [targetType, targetRole, targetUserId, pageKey, nextEnabled, nextLocked, actorId],
       );
       savedRow = ins?.rows?.[0];
     }

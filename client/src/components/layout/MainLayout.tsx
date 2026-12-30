@@ -31,7 +31,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
   const { stats } = useStats();
   const [location, setLocation] = useLocation();
   const { user, isAuthenticated, logout, authInitialized, serverUnavailable } = useAuth();
-  const { isMenuPageVisible } = useNavMenuPolicy();
+  const { isMenuPageVisible, isMenuPageLocked } = useNavMenuPolicy();
   const queryClient = useQueryClient();
   const [isManualRefreshing, setIsManualRefreshing] = useState(false);
   const handleChasseManualRefresh = async () => {
@@ -654,12 +654,16 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
             paddingRight: 'env(safe-area-inset-right, 0px)',
           }}
         >
-          <div className="w-full max-w-xl h-16 grid grid-cols-5 items-center px-1">
+          <div className="w-full max-w-xl h-16 flex items-center justify-around px-1">
           {user?.role === 'hunter' ? (() => {
-            const canPermits = isMenuPageVisible('permits');
-            const canDeclarePlus = isMenuPageVisible('apk-declare-plus');
-            const canMessaging = isMenuPageVisible('messaging');
-            const canAlerts = isMenuPageVisible('alerts');
+            const showPermits = isMenuPageVisible('permits');
+            const lockPermits = isMenuPageLocked('permits');
+            const showDeclarePlus = isMenuPageVisible('apk-declare-plus');
+            const lockDeclarePlus = isMenuPageLocked('apk-declare-plus');
+            const showMessaging = isMenuPageVisible('messaging');
+            const lockMessaging = isMenuPageLocked('messaging');
+            const showAlerts = isMenuPageVisible('alerts');
+            const lockAlerts = isMenuPageLocked('alerts');
             const homeActive =
               location === '/hunter' ||
               location === '/hunter/home' ||
@@ -671,54 +675,59 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
               <button
                 type="button"
                 onClick={() => setLocation('/hunter')}
-                className="flex flex-col items-center justify-center gap-0.5 min-w-0 h-full active:scale-95 transition-all"
+                className="flex-1 flex flex-col items-center justify-center gap-0.5 min-w-0 h-full active:scale-95 transition-all"
               >
                 <span className={`px-2.5 py-1 rounded-full transition-colors ${homeActive ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
                   <Home className="w-5 h-5" />
                 </span>
                 <span className={`text-[10px] leading-none whitespace-nowrap ${homeActive ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Accueil</span>
               </button>
+              {showPermits && (
               <button
                 type="button"
-                disabled={!canPermits}
-                onClick={() => { if (canPermits) setLocation('/hunter/permits'); }}
-                className={`flex flex-col items-center justify-center gap-0.5 min-w-0 h-full transition-all ${canPermits ? 'active:scale-95' : 'opacity-45 cursor-not-allowed'}`}
+                disabled={lockPermits}
+                onClick={() => { if (!lockPermits) setLocation('/hunter/permits'); }}
+                className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-w-0 h-full transition-all ${!lockPermits ? 'active:scale-95' : 'opacity-45 cursor-not-allowed'}`}
               >
-                <span className={`relative px-2.5 py-1 rounded-full transition-colors ${canPermits && location === '/hunter/permits' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                <span className={`relative px-2.5 py-1 rounded-full transition-colors ${!lockPermits && location === '/hunter/permits' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
                   <FileCheck2 className="w-5 h-5" />
-                  {!canPermits && (
+                  {lockPermits && (
                     <span className="absolute -top-0.5 right-0.5 h-3.5 w-3.5 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center border border-white">
                       <Lock className="w-2 h-2" />
                     </span>
                   )}
                 </span>
-                <span className={`text-[10px] leading-none whitespace-nowrap ${canPermits && location === '/hunter/permits' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Permis</span>
+                <span className={`text-[10px] leading-none whitespace-nowrap ${!lockPermits && location === '/hunter/permits' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Permis</span>
               </button>
+              )}
+              {showDeclarePlus && (
               <button
                 type="button"
-                disabled={!canDeclarePlus}
-                onClick={() => { if (canDeclarePlus) setLocation('/hunting-reports?new=true'); }}
-                className={`flex flex-col items-center justify-center min-w-0 h-full ${canDeclarePlus ? '' : 'opacity-60 cursor-not-allowed'}`}
+                disabled={lockDeclarePlus}
+                onClick={() => { if (!lockDeclarePlus) setLocation('/hunting-reports?new=true'); }}
+                className={`flex-1 flex flex-col items-center justify-center min-w-0 h-full ${!lockDeclarePlus ? '' : 'opacity-60 cursor-not-allowed'}`}
                 aria-label="Nouvelle déclaration de prélèvement"
               >
                 <span className={`relative -mt-5 w-12 h-12 rounded-2xl ring-4 ring-white text-white flex items-center justify-center transition-transform ${
-                  canDeclarePlus
+                  !lockDeclarePlus
                     ? 'bg-gradient-to-br from-[#0b5d3f] to-emerald-900 shadow-[0_6px_16px_rgba(11,93,63,0.38)] active:scale-95'
                     : 'bg-gradient-to-br from-slate-400 to-slate-500 shadow-none'
                 }`}>
-                  {canDeclarePlus ? <Plus className="w-6 h-6" strokeWidth={2.5} /> : <Lock className="w-5 h-5" strokeWidth={2.2} />}
+                  {!lockDeclarePlus ? <Plus className="w-6 h-6" strokeWidth={2.5} /> : <Lock className="w-5 h-5" strokeWidth={2.2} />}
                 </span>
-                <span className={`text-[10px] font-semibold mt-0.5 leading-none whitespace-nowrap ${canDeclarePlus ? 'text-[#0b5d3f]' : 'text-slate-400'}`}>Déclarer</span>
+                <span className={`text-[10px] font-semibold mt-0.5 leading-none whitespace-nowrap ${!lockDeclarePlus ? 'text-[#0b5d3f]' : 'text-slate-400'}`}>Déclarer</span>
               </button>
+              )}
+              {showMessaging && (
               <button
                 type="button"
-                disabled={!canMessaging}
-                onClick={() => { if (canMessaging) setLocation('/sms'); }}
-                className={`flex flex-col items-center justify-center gap-0.5 min-w-0 h-full transition-all ${canMessaging ? 'active:scale-95' : 'opacity-45 cursor-not-allowed'}`}
+                disabled={lockMessaging}
+                onClick={() => { if (!lockMessaging) setLocation('/sms'); }}
+                className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-w-0 h-full transition-all ${!lockMessaging ? 'active:scale-95' : 'opacity-45 cursor-not-allowed'}`}
               >
-                <span className={`relative px-2.5 py-1 rounded-full transition-colors ${canMessaging && location === '/sms' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                <span className={`relative px-2.5 py-1 rounded-full transition-colors ${!lockMessaging && location === '/sms' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
                   <MessageSquare className="w-5 h-5" />
-                  {!canMessaging ? (
+                  {lockMessaging ? (
                     <span className="absolute -top-0.5 right-0.5 h-3.5 w-3.5 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center border border-white">
                       <Lock className="w-2 h-2" />
                     </span>
@@ -728,17 +737,19 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                     </span>
                   )}
                 </span>
-                <span className={`text-[10px] leading-none whitespace-nowrap ${canMessaging && location === '/sms' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Messages</span>
+                <span className={`text-[10px] leading-none whitespace-nowrap ${!lockMessaging && location === '/sms' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Messages</span>
               </button>
+              )}
+              {showAlerts && (
               <button
                 type="button"
-                disabled={!canAlerts}
-                onClick={() => { if (canAlerts) setLocation('/alerts'); }}
-                className={`flex flex-col items-center justify-center gap-0.5 min-w-0 h-full transition-all ${canAlerts ? 'active:scale-95' : 'opacity-45 cursor-not-allowed'}`}
+                disabled={lockAlerts}
+                onClick={() => { if (!lockAlerts) setLocation('/alerts'); }}
+                className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-w-0 h-full transition-all ${!lockAlerts ? 'active:scale-95' : 'opacity-45 cursor-not-allowed'}`}
               >
-                <span className={`relative px-2.5 py-1 rounded-full transition-colors ${canAlerts && location === '/alerts' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                <span className={`relative px-2.5 py-1 rounded-full transition-colors ${!lockAlerts && location === '/alerts' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
                   <Bell className="w-5 h-5" />
-                  {!canAlerts ? (
+                  {lockAlerts ? (
                     <span className="absolute -top-0.5 right-0.5 h-3.5 w-3.5 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center border border-white">
                       <Lock className="w-2 h-2" />
                     </span>
@@ -748,15 +759,20 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                     </span>
                   )}
                 </span>
-                <span className={`text-[10px] leading-none whitespace-nowrap ${canAlerts && location === '/alerts' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Alertes</span>
+                <span className={`text-[10px] leading-none whitespace-nowrap ${!lockAlerts && location === '/alerts' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Alertes</span>
               </button>
+              )}
             </>
             );
           })() : (() => {
-            const canHunters = isMenuPageVisible('hunters');
-            const canDeclarePlus = isMenuPageVisible('apk-declare-plus');
-            const canMessaging = isMenuPageVisible('messaging');
-            const canAlerts = isMenuPageVisible('alerts');
+            const showHunters = isMenuPageVisible('hunters');
+            const lockHunters = isMenuPageLocked('hunters');
+            const showDeclarePlus = isMenuPageVisible('apk-declare-plus');
+            const lockDeclarePlus = isMenuPageLocked('apk-declare-plus');
+            const showMessaging = isMenuPageVisible('messaging');
+            const lockMessaging = isMenuPageLocked('messaging');
+            const showAlerts = isMenuPageVisible('alerts');
+            const lockAlerts = isMenuPageLocked('alerts');
             const homeActive =
               location === '/guide' ||
               location === '/guide/home' ||
@@ -769,54 +785,59 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
               <button
                 type="button"
                 onClick={() => setLocation('/guide')}
-                className="flex flex-col items-center justify-center gap-0.5 min-w-0 h-full active:scale-95 transition-all"
+                className="flex-1 flex flex-col items-center justify-center gap-0.5 min-w-0 h-full active:scale-95 transition-all"
               >
                 <span className={`px-2.5 py-1 rounded-full transition-colors ${homeActive ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
                   <Home className="w-5 h-5" />
                 </span>
                 <span className={`text-[10px] leading-none whitespace-nowrap ${homeActive ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Accueil</span>
               </button>
+              {showHunters && (
               <button
                 type="button"
-                disabled={!canHunters}
-                onClick={() => { if (canHunters) setLocation('/guide/hunters'); }}
-                className={`flex flex-col items-center justify-center gap-0.5 min-w-0 h-full transition-all ${canHunters ? 'active:scale-95' : 'opacity-45 cursor-not-allowed'}`}
+                disabled={lockHunters}
+                onClick={() => { if (!lockHunters) setLocation('/guide/hunters'); }}
+                className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-w-0 h-full transition-all ${!lockHunters ? 'active:scale-95' : 'opacity-45 cursor-not-allowed'}`}
               >
-                <span className={`relative px-2.5 py-1 rounded-full transition-colors ${canHunters && location === '/guide/hunters' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                <span className={`relative px-2.5 py-1 rounded-full transition-colors ${!lockHunters && location === '/guide/hunters' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
                   <Users className="w-5 h-5" />
-                  {!canHunters && (
+                  {lockHunters && (
                     <span className="absolute -top-0.5 right-0.5 h-3.5 w-3.5 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center border border-white">
                       <Lock className="w-2 h-2" />
                     </span>
                   )}
                 </span>
-                <span className={`text-[10px] leading-none whitespace-nowrap ${canHunters && location === '/guide/hunters' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Chasseurs</span>
+                <span className={`text-[10px] leading-none whitespace-nowrap ${!lockHunters && location === '/guide/hunters' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Chasseurs</span>
               </button>
+              )}
+              {showDeclarePlus && (
               <button
                 type="button"
-                disabled={!canDeclarePlus}
-                onClick={() => { if (canDeclarePlus) setLocation('/hunting-reports?new=true'); }}
-                className={`flex flex-col items-center justify-center min-w-0 h-full ${canDeclarePlus ? '' : 'opacity-60 cursor-not-allowed'}`}
+                disabled={lockDeclarePlus}
+                onClick={() => { if (!lockDeclarePlus) setLocation('/hunting-reports?new=true'); }}
+                className={`flex-1 flex flex-col items-center justify-center min-w-0 h-full ${!lockDeclarePlus ? '' : 'opacity-60 cursor-not-allowed'}`}
                 aria-label="Nouvelle déclaration de prélèvement"
               >
                 <span className={`relative -mt-5 w-12 h-12 rounded-2xl ring-4 ring-white text-white flex items-center justify-center transition-transform ${
-                  canDeclarePlus
+                  !lockDeclarePlus
                     ? 'bg-gradient-to-br from-[#0b5d3f] to-emerald-900 shadow-[0_6px_16px_rgba(11,93,63,0.38)] active:scale-95'
                     : 'bg-gradient-to-br from-slate-400 to-slate-500 shadow-none'
                 }`}>
-                  {canDeclarePlus ? <Plus className="w-6 h-6" strokeWidth={2.5} /> : <Lock className="w-5 h-5" strokeWidth={2.2} />}
+                  {!lockDeclarePlus ? <Plus className="w-6 h-6" strokeWidth={2.5} /> : <Lock className="w-5 h-5" strokeWidth={2.2} />}
                 </span>
-                <span className={`text-[10px] font-semibold mt-0.5 leading-none whitespace-nowrap ${canDeclarePlus ? 'text-[#0b5d3f]' : 'text-slate-400'}`}>Déclarer</span>
+                <span className={`text-[10px] font-semibold mt-0.5 leading-none whitespace-nowrap ${!lockDeclarePlus ? 'text-[#0b5d3f]' : 'text-slate-400'}`}>Déclarer</span>
               </button>
+              )}
+              {showMessaging && (
               <button
                 type="button"
-                disabled={!canMessaging}
-                onClick={() => { if (canMessaging) setLocation('/sms'); }}
-                className={`flex flex-col items-center justify-center gap-0.5 min-w-0 h-full transition-all ${canMessaging ? 'active:scale-95' : 'opacity-45 cursor-not-allowed'}`}
+                disabled={lockMessaging}
+                onClick={() => { if (!lockMessaging) setLocation('/sms'); }}
+                className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-w-0 h-full transition-all ${!lockMessaging ? 'active:scale-95' : 'opacity-45 cursor-not-allowed'}`}
               >
-                <span className={`relative px-2.5 py-1 rounded-full transition-colors ${canMessaging && location === '/sms' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                <span className={`relative px-2.5 py-1 rounded-full transition-colors ${!lockMessaging && location === '/sms' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
                   <MessageSquare className="w-5 h-5" />
-                  {!canMessaging ? (
+                  {lockMessaging ? (
                     <span className="absolute -top-0.5 right-0.5 h-3.5 w-3.5 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center border border-white">
                       <Lock className="w-2 h-2" />
                     </span>
@@ -826,17 +847,19 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                     </span>
                   )}
                 </span>
-                <span className={`text-[10px] leading-none whitespace-nowrap ${canMessaging && location === '/sms' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Messages</span>
+                <span className={`text-[10px] leading-none whitespace-nowrap ${!lockMessaging && location === '/sms' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Messages</span>
               </button>
+              )}
+              {showAlerts && (
               <button
                 type="button"
-                disabled={!canAlerts}
-                onClick={() => { if (canAlerts) setLocation('/alerts'); }}
-                className={`flex flex-col items-center justify-center gap-0.5 min-w-0 h-full transition-all ${canAlerts ? 'active:scale-95' : 'opacity-45 cursor-not-allowed'}`}
+                disabled={lockAlerts}
+                onClick={() => { if (!lockAlerts) setLocation('/alerts'); }}
+                className={`flex-1 flex flex-col items-center justify-center gap-0.5 min-w-0 h-full transition-all ${!lockAlerts ? 'active:scale-95' : 'opacity-45 cursor-not-allowed'}`}
               >
-                <span className={`relative px-2.5 py-1 rounded-full transition-colors ${canAlerts && location === '/alerts' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
+                <span className={`relative px-2.5 py-1 rounded-full transition-colors ${!lockAlerts && location === '/alerts' ? 'bg-emerald-50 text-[#0b5d3f]' : 'text-slate-400'}`}>
                   <Bell className="w-5 h-5" />
-                  {!canAlerts ? (
+                  {lockAlerts ? (
                     <span className="absolute -top-0.5 right-0.5 h-3.5 w-3.5 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center border border-white">
                       <Lock className="w-2 h-2" />
                     </span>
@@ -846,8 +869,9 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                     </span>
                   )}
                 </span>
-                <span className={`text-[10px] leading-none whitespace-nowrap ${canAlerts && location === '/alerts' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Alertes</span>
+                <span className={`text-[10px] leading-none whitespace-nowrap ${!lockAlerts && location === '/alerts' ? 'text-[#0b5d3f] font-bold' : 'text-slate-500 font-medium'}`}>Alertes</span>
               </button>
+              )}
             </>
             );
           })()}

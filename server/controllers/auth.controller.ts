@@ -549,12 +549,12 @@ export const login = async (req: Request, res: Response) => {
             console.warn("[LOGIN] Erreur lors de l'enregistrement de l'historique de connexion:", e);
         });
 
-        const { disabledKeys: disabledNavKeys } = await resolveDisabledNavKeysForUser({
+        const { disabledKeys: disabledNavKeys, lockedKeys: lockedNavKeys } = await resolveDisabledNavKeysForUser({
             id: user.id,
             role: user.role,
             isSuperAdmin,
             territorialScope,
-        }).catch(() => ({ disabledKeys: [] as string[], roleKey: '' }));
+        }).catch(() => ({ disabledKeys: [] as string[], lockedKeys: [] as string[], roleKey: '' }));
 
         const PERSISTENT_CLIENT_SESSION_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
         const loginClientType = deviceEval?.normalizedDeviceInfo.client_type ?? 'WEB';
@@ -615,6 +615,7 @@ export const login = async (req: Request, res: Response) => {
                         territorialScope,
                         pilotageDomains,
                         disabledNavKeys,
+                        lockedNavKeys,
                         allow_screenshots: deviceEval?.allowScreenshots ?? false,
                     },
                     token,
@@ -631,6 +632,7 @@ export const login = async (req: Request, res: Response) => {
                         isDefaultRole: effectiveIsDefaultRole,
                         isSupervisorRole,
                         disabledNavKeys,
+                        lockedNavKeys,
                     },
                     routeMap: sessionRouteMap,
                 });
@@ -1132,12 +1134,12 @@ export const getMe = async (req: Request, res: Response) => {
             }
         }
 
-        const { disabledKeys: disabledNavKeys } = await resolveDisabledNavKeysForUser({
+        const { disabledKeys: disabledNavKeys, lockedKeys: lockedNavKeys } = await resolveDisabledNavKeysForUser({
             id: u.id,
             role: u.role,
             isSuperAdmin: isSuperAdminFlag,
             territorialScope: u.territorialScope ?? null,
-        }).catch(() => ({ disabledKeys: [] as string[], roleKey: '' }));
+        }).catch(() => ({ disabledKeys: [] as string[], lockedKeys: [] as string[], roleKey: '' }));
 
         return res.json({
             id: u.id,
@@ -1171,6 +1173,7 @@ export const getMe = async (req: Request, res: Response) => {
             territorialScope: u.territorialScope ?? null,
             pilotageDomains: Array.isArray(u.pilotageDomains) ? u.pilotageDomains : [],
             disabledNavKeys,
+            lockedNavKeys,
             ...(sessionRouteMap ? { routeMap: sessionRouteMap } : {}),
         });
     } catch (e: any) {

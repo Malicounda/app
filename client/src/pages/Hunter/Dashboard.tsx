@@ -400,7 +400,7 @@ function loadForetsLogoOnce(): Promise<HTMLImageElement | null> {
 export default function HunterDashboard() {
   const { user, logout } = useAuth();
   const [location, setLocation] = useLocation();
-  const { isMenuPageVisible } = useNavMenuPolicy();
+  const { isMenuPageVisible, isMenuPageLocked } = useNavMenuPolicy();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [selectedDocument, setSelectedDocument] = useState<HunterDocument | null>(null);
@@ -534,16 +534,16 @@ export default function HunterDashboard() {
   const [permitsSubTab, setPermitsSubTab] = useState<'permits' | 'taxes'>('permits');
   const [showFabMenu, setShowFabMenu] = useState(false);
 
-  // Sync activeTab with URL path (en respectant les verrous dynamiques SuperAdmin)
+  // Sync activeTab with URL path (en respectant visibilité et verrouillage SuperAdmin)
   useEffect(() => {
-    if (location === '/hunter/permits' && isMenuPageVisible('permits')) {
+    if (location === '/hunter/permits' && isMenuPageVisible('permits') && !isMenuPageLocked('permits')) {
       setActiveTab('permits');
-    } else if (location === '/hunter/documents' && isMenuPageVisible('hunter-documents')) {
+    } else if (location === '/hunter/documents' && isMenuPageVisible('hunter-documents') && !isMenuPageLocked('hunter-documents')) {
       setActiveTab('documents');
     } else {
       setActiveTab('home');
     }
-  }, [location, isMenuPageVisible]);
+  }, [location, isMenuPageVisible, isMenuPageLocked]);
 
   // Vérifier la complétion du profil chasseur via React Query mis en cache (zéro rechargement au changement d'onglet)
   const { data: profileCompleteData, isLoading: completionStatusLoading } = useQuery({
@@ -1077,49 +1077,32 @@ export default function HunterDashboard() {
             <div className="relative z-10 mx-auto w-full max-w-md pt-0.5">
               <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 sm:gap-x-6 sm:gap-y-5">
                 {(() => {
-                  const isCampaignOpen = dossierStatus?.campaignOpen !== false;
-                  const isDossierValidated = dossierStatus?.status === 'validated';
-                  const allowDemandeMenu = isMenuPageVisible('permit-requests');
-                  const allowReportsMenu = isMenuPageVisible('hunting-activities');
-                  const allowPermitsMenu = isMenuPageVisible('permits');
-                  const allowDocumentsMenu = isMenuPageVisible('hunter-documents');
-
-                  const canAccessDemande = allowDemandeMenu && isProfileComplete && isCampaignOpen && isDossierValidated;
-                  const canAccessReports = allowReportsMenu && isProfileComplete && permitsArr.some((p: HunterPermit) => p.status === 'active' || p.status === 'expired');
-                  const canAccessPermits = allowPermitsMenu && isProfileComplete && activePermits.length > 0;
-                  const canAccessDocuments = allowDocumentsMenu;
+                  const showDemande = isMenuPageVisible('permit-requests');
+                  const lockDemande = isMenuPageLocked('permit-requests');
+                  const showReports = isMenuPageVisible('hunting-activities');
+                  const lockReports = isMenuPageLocked('hunting-activities');
+                  const showPermits = isMenuPageVisible('permits');
+                  const lockPermits = isMenuPageLocked('permits');
+                  const showDocuments = isMenuPageVisible('hunter-documents');
+                  const lockDocuments = isMenuPageLocked('hunter-documents');
 
                   return (
                     <>
                       {/* Demande de permis */}
+                      {showDemande && (
                       <motion.button
-                        whileTap={canAccessDemande ? { scale: 0.95 } : {}}
+                        whileTap={!lockDemande ? { scale: 0.95 } : {}}
+                        disabled={lockDemande}
                         onClick={() => {
-                          if (!allowDemandeMenu) return;
-                          if (canAccessDemande) {
-                            setLocation('/permit-request');
-                          } else if (!isProfileComplete) {
+                          if (lockDemande) return;
+                          if (!isProfileComplete) {
                             setShowCompletionModal(true);
-                          } else if (!isCampaignOpen) {
-                            toast({
-                              title: 'Campagne de chasse fermée',
-                              description: "Les demandes de permis reprendront à l'ouverture de la prochaine campagne.",
-                            });
                           } else {
-                            toast({
-                              title: dossierStatus?.status === 'rejected' ? 'Pièces à corriger' : 'Dossier en attente de validation',
-                              description:
-                                dossierStatus?.status === 'rejected'
-                                  ? 'Certaines pièces ont été invalidées. Consultez vos Documents ou votre Messagerie pour les remplacer.'
-                                  : dossierStatus?.expiredForNewCampaign
-                                  ? "Une nouvelle campagne a commencé : votre dossier doit être validé à nouveau avant de faire une demande."
-                                  : "Vos documents doivent d'abord être vérifiés et validés par l'administration avant d'effectuer une demande de permis.",
-                              variant: dossierStatus?.status === 'rejected' ? 'destructive' : 'default',
-                            });
+                            setLocation('/permit-request');
                           }
                         }}
                         className={`group relative flex flex-col items-center justify-center gap-2 rounded-2xl bg-transparent p-2 text-center transition-transform duration-200 ${
-                          canAccessDemande
+                          !lockDemande
                             ? 'hover:scale-[1.03] active:scale-95 cursor-pointer'
                             : 'opacity-65 cursor-not-allowed'
                         }`}
@@ -1127,14 +1110,14 @@ export default function HunterDashboard() {
                         <div className="relative h-20 w-20 sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
                           <div
                             className={`h-20 w-20 sm:h-24 sm:w-24 rounded-[22px] flex items-center justify-center shadow-md transition-shadow ${
-                              canAccessDemande
+                              !lockDemande
                                 ? 'bg-gradient-to-br from-emerald-500 to-green-600 shadow-emerald-600/20'
                                 : 'bg-slate-400 shadow-slate-400/20'
                             }`}
                           >
                             <ShieldCheck className="h-10 w-10 sm:h-12 sm:w-12 text-white" strokeWidth={2} />
                           </div>
-                          {!canAccessDemande && (
+                          {lockDemande && (
                             <span
                               className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-slate-200 text-slate-700 border-2 border-slate-50 flex items-center justify-center shadow-xs"
                               title="Verrouillé"
@@ -1146,41 +1129,20 @@ export default function HunterDashboard() {
                         <div>
                           <span className="block text-[13px] sm:text-sm font-bold text-slate-800 leading-tight">Demande</span>
                           <span className="block text-[11px] font-medium text-slate-500 mt-0.5">de permis</span>
-                          {(() => {
-                            if (canAccessDemande || !allowDemandeMenu) return null;
-                            const badgeText = !isProfileComplete
-                              ? 'Profil à compléter'
-                              : !isCampaignOpen
-                                ? 'Campagne clôturée'
-                                : dossierStatus?.status === 'rejected'
-                                  ? 'Pièces à corriger'
-                                  : dossierStatus?.expiredForNewCampaign
-                                    ? 'Validation requise'
-                                    : null;
-                            if (!badgeText) return null;
-                            return (
-                              <span className={`mt-1 inline-block rounded-full px-1.5 py-0.5 text-[9px] font-semibold leading-tight ${
-                                dossierStatus?.status === 'rejected'
-                                  ? 'bg-red-100 text-red-700'
-                                  : !isCampaignOpen || !isProfileComplete
-                                    ? 'bg-slate-200 text-slate-700'
-                                    : 'bg-amber-100 text-amber-800'
-                              }`}>
-                                {badgeText}
-                              </span>
-                            );
-                          })()}
                         </div>
                       </motion.button>
+                      )}
 
                       {/* Prélèvement -> liste Mes Activités */}
+                      {showReports && (
                       <motion.button
-                        whileTap={canAccessReports ? { scale: 0.95 } : {}}
+                        whileTap={!lockReports ? { scale: 0.95 } : {}}
+                        disabled={lockReports}
                         onClick={() => {
-                          if (canAccessReports) setLocation('/hunting-activities');
+                          if (!lockReports) setLocation('/hunting-activities');
                         }}
                         className={`group relative flex flex-col items-center justify-center gap-2 rounded-2xl bg-transparent p-2 text-center transition-transform duration-200 ${
-                          canAccessReports
+                          !lockReports
                             ? 'hover:scale-[1.03] active:scale-95 cursor-pointer'
                             : 'opacity-65 cursor-not-allowed grayscale'
                         }`}
@@ -1194,7 +1156,7 @@ export default function HunterDashboard() {
                             decoding="async"
                             className="h-20 w-20 sm:h-24 sm:w-24 object-contain drop-shadow-sm select-none pointer-events-none"
                           />
-                          {!canAccessReports && (
+                          {lockReports && (
                             <span
                               className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-slate-200 text-slate-700 border-2 border-slate-50 flex items-center justify-center shadow-xs"
                               title="Verrouillé"
@@ -1207,17 +1169,20 @@ export default function HunterDashboard() {
                           <span className="block text-[13px] sm:text-sm font-bold text-slate-800 leading-tight">Prélèvement</span>
                         </div>
                       </motion.button>
+                      )}
 
                       {/* Mes permis */}
+                      {showPermits && (
                       <motion.button
-                        whileTap={canAccessPermits ? { scale: 0.95 } : {}}
+                        whileTap={!lockPermits ? { scale: 0.95 } : {}}
+                        disabled={lockPermits}
                         onClick={() => {
-                          if (canAccessPermits) {
+                          if (!lockPermits) {
                             setActiveTab('permits'); setLocation('/hunter/permits');
                           }
                         }}
                         className={`group relative flex flex-col items-center justify-center gap-2 rounded-2xl bg-transparent p-2 text-center transition-transform duration-200 ${
-                          canAccessPermits
+                          !lockPermits
                             ? 'hover:scale-[1.03] active:scale-95 cursor-pointer'
                             : 'opacity-65 cursor-not-allowed grayscale'
                         }`}
@@ -1231,7 +1196,7 @@ export default function HunterDashboard() {
                             decoding="async"
                             className="h-20 w-20 sm:h-24 sm:w-24 object-contain drop-shadow-sm select-none pointer-events-none"
                           />
-                          {!canAccessPermits && (
+                          {lockPermits && (
                             <span
                               className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-slate-200 text-slate-700 border-2 border-slate-50 flex items-center justify-center shadow-xs"
                               title="Verrouillé"
@@ -1245,12 +1210,15 @@ export default function HunterDashboard() {
                           <span className="block text-[11px] font-medium text-slate-500 mt-0.5">{activePermits.length} actif{activePermits.length !== 1 ? 's' : ''}</span>
                         </div>
                       </motion.button>
+                      )}
 
                       {/* Mes documents */}
+                      {showDocuments && (
                       <motion.button
-                        whileTap={canAccessDocuments ? { scale: 0.95 } : {}}
+                        whileTap={!lockDocuments ? { scale: 0.95 } : {}}
+                        disabled={lockDocuments}
                         onClick={() => {
-                          if (!canAccessDocuments) return;
+                          if (lockDocuments) return;
                           if (!isProfileComplete) {
                             setShowCompletionModal(true);
                           } else {
@@ -1258,7 +1226,7 @@ export default function HunterDashboard() {
                           }
                         }}
                         className={`group relative flex flex-col items-center justify-center gap-2 rounded-2xl bg-transparent p-2 text-center transition-transform duration-200 ${
-                          canAccessDocuments
+                          !lockDocuments
                             ? 'hover:scale-[1.03] active:scale-95 cursor-pointer'
                             : 'opacity-65 cursor-not-allowed grayscale'
                         }`}
@@ -1272,7 +1240,7 @@ export default function HunterDashboard() {
                             decoding="async"
                             className="h-20 w-20 sm:h-24 sm:w-24 object-contain drop-shadow-sm select-none pointer-events-none"
                           />
-                          {!canAccessDocuments && (
+                          {lockDocuments && (
                             <span
                               className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-slate-200 text-slate-700 border-2 border-slate-50 flex items-center justify-center shadow-xs"
                               title="Verrouillé"
@@ -1286,13 +1254,14 @@ export default function HunterDashboard() {
                           <span className="block text-[11px] font-medium text-slate-500 mt-0.5">pièces jointes</span>
                         </div>
                       </motion.button>
+                      )}
 
                     </>
                   );
                 })()}
 
-                {/* Déclarations du Guide - Visible uniquement si associé à un guide ou s'il reste des déclarations à valider */}
-                {isMenuPageVisible('hunting-activities') && (guideStatus?.hasActiveGuide || (guideStatus?.pendingDeclarationsCount ?? 0) > 0) && (() => {
+                {/* Déclarations du Guide - Visible uniquement si module actif et associé à un guide */}
+                {isMenuPageVisible('hunting-activities') && !isMenuPageLocked('hunting-activities') && (guideStatus?.hasActiveGuide || (guideStatus?.pendingDeclarationsCount ?? 0) > 0) && (() => {
                   const pendingCount = Math.max(0, Number(guideStatus?.pendingDeclarationsCount ?? 0));
                   return (
                     <motion.button
