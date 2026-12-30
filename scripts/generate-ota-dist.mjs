@@ -189,7 +189,7 @@ function main() {
     (commitShort ? `cf-${commitShort}-${checksum.slice(0, 8)}` : `scodi-${checksum.slice(0, 12)}`);
 
   // Version canonique de référence publiée dans le manifeste OTA (compatible avec les APK versionCode >= 5)
-  const CANONICAL_OTA_VERSION = '1.2.3';
+  const CANONICAL_OTA_VERSION = '1.2.4';
   const CANONICAL_MIN_VERSION_CODE = 5;
   const version = process.env.OTA_VERSION?.trim() || (versionName && versionName > CANONICAL_OTA_VERSION ? versionName : CANONICAL_OTA_VERSION);
   const minVersionCode = Number(process.env.OTA_MIN_VERSION_CODE || Math.min(versionCode, CANONICAL_MIN_VERSION_CODE));
