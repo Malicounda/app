@@ -42,6 +42,11 @@ describe('Navigation Menu Visibility Catalog & Device Parser', () => {
     expect(findNavPageKeyForPath('/permit-requests-reception')).toBe('permit-requests');
     expect(findNavPageKeyForPath('/sector-requests')).toBe('permit-requests');
     expect(findNavPageKeyForPath('/permit-request')).toBe('permit-requests');
+    expect(findNavPageKeyForPath('/hunter/permits')).toBe('permits');
+    expect(findNavPageKeyForPath('/hunter/documents')).toBe('hunter-documents');
+    expect(findNavPageKeyForPath('/hunting-reports?new=true')).toBe('apk-declare-plus');
+    expect(findNavPageKeyForPath('/guide/hunters')).toBe('hunters');
+    expect(findNavPageKeyForPath('/guide/declarations')).toBe('guide-declarations');
     expect(findNavPageKeyForPath('/regional')).toBe('dashboard');
     expect(findNavPageKeyForPath('/regional-sms')).toBe('messaging');
     expect(findNavPageKeyForPath('/sous-secteur/sms')).toBe('messaging');

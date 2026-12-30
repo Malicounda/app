@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { useResolvedCarnetDesign } from '@/hooks/useCarnetDesign';
+import { useNavMenuPolicy } from '@/hooks/useNavMenuPolicy';
 import { apiRequest, apiRequestBlob } from '@/lib/api';
 import { readOfflineSnapshot, writeOfflineSnapshot } from '@/lib/offlineSnapshotCache';
 import { isNetworkLikelyOffline } from '@/lib/pwaUtils';
@@ -399,6 +400,7 @@ function loadForetsLogoOnce(): Promise<HTMLImageElement | null> {
 export default function HunterDashboard() {
   const { user, logout } = useAuth();
   const [location, setLocation] = useLocation();
+  const { isMenuPageVisible } = useNavMenuPolicy();
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [selectedDocument, setSelectedDocument] = useState<HunterDocument | null>(null);
@@ -532,16 +534,16 @@ export default function HunterDashboard() {
   const [permitsSubTab, setPermitsSubTab] = useState<'permits' | 'taxes'>('permits');
   const [showFabMenu, setShowFabMenu] = useState(false);
 
-  // Sync activeTab with URL path
+  // Sync activeTab with URL path (en respectant les verrous dynamiques SuperAdmin)
   useEffect(() => {
-    if (location === '/hunter/permits') {
+    if (location === '/hunter/permits' && isMenuPageVisible('permits')) {
       setActiveTab('permits');
-    } else if (location === '/hunter/documents') {
+    } else if (location === '/hunter/documents' && isMenuPageVisible('hunter-documents')) {
       setActiveTab('documents');
-    } else if (location === '/hunter' || location === '/hunter/home') {
+    } else {
       setActiveTab('home');
     }
-  }, [location]);
+  }, [location, isMenuPageVisible]);
 
   // Vérifier la complétion du profil chasseur via React Query mis en cache (zéro rechargement au changement d'onglet)
   const { data: profileCompleteData, isLoading: completionStatusLoading } = useQuery({
@@ -1077,9 +1079,15 @@ export default function HunterDashboard() {
                 {(() => {
                   const isCampaignOpen = dossierStatus?.campaignOpen !== false;
                   const isDossierValidated = dossierStatus?.status === 'validated';
-                  const canAccessDemande = isProfileComplete && isCampaignOpen && isDossierValidated;
-                  const canAccessReports = isProfileComplete && permitsArr.some((p: HunterPermit) => p.status === 'active' || p.status === 'expired');
-                  const canAccessPermits = isProfileComplete && activePermits.length > 0;
+                  const allowDemandeMenu = isMenuPageVisible('permit-requests');
+                  const allowReportsMenu = isMenuPageVisible('hunting-activities');
+                  const allowPermitsMenu = isMenuPageVisible('permits');
+                  const allowDocumentsMenu = isMenuPageVisible('hunter-documents');
+
+                  const canAccessDemande = allowDemandeMenu && isProfileComplete && isCampaignOpen && isDossierValidated;
+                  const canAccessReports = allowReportsMenu && isProfileComplete && permitsArr.some((p: HunterPermit) => p.status === 'active' || p.status === 'expired');
+                  const canAccessPermits = allowPermitsMenu && isProfileComplete && activePermits.length > 0;
+                  const canAccessDocuments = allowDocumentsMenu;
 
                   return (
                     <>
@@ -1087,6 +1095,7 @@ export default function HunterDashboard() {
                       <motion.button
                         whileTap={canAccessDemande ? { scale: 0.95 } : {}}
                         onClick={() => {
+                          if (!allowDemandeMenu) return;
                           if (canAccessDemande) {
                             setLocation('/permit-request');
                           } else if (!isProfileComplete) {
@@ -1112,7 +1121,7 @@ export default function HunterDashboard() {
                         className={`group relative flex flex-col items-center justify-center gap-2 rounded-2xl bg-transparent p-2 text-center transition-transform duration-200 ${
                           canAccessDemande
                             ? 'hover:scale-[1.03] active:scale-95 cursor-pointer'
-                            : 'opacity-75 cursor-not-allowed'
+                            : 'opacity-65 cursor-not-allowed'
                         }`}
                       >
                         <div className="relative h-20 w-20 sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
@@ -1138,7 +1147,7 @@ export default function HunterDashboard() {
                           <span className="block text-[13px] sm:text-sm font-bold text-slate-800 leading-tight">Demande</span>
                           <span className="block text-[11px] font-medium text-slate-500 mt-0.5">de permis</span>
                           {(() => {
-                            if (canAccessDemande) return null;
+                            if (canAccessDemande || !allowDemandeMenu) return null;
                             const badgeText = !isProfileComplete
                               ? 'Profil à compléter'
                               : !isCampaignOpen
@@ -1239,17 +1248,22 @@ export default function HunterDashboard() {
 
                       {/* Mes documents */}
                       <motion.button
-                        whileTap={{ scale: 0.95 }}
+                        whileTap={canAccessDocuments ? { scale: 0.95 } : {}}
                         onClick={() => {
+                          if (!canAccessDocuments) return;
                           if (!isProfileComplete) {
                             setShowCompletionModal(true);
                           } else {
                             setActiveTab('documents'); setLocation('/hunter/documents');
                           }
                         }}
-                        className="group relative flex flex-col items-center justify-center gap-2 rounded-2xl bg-transparent p-2 text-center transition-transform duration-200 hover:scale-[1.03] active:scale-95 cursor-pointer"
+                        className={`group relative flex flex-col items-center justify-center gap-2 rounded-2xl bg-transparent p-2 text-center transition-transform duration-200 ${
+                          canAccessDocuments
+                            ? 'hover:scale-[1.03] active:scale-95 cursor-pointer'
+                            : 'opacity-65 cursor-not-allowed grayscale'
+                        }`}
                       >
-                        <div className="h-20 w-20 sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
+                        <div className="relative h-20 w-20 sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
                           <img
                             src="/assets/icons/hunter/documents.png"
                             alt="Documents"
@@ -1258,6 +1272,14 @@ export default function HunterDashboard() {
                             decoding="async"
                             className="h-20 w-20 sm:h-24 sm:w-24 object-contain drop-shadow-sm select-none pointer-events-none"
                           />
+                          {!canAccessDocuments && (
+                            <span
+                              className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-slate-200 text-slate-700 border-2 border-slate-50 flex items-center justify-center shadow-xs"
+                              title="Verrouillé"
+                            >
+                              <Lock className="h-3 w-3" />
+                            </span>
+                          )}
                         </div>
                         <div>
                           <span className="block text-[13px] sm:text-sm font-bold text-slate-800 leading-tight">Documents</span>
@@ -1270,7 +1292,7 @@ export default function HunterDashboard() {
                 })()}
 
                 {/* Déclarations du Guide - Visible uniquement si associé à un guide ou s'il reste des déclarations à valider */}
-                {(guideStatus?.hasActiveGuide || (guideStatus?.pendingDeclarationsCount ?? 0) > 0) && (() => {
+                {isMenuPageVisible('hunting-activities') && (guideStatus?.hasActiveGuide || (guideStatus?.pendingDeclarationsCount ?? 0) > 0) && (() => {
                   const pendingCount = Math.max(0, Number(guideStatus?.pendingDeclarationsCount ?? 0));
                   return (
                     <motion.button

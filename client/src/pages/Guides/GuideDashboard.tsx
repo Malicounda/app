@@ -10,7 +10,8 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useQuery, useQueryClient, keepPreviousData } from "@tanstack/react-query";
-import { LinkIcon, Search, User, Users, Eye, BadgeCheck, XCircle, Target, Crosshair, Home, ClipboardList, Plus, X, User as UserIcon, FileText, UserPlus, BookOpen, ArrowLeft } from "lucide-react";
+import { LinkIcon, Search, User, Users, Eye, BadgeCheck, XCircle, Target, Crosshair, Home, ClipboardList, Plus, X, User as UserIcon, FileText, UserPlus, BookOpen, ArrowLeft, Lock } from "lucide-react";
+import { useNavMenuPolicy } from "@/hooks/useNavMenuPolicy";
 import { motion, AnimatePresence } from "framer-motion";
 import PermitQuitusModal from "@/components/permits/PermitQuitusModal";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -68,21 +69,22 @@ export default function GuideDashboard() {
   const [activeTab, setActiveTab] = useState<'home' | 'hunters' | 'declarations'>('home');
   const [showAssociateModal, setShowAssociateModal] = useState(false);
   const [location, setLocation] = useLocation();
+  const { isMenuPageVisible } = useNavMenuPolicy();
 
   useEffect(() => {
     document.title = "Espace Guide de Chasse | SCoDiPP - Systeme de Control";
   }, []);
 
-  // Sync activeTab with URL path
+  // Sync activeTab with URL path (en respectant les verrous dynamiques SuperAdmin)
   useEffect(() => {
-    if (location === '/guide/hunters') {
+    if (location === '/guide/hunters' && isMenuPageVisible('hunters')) {
       setActiveTab('hunters');
-    } else if (location === '/guide/declarations') {
+    } else if (location === '/guide/declarations' && isMenuPageVisible('guide-declarations')) {
       setActiveTab('declarations');
-    } else if (location === '/guide' || location === '/guide/home') {
+    } else {
       setActiveTab('home');
     }
-  }, [location]);
+  }, [location, isMenuPageVisible]);
 
   // Données réelles: guide connecté puis ses chasseurs associés (snapshot instantané + cache persistant sans rechargement au changement d'onglet)
   const isHuntingGuide = user?.role === "hunting-guide";
@@ -279,13 +281,22 @@ export default function GuideDashboard() {
             {/* Action Icons Grid - épuré sans cartes blanches, calé au viewport sans défilement */}
             <div className="relative z-10 mx-auto w-full max-w-md pt-0.5">
               <div className="grid grid-cols-2 gap-x-4 gap-y-3.5 sm:gap-x-6 sm:gap-y-5">
+                {(() => {
+                  const canAssociate = isMenuPageVisible('associate-hunters');
+                  const canReports = isMenuPageVisible('hunting-activities');
+                  const canHunters = isMenuPageVisible('hunters');
+                  const canDeclarations = isMenuPageVisible('guide-declarations');
+                  return (
+                    <>
                 {/* Associer un chasseur */}
                 <motion.button
-                  whileTap={{ scale: 0.95 }}
-                  onClick={() => setShowAssociateModal(true)}
-                  className="group relative flex flex-col items-center justify-center gap-1.5 sm:gap-2 rounded-2xl bg-transparent p-1.5 sm:p-2 text-center transition-transform hover:scale-[1.03] active:scale-95"
+                  whileTap={canAssociate ? { scale: 0.95 } : {}}
+                  onClick={() => { if (canAssociate) setShowAssociateModal(true); }}
+                  className={`group relative flex flex-col items-center justify-center gap-1.5 sm:gap-2 rounded-2xl bg-transparent p-1.5 sm:p-2 text-center transition-transform ${
+                    canAssociate ? 'hover:scale-[1.03] active:scale-95 cursor-pointer' : 'opacity-65 cursor-not-allowed grayscale'
+                  }`}
                 >
-                  <div className="h-[72px] w-[72px] sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
+                  <div className="relative h-[72px] w-[72px] sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
                     <img
                       src="/assets/icons/guide/associer-chasseur.png?v=2"
                       alt="Associer un chasseur"
@@ -294,6 +305,11 @@ export default function GuideDashboard() {
                       decoding="async"
                       className="h-[72px] w-[72px] sm:h-24 sm:w-24 object-contain select-none pointer-events-none drop-shadow-sm"
                     />
+                    {!canAssociate && (
+                      <span className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-slate-200 text-slate-700 border-2 border-slate-50 flex items-center justify-center shadow-xs" title="Verrouillé">
+                        <Lock className="h-3 w-3" />
+                      </span>
+                    )}
                   </div>
                   <div>
                     <span className="block text-[13px] sm:text-sm font-bold text-slate-800 leading-tight">Associer</span>
@@ -303,11 +319,13 @@ export default function GuideDashboard() {
 
                 {/* Prélèvement */}
                 <motion.button
-                  whileTap={{ scale: 0.95 }}
-                  onClick={() => setLocation('/hunting-activities')}
-                  className="group relative flex flex-col items-center justify-center gap-1.5 sm:gap-2 rounded-2xl bg-transparent p-1.5 sm:p-2 text-center transition-transform hover:scale-[1.03] active:scale-95"
+                  whileTap={canReports ? { scale: 0.95 } : {}}
+                  onClick={() => { if (canReports) setLocation('/hunting-activities'); }}
+                  className={`group relative flex flex-col items-center justify-center gap-1.5 sm:gap-2 rounded-2xl bg-transparent p-1.5 sm:p-2 text-center transition-transform ${
+                    canReports ? 'hover:scale-[1.03] active:scale-95 cursor-pointer' : 'opacity-65 cursor-not-allowed grayscale'
+                  }`}
                 >
-                  <div className="h-[72px] w-[72px] sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
+                  <div className="relative h-[72px] w-[72px] sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
                     <img
                       src="/assets/icons/hunter/prelevement.png"
                       alt="Prélèvement"
@@ -316,6 +334,11 @@ export default function GuideDashboard() {
                       decoding="async"
                       className="h-[72px] w-[72px] sm:h-24 sm:w-24 object-contain select-none pointer-events-none drop-shadow-sm"
                     />
+                    {!canReports && (
+                      <span className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-slate-200 text-slate-700 border-2 border-slate-50 flex items-center justify-center shadow-xs" title="Verrouillé">
+                        <Lock className="h-3 w-3" />
+                      </span>
+                    )}
                   </div>
                   <div>
                     <span className="block text-[13px] sm:text-sm font-bold text-slate-800 leading-tight">Prélèvement</span>
@@ -324,11 +347,16 @@ export default function GuideDashboard() {
 
                 {/* Mes chasseurs */}
                 <motion.button
-                  whileTap={{ scale: 0.95 }}
-                  onClick={() => setLocation('/guides/associate-hunters')}
-                  className="group relative flex flex-col items-center justify-center gap-1.5 sm:gap-2 rounded-2xl bg-transparent p-1.5 sm:p-2 text-center transition-transform hover:scale-[1.03] active:scale-95"
+                  whileTap={canHunters ? { scale: 0.95 } : {}}
+                  onClick={() => {
+                    if (!canHunters) return;
+                    setLocation(canAssociate ? '/guides/associate-hunters' : '/guide/hunters');
+                  }}
+                  className={`group relative flex flex-col items-center justify-center gap-1.5 sm:gap-2 rounded-2xl bg-transparent p-1.5 sm:p-2 text-center transition-transform ${
+                    canHunters ? 'hover:scale-[1.03] active:scale-95 cursor-pointer' : 'opacity-65 cursor-not-allowed grayscale'
+                  }`}
                 >
-                  <div className="h-[72px] w-[72px] sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
+                  <div className="relative h-[72px] w-[72px] sm:h-24 sm:w-24 flex items-center justify-center shrink-0">
                     <img
                       src="/assets/icons/guide/mes-chasseurs.png"
                       alt="Mes chasseurs"
@@ -337,6 +365,11 @@ export default function GuideDashboard() {
                       decoding="async"
                       className="h-[72px] w-[72px] sm:h-24 sm:w-24 object-contain select-none pointer-events-none drop-shadow-sm"
                     />
+                    {!canHunters && (
+                      <span className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-slate-200 text-slate-700 border-2 border-slate-50 flex items-center justify-center shadow-xs" title="Verrouillé">
+                        <Lock className="h-3 w-3" />
+                      </span>
+                    )}
                   </div>
                   <div>
                     <span className="block text-[13px] sm:text-sm font-bold text-slate-800 leading-tight">Mes chasseurs</span>
@@ -346,11 +379,17 @@ export default function GuideDashboard() {
 
                 {/* Déclarations taxes */}
                 <motion.button
-                  whileTap={{ scale: 0.95 }}
-                  onClick={() => { setActiveTab('declarations'); setLocation('/guide/declarations'); }}
-                  className="group relative flex flex-col items-center justify-center gap-1.5 sm:gap-2 rounded-2xl bg-transparent p-1.5 sm:p-2 text-center transition-transform hover:scale-[1.03] active:scale-95"
+                  whileTap={canDeclarations ? { scale: 0.95 } : {}}
+                  onClick={() => {
+                    if (!canDeclarations) return;
+                    setActiveTab('declarations');
+                    setLocation('/guide/declarations');
+                  }}
+                  className={`group relative flex flex-col items-center justify-center gap-1.5 sm:gap-2 rounded-2xl bg-transparent p-1.5 sm:p-2 text-center transition-transform ${
+                    canDeclarations ? 'hover:scale-[1.03] active:scale-95 cursor-pointer' : 'opacity-65 cursor-not-allowed grayscale'
+                  }`}
                 >
-                  <div className="h-[72px] sm:h-24 flex items-center justify-center shrink-0">
+                  <div className="relative h-[72px] sm:h-24 flex items-center justify-center shrink-0">
                     <img
                       src="/assets/icons/guide/declarations-taxes.png"
                       alt="Déclarations taxes"
@@ -359,12 +398,20 @@ export default function GuideDashboard() {
                       decoding="async"
                       className="h-[64px] sm:h-[84px] w-auto max-w-[152px] sm:max-w-[192px] object-contain rounded-xl select-none pointer-events-none drop-shadow-sm"
                     />
+                    {!canDeclarations && (
+                      <span className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-slate-200 text-slate-700 border-2 border-slate-50 flex items-center justify-center shadow-xs" title="Verrouillé">
+                        <Lock className="h-3 w-3" />
+                      </span>
+                    )}
                   </div>
                   <div>
                     <span className="block text-[13px] sm:text-sm font-bold text-slate-800 leading-tight">Déclarations</span>
                     <span className="block text-[11px] font-medium text-slate-500 mt-0.5">taxes</span>
                   </div>
                 </motion.button>
+                    </>
+                  );
+                })()}
               </div>
             </div>
           </div>
@@ -504,10 +551,17 @@ export default function GuideDashboard() {
                 <Button
                   type="button"
                   size="sm"
-                  onClick={() => setLocation('/hunting-reports?new=true')}
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl h-9 px-3 text-xs font-semibold shrink-0"
+                  disabled={!isMenuPageVisible('apk-declare-plus')}
+                  onClick={() => {
+                    if (isMenuPageVisible('apk-declare-plus')) setLocation('/hunting-reports?new=true');
+                  }}
+                  className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl h-9 px-3 text-xs font-semibold shrink-0 disabled:bg-slate-400"
                 >
-                  <Plus className="w-3.5 h-3.5 mr-1" />
+                  {isMenuPageVisible('apk-declare-plus') ? (
+                    <Plus className="w-3.5 h-3.5 mr-1" />
+                  ) : (
+                    <Lock className="w-3.5 h-3.5 mr-1" />
+                  )}
                   Déclarer
                 </Button>
               </div>
