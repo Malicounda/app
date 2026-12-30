@@ -113,7 +113,7 @@ export class ErrorBoundary extends Component<Props, State> {
                   : "L'application a rencontré une erreur inattendue. Veuillez recharger la page."}
               </p>
 
-              {!isChunkError && this.state.error && (
+              {(!isChunkError || import.meta.env.DEV) && this.state.error && (
                 <details className="mt-4">
                   <summary className="cursor-pointer text-sm font-medium text-gray-700 mb-2">
                     Détails de l'erreur

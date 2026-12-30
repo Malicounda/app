@@ -1981,11 +1981,15 @@ router.get('/hunter/:hunterId', async (req, res) => {
       if (ai?.isAiQuarantined) {
         return {
           ...a,
+          record_source: src,
           status: 'ai_pending',
           is_validated_activity: false,
         };
       }
-      return a;
+      return {
+        ...a,
+        record_source: src,
+      };
     });
     const allActivities = assignDenseSequenceNumbers(withAiQuarantine);
 
@@ -2205,6 +2209,7 @@ router.get('/:id/photo', async (req, res) => {
   try {
     const activityId = Number(req.params.id);
     const sourceType = req.query.source_type as string;
+    const recordSource = String(req.query.record_source || '').trim().toLowerCase();
     const status = req.query.status as string;
     const isValidated = req.query.is_validated as string;
     
@@ -2215,13 +2220,31 @@ router.get('/:id/photo', async (req, res) => {
     let searchInValidated = false;
     let searchInPending = false;
 
-    if (isValidated === 'true' || status === 'approved') {
+    if (recordSource === 'activity') {
+      searchInValidated = true;
+      if (sourceType === 'guide_declaration') {
+        searchInPending = true;
+      }
+    } else if (recordSource === 'declaration') {
+      searchInPending = true;
+      if (sourceType === 'guide_declaration') {
+        searchInValidated = true;
+      }
+    } else if (status === 'ai_pending') {
+      // Un prélèvement en attente de vérification IA peut résider dans hunting_activities
+      // (déclaration directe / guide validée) ou dans declaration_especes.
+      searchInValidated = true;
+      searchInPending = true;
+    } else if (isValidated === 'true' || status === 'approved') {
       searchInValidated = true;
       if (sourceType === 'guide_declaration') {
         searchInPending = true;
       }
     } else if (isValidated === 'false' || status === 'pending' || status === 'rejected') {
       searchInPending = true;
+      if (sourceType === 'direct_declaration') {
+        searchInValidated = true;
+      }
     } else {
       // Fallback si pas d'indicateur explicite
       if (sourceType === 'direct_declaration') {

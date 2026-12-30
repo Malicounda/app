@@ -29,7 +29,7 @@ import {
 import { useInternalMessaging } from "@/hooks/useInternalMessaging";
 import { compressImageFileToWebp, isImageUploadFile } from "@/lib/imageCompression";
 import { getMessagingDomaineIdForHook } from "@/utils/messagingDomain";
-import { ArrowLeft, Download, Maximize2, MoreVertical, Pencil, Plus, Search, Send, Trash2, User, Users, X, Paperclip, Check, CheckCheck, Clock, Camera, Image as ImageIcon, Loader2 } from "lucide-react";
+import { ArrowLeft, Download, Maximize2, MoreVertical, Pencil, Phone, Plus, Search, Send, Trash2, User, Users, X, Paperclip, Check, CheckCheck, Clock, Camera, Image as ImageIcon, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
 
@@ -127,6 +127,76 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
   const [isResolvingContact, setIsResolvingContact] = useState(false);
   const [showAgentNotFoundDialog, setShowAgentNotFoundDialog] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
+
+  const isPhoneLikeSearch = (raw: string): boolean => {
+    const trimmed = raw.trim();
+    if (!/^[\s+\-.()\/\u00a0\u202f]*\d[\d\s+\-.()\/\u00a0\u202f]{5,}$/.test(trimmed)) return false;
+    const digits = trimmed.replace(/\D/g, '');
+    return digits.length >= 7 && digits.length <= 15;
+  };
+
+  const handleResolveAndOpenDirectChat = async (rawIdent: string) => {
+    const ident = rawIdent.trim();
+    if (!ident || isResolvingContact) return;
+    setIsResolvingContact(true);
+    try {
+      const res = await authenticatedFetch(`/api/users/resolve-identifier?ident=${encodeURIComponent(ident)}`);
+      if (!res.ok) {
+        setShowAgentNotFoundDialog(true);
+        return;
+      }
+      const userObj = await res.json();
+      if (!userObj?.id) {
+        setShowAgentNotFoundDialog(true);
+        return;
+      }
+      if (Number(userObj.id) === Number(user?.id)) {
+        toast({
+          title: "Numéro personnel",
+          description: "Vous ne pouvez pas démarrer une discussion avec votre propre compte.",
+          variant: "destructive",
+        });
+        return;
+      }
+      const key = String(userObj.id);
+      const fullName = [userObj.grade, userObj.firstName, userObj.lastName].filter(Boolean).join(' ').trim();
+      const roleLabel = userObj.roleMetierLabel || userObj.roleMetier || '';
+      const contactName = fullName || roleLabel || userObj.username || ident;
+      const roleMetier = fullName ? (roleLabel || userObj.serviceLocation || '') : (userObj.serviceLocation || '');
+
+      const existingConv = conversations.find(
+        (c) => String(c.contactKey) === key || String(c.contactIdentifier) === key || c.contactIdentifier === ident
+      );
+      if (existingConv) {
+        setSelectedContactKey(existingConv.contactKey);
+        setTempConversation(null);
+      } else {
+        setSelectedContactKey(key);
+        setTempConversation({
+          contactKey: key,
+          contactName,
+          contactInitial: contactName.charAt(0).toUpperCase(),
+          contactIdentifier: String(userObj.id),
+          contactGrade: userObj.grade || '',
+          contactRoleMetier: roleMetier,
+          lastMessage: '',
+          lastTime: new Date(),
+          lastIsSent: false,
+          unreadCount: 0,
+          messages: [],
+        });
+      }
+      setPhoneView('chat');
+      setDefaultMsg('');
+      setNewRecipientSearch('');
+      setQuery('');
+    } catch (e) {
+      if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
+      setShowAgentNotFoundDialog(true);
+    } finally {
+      setIsResolvingContact(false);
+    }
+  };
 
   // Tactical phone-style deletion UI states
   const [showHeaderMenu, setShowHeaderMenu] = useState(false);
@@ -894,11 +964,22 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                 </div>
                 {/* Bannière éventuelle (ex: groupes de zone amodiée pour les guides) */}
                 {!isSelectionMode && topBanner}
-                {!isSelectionMode && conversations.length > 0 && (
+                {!isSelectionMode && (
                   <div className="px-3 py-2 border-b border-gray-100 shrink-0 flex items-center gap-2">
                     <div className="flex-1 flex items-center gap-2 bg-gray-100 rounded-full px-3 py-2 relative">
-                      <Search className="h-4 w-4 text-gray-400" />
-                      <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Rechercher" className="bg-transparent outline-none text-sm w-full pr-8" />
+                      <Search className="h-4 w-4 text-gray-400 shrink-0" />
+                      <input
+                        value={query}
+                        onChange={e => setQuery(e.target.value)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter' && isPhoneLikeSearch(query)) {
+                            e.preventDefault();
+                            void handleResolveAndOpenDirectChat(query);
+                          }
+                        }}
+                        placeholder="Rechercher ou saisir un n° de téléphone..."
+                        className="bg-transparent outline-none text-sm w-full pr-8"
+                      />
                       {query.length > 0 && (
                         <button
                           onClick={() => setQuery('')}
@@ -909,6 +990,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                         </button>
                       )}
                     </div>
+                    {conversations.length > 0 && (
                     <div className="relative shrink-0">
                       <button onClick={() => setShowListMenu(!showListMenu)} className="h-9 w-9 rounded-full hover:bg-gray-100 flex items-center justify-center transition-colors text-gray-600">
                         <MoreVertical className="h-5 w-5" />
@@ -931,6 +1013,25 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                         </>
                       )}
                     </div>
+                    )}
+                  </div>
+                )}
+                {!isSelectionMode && isPhoneLikeSearch(query) && (
+                  <div className="px-3 py-2 border-b border-emerald-100 bg-emerald-50/80 shrink-0 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0 text-xs text-emerald-950">
+                      <Phone className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                      <span className="truncate">
+                        Écrire au numéro <strong>{query.trim()}</strong>
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={isResolvingContact}
+                      onClick={() => void handleResolveAndOpenDirectChat(query)}
+                      className="px-3 py-1 rounded-full bg-green-600 text-white text-xs font-bold hover:bg-green-700 active:scale-95 transition-all disabled:opacity-50 shrink-0 whitespace-nowrap"
+                    >
+                      {isResolvingContact ? "..." : "Contacter"}
+                    </button>
                   </div>
                 )}
                 <div className="flex-1 overflow-y-auto overflow-x-hidden subtle-scrollbar pb-20">
@@ -1298,7 +1399,13 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                       <input
                         value={newRecipientSearch}
                         onChange={e => setNewRecipientSearch(e.target.value)}
-                        placeholder={isAlerteDomain ? "Tel / email / matricule..." : "Rechercher un agent..."}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter' && newRecipientSearch.trim().length >= 2) {
+                            e.preventDefault();
+                            void handleResolveAndOpenDirectChat(newRecipientSearch);
+                          }
+                        }}
+                        placeholder="Nom, téléphone (avec/sans indicatif), e-mail ou matricule..."
                         className="w-full bg-transparent outline-none text-sm placeholder:text-gray-400 pr-6"
                       />
                       {newRecipientSearch.length > 0 && (
@@ -1311,61 +1418,10 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                         </button>
                       )}
                     </div>
-                    {isAlerteDomain && newRecipientSearch.trim().length >= 2 && (
+                    {newRecipientSearch.trim().length >= 2 && (
                       <button
                         disabled={isResolvingContact}
-                        onClick={async () => {
-                          const ident = newRecipientSearch.trim();
-                          if (!ident) return;
-
-                          setIsResolvingContact(true);
-                          try {
-                            const res = await authenticatedFetch(`/api/users/resolve-identifier?ident=${encodeURIComponent(ident)}`);
-
-                            if (!res.ok) {
-                              setShowAgentNotFoundDialog(true);
-                              return;
-                            }
-
-                            const userObj = await res.json();
-                            if (userObj.role === 'admin' || userObj.role === 'superadmin') {
-                              setShowAgentNotFoundDialog(true);
-                              return;
-                            }
-                            const key = String(userObj.id);
-                            const contactName = [userObj.grade, userObj.firstName, userObj.lastName].filter(Boolean).join(' ').trim() || userObj.username || ident;
-                            const roleMetier = userObj.roleMetier || userObj.serviceLocation || userObj.role || '';
-
-                            const existingConv = conversations.find(c => String(c.contactKey) === key || c.contactIdentifier === ident);
-                            if (existingConv) {
-                              setSelectedContactKey(existingConv.contactKey);
-                              setTempConversation(null);
-                            } else {
-                              setSelectedContactKey(key);
-                              setTempConversation({
-                                contactKey: key,
-                                contactName: contactName,
-                                contactInitial: contactName.charAt(0).toUpperCase(),
-                                contactIdentifier: String(userObj.id),
-                                contactGrade: userObj.grade || '',
-                                contactRoleMetier: roleMetier,
-                                lastMessage: '',
-                                lastTime: new Date(),
-                                lastIsSent: false,
-                                unreadCount: 0,
-                                messages: []
-                              });
-                            }
-                            setPhoneView('chat');
-                            setDefaultMsg('');
-                            setNewRecipientSearch('');
-                          } catch (e) {
-                            if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);
-                            setShowAgentNotFoundDialog(true);
-                          } finally {
-                            setIsResolvingContact(false);
-                          }
-                        }}
+                        onClick={() => void handleResolveAndOpenDirectChat(newRecipientSearch)}
                         className="px-3 py-1.5 rounded-lg bg-green-600 text-white text-xs font-bold hover:bg-green-700 active:scale-95 transition-all shadow-sm disabled:opacity-50 shrink-0"
                       >
                         {isResolvingContact ? "..." : "OK"}
@@ -1408,9 +1464,9 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                   ))}
                   {recipientOptions.filter(r => !newRecipientSearch || r.label.toLowerCase().includes(newRecipientSearch.toLowerCase())).length === 0 && (
                     <div className="flex flex-col items-center justify-center py-10 px-4 text-center space-y-2">
-                      <p className="text-sm text-gray-500 font-medium">Aucun agent trouvé dans la liste</p>
-                      {isAlerteDomain && newRecipientSearch.trim().length > 0 && (
-                        <p className="text-xs text-gray-400 max-w-xs mx-auto">Cliquez sur <span className="font-bold text-green-600">OK</span> pour vérifier si l'identifiant <span className="font-bold text-gray-700">{newRecipientSearch}</span> existe et démarrer une discussion.</p>
+                      <p className="text-sm text-gray-500 font-medium">Aucun contact trouvé dans la liste</p>
+                      {newRecipientSearch.trim().length > 0 && (
+                        <p className="text-xs text-gray-400 max-w-xs mx-auto">Cliquez sur <span className="font-bold text-green-600">OK</span> pour rechercher le numéro ou identifiant <span className="font-bold text-gray-700">{newRecipientSearch}</span> et démarrer une discussion.</p>
                       )}
                     </div>
                   )}
@@ -1682,8 +1738,8 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
               {/* Icône agent */}
               <AgentNotFoundAvatar />
               <div className="text-center">
-                <p className="text-base font-bold text-gray-800">Agent introuvable</p>
-                <p className="text-xs text-gray-500 mt-1">Aucun agent ne correspond à cet identifiant dans le système.</p>
+                <p className="text-base font-bold text-gray-800">Destinataire introuvable</p>
+                <p className="text-xs text-gray-500 mt-1">Aucun utilisateur ne correspond à cet identifiant ou numéro de téléphone dans le système.</p>
               </div>
               <button
                 onClick={() => {
@@ -1859,10 +1915,39 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                     </div>
                     <div className="px-3 py-2 border-b border-gray-100 shrink-0">
                       <div className="flex items-center gap-2 bg-gray-100 rounded-full px-3 py-2">
-                        <Search className="h-4 w-4 text-gray-400" />
-                        <input value={query} onChange={e => setQuery(e.target.value)} placeholder="Rechercher" className="bg-transparent outline-none text-sm w-full" />
+                        <Search className="h-4 w-4 text-gray-400 shrink-0" />
+                        <input
+                          value={query}
+                          onChange={e => setQuery(e.target.value)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter' && isPhoneLikeSearch(query)) {
+                              e.preventDefault();
+                              void handleResolveAndOpenDirectChat(query);
+                            }
+                          }}
+                          placeholder="Rechercher ou saisir un n° de téléphone..."
+                          className="bg-transparent outline-none text-sm w-full"
+                        />
                       </div>
                     </div>
+                    {isPhoneLikeSearch(query) && (
+                      <div className="px-3 py-2 border-b border-emerald-100 bg-emerald-50/80 shrink-0 flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0 text-xs text-emerald-950">
+                          <Phone className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                          <span className="truncate">
+                            Écrire au numéro <strong>{query.trim()}</strong>
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isResolvingContact}
+                          onClick={() => void handleResolveAndOpenDirectChat(query)}
+                          className="px-3 py-1 rounded-full bg-green-600 text-white text-xs font-bold hover:bg-green-700 active:scale-95 transition-all disabled:opacity-50 shrink-0 whitespace-nowrap"
+                        >
+                          {isResolvingContact ? "..." : "Contacter"}
+                        </button>
+                      </div>
+                    )}
                     <div className="flex-1 overflow-y-auto overflow-x-hidden subtle-scrollbar">
                       {conversations.length === 0 && (
                         <div className="flex flex-col items-center justify-center h-full gap-2 py-12">
@@ -2102,9 +2187,28 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                     <div className="px-4 py-3 border-b border-gray-200 shrink-0">
                       <div className="flex items-center gap-2">
                         <span className="text-sm text-gray-500">À :</span>
-                        <input value={newRecipientSearch} onChange={e => setNewRecipientSearch(e.target.value)}
-                          placeholder={isAlerteDomain ? "Rechercher un superviseur..." : "Rechercher un agent..."}
-                          className="flex-1 bg-transparent outline-none text-sm" />
+                        <input
+                          value={newRecipientSearch}
+                          onChange={e => setNewRecipientSearch(e.target.value)}
+                          onKeyDown={e => {
+                            if (e.key === 'Enter' && newRecipientSearch.trim().length >= 2) {
+                              e.preventDefault();
+                              void handleResolveAndOpenDirectChat(newRecipientSearch.startsWith('@') ? newRecipientSearch.slice(1) : newRecipientSearch);
+                            }
+                          }}
+                          placeholder="Nom, téléphone (avec/sans indicatif), e-mail ou matricule..."
+                          className="flex-1 bg-transparent outline-none text-sm"
+                        />
+                        {newRecipientSearch.trim().length >= 2 && (
+                          <button
+                            type="button"
+                            disabled={isResolvingContact}
+                            onClick={() => void handleResolveAndOpenDirectChat(newRecipientSearch.startsWith('@') ? newRecipientSearch.slice(1) : newRecipientSearch)}
+                            className="px-3 py-1.5 rounded-lg bg-green-600 text-white text-xs font-bold hover:bg-green-700 active:scale-95 transition-all disabled:opacity-50 shrink-0"
+                          >
+                            {isResolvingContact ? "..." : "OK"}
+                          </button>
+                        )}
                       </div>
                     </div>
                     <div className="flex-1 overflow-y-auto overflow-x-hidden subtle-scrollbar">
@@ -2126,43 +2230,39 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                         </div>
                       )}
 
-                      {/* ── Messagerie directe par identifiant (domaine ALERTE) ── */}
-                      {isAlerteDomain && (
-                        <div className="mx-4 mt-4 mb-6 rounded-2xl border border-green-100 bg-green-50 p-4">
-                          <p className="text-xs font-bold text-green-800 uppercase tracking-wide mb-1">Messagerie directe</p>
-                          <p className="text-[11px] text-green-700 mb-3">Saisir téléphone, email ou matricule pour contacter directement un agent</p>
-                          <div className="flex gap-2">
-                            <input
-                              id="direct-identifier-input"
-                              type="text"
-                              value={newRecipientSearch.startsWith('@') ? newRecipientSearch.slice(1) : ''}
-                              onChange={e => setNewRecipientSearch('@' + e.target.value)}
-                              placeholder="Ex : 77 123 45 67 ou MAT001"
-                              className="flex-1 rounded-xl border border-green-200 bg-white px-3 py-2 text-sm focus:outline-none focus:border-green-500"
-                            />
-                            <button
-                              onClick={() => {
-                                const ident = newRecipientSearch.startsWith('@') ? newRecipientSearch.slice(1).trim() : '';
-                                if (!ident) return;
-                                const existingConv = conversations.find(c => String(c.contactKey) === ident || c.contactIdentifier === ident || String(c.contactIdentifier).toLowerCase() === ident.toLowerCase());
-                                if (existingConv) { setSelectedContactKey(existingConv.contactKey); setTempConversation(null); }
-                                else {
-                                  const key = `direct_${ident}`;
-                                  setSelectedContactKey(key);
-                                  setTempConversation({ contactKey: key, contactName: ident, contactInitial: ident.charAt(0).toUpperCase(), contactIdentifier: ident, contactGrade: '', contactRoleMetier: 'Contact direct', lastMessage: '', lastTime: new Date(), lastIsSent: false, unreadCount: 0, messages: [] });
-                                }
-                                setPhoneView('chat');
-                                setDefaultMsg('');
-                                setNewRecipientSearch('');
-                              }}
-                              disabled={!newRecipientSearch.startsWith('@') || newRecipientSearch.length < 2}
-                              className="px-4 py-2 rounded-xl bg-green-600 text-white text-sm font-bold disabled:opacity-40 hover:bg-green-700 active:scale-95 transition-all"
-                            >
-                              OK
-                            </button>
-                          </div>
+                      {/* Messagerie directe par téléphone ou identifiant (tous domaines) */}
+                      <div className="mx-4 mt-4 mb-6 rounded-2xl border border-green-100 bg-green-50 p-4">
+                        <p className="text-xs font-bold text-green-800 uppercase tracking-wide mb-1">Messagerie directe</p>
+                        <p className="text-[11px] text-green-700 mb-3">Saisir un numéro de téléphone (avec ou sans indicatif), e-mail ou matricule pour contacter un utilisateur</p>
+                        <div className="flex gap-2">
+                          <input
+                            id="direct-identifier-input"
+                            type="text"
+                            value={newRecipientSearch.startsWith('@') ? newRecipientSearch.slice(1) : ''}
+                            onChange={e => setNewRecipientSearch('@' + e.target.value)}
+                            onKeyDown={e => {
+                              if (e.key === 'Enter' && newRecipientSearch.startsWith('@') && newRecipientSearch.length >= 3) {
+                                e.preventDefault();
+                                void handleResolveAndOpenDirectChat(newRecipientSearch.slice(1));
+                              }
+                            }}
+                            placeholder="Ex : +221 77 123 45 67 ou 771234567"
+                            className="flex-1 rounded-xl border border-green-200 bg-white px-3 py-2 text-sm focus:outline-none focus:border-green-500"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const ident = newRecipientSearch.startsWith('@') ? newRecipientSearch.slice(1).trim() : '';
+                              if (!ident) return;
+                              void handleResolveAndOpenDirectChat(ident);
+                            }}
+                            disabled={isResolvingContact || !newRecipientSearch.startsWith('@') || newRecipientSearch.length < 3}
+                            className="px-4 py-2 rounded-xl bg-green-600 text-white text-sm font-bold disabled:opacity-40 hover:bg-green-700 active:scale-95 transition-all"
+                          >
+                            {isResolvingContact ? "..." : "OK"}
+                          </button>
                         </div>
-                      )}
+                      </div>
                     </div>
                   </>
                 )}

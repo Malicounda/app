@@ -969,7 +969,7 @@ export default function PilotageSmsPanel({
                       onKeyDown={(e) => {
                         if (e.key === "Enter" && contactSearch.trim()) openChatWithManualIdentifier();
                       }}
-                      placeholder="Rechercher un contact ou saisir un matricule / e-mail…"
+                      placeholder="Rechercher un contact ou saisir un téléphone / matricule / e-mail..."
                       className="bg-transparent outline-none text-sm w-full text-slate-800"
                     />
                     {contactSearch.trim() && (
@@ -993,7 +993,7 @@ export default function PilotageSmsPanel({
                     </div>
                   ) : filteredContacts.length === 0 ? (
                     <div className="py-12 text-center text-sm text-slate-500 px-4">
-                      Aucun contact trouvé. Vous pouvez saisir directement un matricule ou e-mail ci-dessus puis cliquer sur <strong>Écrire</strong>.
+                      Aucun contact trouvé. Vous pouvez saisir directement un numéro de téléphone, un matricule ou un e-mail ci-dessus puis cliquer sur <strong>Écrire</strong>.
                     </div>
                   ) : (
                     filteredContacts.map((c) => (

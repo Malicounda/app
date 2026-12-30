@@ -27,6 +27,7 @@ import { setSharedLastGpsFix } from '@/lib/fastGps';
 import { hapticSaveLight, hapticScanError } from '@/lib/haptics';
 import { isCapacitorNative } from '@/utils/environment';
 import { App as CapacitorApp } from '@capacitor/app';
+import { Preferences } from '@capacitor/preferences';
 import {
   compressFileForPinnedSpecies,
   dataUrlToFile,
@@ -62,6 +63,51 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 
 // Types
+interface CarnetSpeciesPolicy {
+  showDefaultSpecies: {
+    water: boolean;
+    small: boolean;
+    large: boolean;
+  };
+  photoMode: 'camera_or_default' | 'camera_only';
+}
+
+const DEFAULT_CARNET_SPECIES_POLICY: CarnetSpeciesPolicy = {
+  showDefaultSpecies: { water: true, small: true, large: true },
+  photoMode: 'camera_or_default',
+};
+
+const CARNET_SPECIES_POLICY_STORAGE_KEY = 'scodi_carnet_species_policy_v1';
+
+function sanitizeCarnetSpeciesPolicyClient(raw: unknown): CarnetSpeciesPolicy {
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!parsed || typeof parsed !== 'object') return DEFAULT_CARNET_SPECIES_POLICY;
+    const src = parsed as any;
+    const sds = src.showDefaultSpecies && typeof src.showDefaultSpecies === 'object' ? src.showDefaultSpecies : {};
+    return {
+      showDefaultSpecies: {
+        water: sds.water !== false,
+        small: sds.small !== false,
+        large: sds.large !== false,
+      },
+      photoMode: src.photoMode === 'camera_only' ? 'camera_only' : 'camera_or_default',
+    };
+  } catch {
+    return DEFAULT_CARNET_SPECIES_POLICY;
+  }
+}
+
+function loadCachedCarnetSpeciesPolicySync(): CarnetSpeciesPolicy {
+  try {
+    if (typeof window === 'undefined') return DEFAULT_CARNET_SPECIES_POLICY;
+    const raw = window.localStorage.getItem(CARNET_SPECIES_POLICY_STORAGE_KEY);
+    return raw ? sanitizeCarnetSpeciesPolicyClient(raw) : DEFAULT_CARNET_SPECIES_POLICY;
+  } catch {
+    return DEFAULT_CARNET_SPECIES_POLICY;
+  }
+}
+
 interface Species {
   id: string | number;
   name: string;
@@ -446,6 +492,55 @@ export default function HuntingReports() {
   const [pinOnConfirm, setPinOnConfirm] = useState(false);
   const [activePinnedEntry, setActivePinnedEntry] = useState<PinnedCameraSpecies | null>(null);
   const [unpinTarget, setUnpinTarget] = useState<PinnedCameraSpecies | null>(null);
+
+  // Politique administrative du Carnet : affichage des espèces par défaut par catégorie + mode photo
+  const [cachedSpeciesPolicy, setCachedSpeciesPolicy] = useState<CarnetSpeciesPolicy>(() =>
+    loadCachedCarnetSpeciesPolicySync()
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!isCapacitorNative()) return;
+    Preferences.get({ key: CARNET_SPECIES_POLICY_STORAGE_KEY })
+      .then(({ value }) => {
+        if (!cancelled && value) {
+          setCachedSpeciesPolicy(sanitizeCarnetSpeciesPolicyClient(value));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const { data: serverCarnetSpeciesPolicy } = useQuery<CarnetSpeciesPolicy>({
+    queryKey: ['/api/settings/carnet-species-policy'],
+    queryFn: async () => {
+      const resp = await apiRequest<CarnetSpeciesPolicy>('GET', '/api/settings/carnet-species-policy');
+      if (!resp.ok || !resp.data) return cachedSpeciesPolicy;
+      const normalized = sanitizeCarnetSpeciesPolicyClient(resp.data);
+      try {
+        if (typeof window !== 'undefined') {
+          window.localStorage.setItem(CARNET_SPECIES_POLICY_STORAGE_KEY, JSON.stringify(normalized));
+        }
+      } catch {}
+      if (isCapacitorNative()) {
+        void Preferences.set({
+          key: CARNET_SPECIES_POLICY_STORAGE_KEY,
+          value: JSON.stringify(normalized),
+        }).catch(() => {});
+      }
+      setCachedSpeciesPolicy(normalized);
+      return normalized;
+    },
+    staleTime: 60_000,
+    gcTime: 30 * 60_000,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+    retry: 1,
+  });
+
+  const carnetSpeciesPolicy: CarnetSpeciesPolicy = serverCarnetSpeciesPolicy ?? cachedSpeciesPolicy;
 
   useEffect(() => {
     let cancelled = false;
@@ -1375,6 +1470,14 @@ export default function HuntingReports() {
         if (!selectedSpecies) {
           return;
         }
+        if (carnetSpeciesPolicy.photoMode === 'camera_only' && !activePinnedEntry && !photoFile) {
+          toast({
+            title: 'Photo caméra obligatoire',
+            description: 'Prenez une photo avec la caméra pour valider cette déclaration.',
+            variant: 'destructive',
+          });
+          return;
+        }
         const payload = {
           ...formData,
           quantity: q,
@@ -1801,7 +1904,9 @@ export default function HuntingReports() {
                       </div>
                     ) : allowedCategories.length === 0 ? (
                       <div className="text-center bg-gray-100 p-3 sm:p-4 md:p-6 rounded-lg"><p className="text-xs sm:text-sm text-gray-600">Veuillez sélectionner un permis.</p></div>
-                    ) : availableSpecies.length === 0 ? (
+                    ) : availableSpecies.length === 0 &&
+                      pinnedCameraList.length === 0 &&
+                      allowedCategories.every((c) => carnetSpeciesPolicy.showDefaultSpecies[c] !== false) ? (
                       <div className="text-center bg-amber-100 p-3 sm:p-4 md:p-6 rounded-lg">
                         <p className="text-xs sm:text-sm text-amber-800">Aucune espèce chassable disponible. Veuillez contacter l'administrateur.</p>
                       </div>
@@ -1881,7 +1986,8 @@ export default function HuntingReports() {
                                     </Card>
                                   ))}
 
-                                {availableSpecies
+                                {carnetSpeciesPolicy.showDefaultSpecies[cat as 'water' | 'small' | 'large'] !== false &&
+                                  availableSpecies
                                   .filter(s => s.category === cat)
                                   .filter(s => {
                                     const isChassable = (s as any).chassable !== false;
@@ -1991,10 +2097,12 @@ export default function HuntingReports() {
             setQuantityInput('1');
             setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Mâle' }));
           };
+          const isCameraOnlyPolicy = carnetSpeciesPolicy.photoMode === 'camera_only';
+          const isPhotoMandatory = isCustomSpecies || (isCameraOnlyPolicy && !activePinnedEntry);
           const isConfirmDisabled =
             isEnqueuing ||
             !dialogGpsCoords ||
-            (isCustomSpecies && !hasCaptured) ||
+            (isPhotoMandatory && !hasCaptured) ||
             isCameraOpen;
           const showGpsRefresh = geolocationStatus === 'error' || !dialogGpsCoords || Boolean(gpsFix?.approximate);
 
@@ -2035,7 +2143,7 @@ export default function HuntingReports() {
                         <span>Espèce épinglée - choisissez la quantité</span>
                       </p>
                     )}
-                    {!activePinnedEntry && isCustomSpecies && (
+                    {!activePinnedEntry && isPhotoMandatory && (
                       <p className="text-xs text-amber-700 font-medium mt-0.5">
                         Photo caméra obligatoire
                       </p>
@@ -2085,7 +2193,7 @@ export default function HuntingReports() {
                           <RotateCcw className="h-3.5 w-3.5 shrink-0" />
                           Reprendre
                         </button>
-                        {!isCustomSpecies && (
+                        {!isCustomSpecies && !isCameraOnlyPolicy && (
                           <button
                             type="button"
                             onClick={() => {
@@ -2134,11 +2242,15 @@ export default function HuntingReports() {
                             <span className="text-xs font-medium text-amber-700 mt-1.5">Sans image prédéfinie</span>
                           </div>
                         )}
-                        {isTaxableSpecies && (
+                        {isCameraOnlyPolicy ? (
+                          <div className="absolute top-2.5 left-2.5 rounded-full bg-amber-100/95 border border-amber-300 text-amber-900 px-2.5 py-0.5 text-[11px] font-semibold shadow-xs whitespace-nowrap">
+                            Photo caméra requise
+                          </div>
+                        ) : isTaxableSpecies ? (
                           <div className="absolute top-2.5 left-2.5 rounded-full bg-white/90 border border-emerald-200 text-emerald-900 px-2.5 py-0.5 text-[11px] font-semibold shadow-xs whitespace-nowrap">
                             Image prédéfinie
                           </div>
-                        )}
+                        ) : null}
                         <button
                           type="button"
                           onClick={() => setIsCameraOpen(true)}
@@ -2389,7 +2501,7 @@ export default function HuntingReports() {
                   >
                     {isEnqueuing
                       ? 'Enregistrement...'
-                      : isCustomSpecies && !hasCaptured
+                      : isPhotoMandatory && !hasCaptured
                         ? 'Photo requise'
                         : geolocationStatus === 'loading' && !dialogGpsCoords
                           ? 'Attente GPS...'

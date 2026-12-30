@@ -70,7 +70,7 @@ import { isUserSuperAdmin } from "@/utils/navigation";
 import { apiRequest } from "@/lib/queryClient";
 import { exportArrayToCsv } from "@/utils/export";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Filter, KeyRound, Laptop, LayoutGrid, Loader2, MapPin, Settings2, Users as UsersIcon } from "lucide-react";
+import { Camera, Filter, KeyRound, Laptop, LayoutGrid, Loader2, MapPin, Settings2, Users as UsersIcon } from "lucide-react";
 
 function VirtualScrollWrapper<T>({
   items,
@@ -518,6 +518,123 @@ export default function Accounts() {
       setGpsToleranceInput(String(parsed));
     }
   };
+
+  // Politique du Carnet de Chasse : espèces par défaut par catégorie + mode photo
+  type CarnetSpeciesPolicy = {
+    showDefaultSpecies: { water: boolean; small: boolean; large: boolean };
+    photoMode: "camera_or_default" | "camera_only";
+  };
+  const DEFAULT_CARNET_SPECIES_POLICY: CarnetSpeciesPolicy = {
+    showDefaultSpecies: { water: true, small: true, large: true },
+    photoMode: "camera_or_default",
+  };
+
+  const { data: carnetSpeciesPolicyData, isLoading: isLoadingCarnetSpeciesPolicy } = useQuery<CarnetSpeciesPolicy>({
+    queryKey: ["/api/settings/carnet-species-policy"],
+    queryFn: async () => {
+      try {
+        const res = await apiRequest<Partial<CarnetSpeciesPolicy>>({
+          url: "/api/settings/carnet-species-policy",
+          method: "GET",
+          silent: true,
+        });
+        const sds = (res as any)?.showDefaultSpecies || {};
+        return {
+          showDefaultSpecies: {
+            water: sds.water !== false,
+            small: sds.small !== false,
+            large: sds.large !== false,
+          },
+          photoMode: (res as any)?.photoMode === "camera_only" ? "camera_only" : "camera_or_default",
+        };
+      } catch {
+        return DEFAULT_CARNET_SPECIES_POLICY;
+      }
+    },
+    refetchOnWindowFocus: false,
+  });
+
+  const effectiveCarnetSpeciesPolicy: CarnetSpeciesPolicy = carnetSpeciesPolicyData ?? DEFAULT_CARNET_SPECIES_POLICY;
+
+  const updateCarnetSpeciesPolicyMutation = useMutation({
+    mutationFn: async (nextPolicy: CarnetSpeciesPolicy) =>
+      apiRequest<CarnetSpeciesPolicy>({
+        url: "/api/settings/carnet-species-policy",
+        method: "POST",
+        data: nextPolicy,
+      }),
+    onMutate: async (nextPolicy) => {
+      const key = ["/api/settings/carnet-species-policy"];
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<CarnetSpeciesPolicy>(key);
+      queryClient.setQueryData(key, nextPolicy);
+      return { previous };
+    },
+    onSuccess: (saved) => {
+      queryClient.setQueryData(["/api/settings/carnet-species-policy"], saved);
+      toast({
+        title: "Règles du Carnet mises à jour",
+        description: "L'affichage des espèces et le mode photo ont été enregistrés.",
+      });
+    },
+    onError: (err: any, _vars, ctx) => {
+      if (ctx?.previous) {
+        queryClient.setQueryData(["/api/settings/carnet-species-policy"], ctx.previous);
+      }
+      const msg = err?.response?.data?.message || err?.message || "Impossible d'enregistrer les règles du Carnet.";
+      toast({ variant: "destructive", title: "Erreur", description: msg });
+    },
+  });
+
+  // Enregistrement simplifié des chasseurs (Agents uniquement)
+  const { data: hunterSimplifiedData, isLoading: isLoadingHunterSimplified } = useQuery<{ enabled: boolean }>({
+    queryKey: ["/api/settings/hunter-simplified-creation"],
+    queryFn: async () => {
+      try {
+        const res = await apiRequest<{ enabled?: boolean }>({
+          url: "/api/settings/hunter-simplified-creation",
+          method: "GET",
+          silent: true,
+        });
+        return { enabled: Boolean((res as any)?.enabled) };
+      } catch {
+        return { enabled: false };
+      }
+    },
+    refetchOnWindowFocus: false,
+  });
+
+  const toggleHunterSimplifiedMutation = useMutation({
+    mutationFn: async (enabled: boolean) =>
+      apiRequest<{ enabled: boolean }>({
+        url: "/api/settings/hunter-simplified-creation",
+        method: "POST",
+        data: { enabled },
+      }),
+    onMutate: async (enabled) => {
+      const key = ["/api/settings/hunter-simplified-creation"];
+      await queryClient.cancelQueries({ queryKey: key });
+      const previous = queryClient.getQueryData<{ enabled: boolean }>(key);
+      queryClient.setQueryData(key, { enabled });
+      return { previous };
+    },
+    onSuccess: (saved) => {
+      queryClient.setQueryData(["/api/settings/hunter-simplified-creation"], saved);
+      toast({
+        title: saved.enabled ? "Enregistrement simplifié activé" : "Enregistrement complet rétabli",
+        description: saved.enabled
+          ? "Les agents peuvent créer un chasseur avec Prénom, Nom, Nationalité et Téléphone uniquement."
+          : "Le formulaire complet est de nouveau exigé lors de la création d'un chasseur.",
+      });
+    },
+    onError: (err: any, _vars, ctx) => {
+      if (ctx?.previous) {
+        queryClient.setQueryData(["/api/settings/hunter-simplified-creation"], ctx.previous);
+      }
+      const msg = err?.response?.data?.message || err?.message || "Impossible de mettre à jour ce paramètre.";
+      toast({ variant: "destructive", title: "Erreur", description: msg });
+    },
+  });
 
   const { data: usersActivity = [] } = useQuery<UserActivitySummary[]>({
     queryKey: ["/api/domaines/nav-menu/users-activity"],
@@ -1885,6 +2002,35 @@ export default function Accounts() {
                       </div>
                     )}
                   </div>
+
+                  {/* Enregistrement simplifié des chasseurs (Agents uniquement) */}
+                  <div className="p-4 bg-white flex items-center justify-between gap-3">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <UserPlus className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                        <Label htmlFor="hunter-simplified-creation-toggle" className="text-sm font-semibold text-slate-900 cursor-pointer">
+                          Enregistrement simplifié des chasseurs (Agents)
+                        </Label>
+                      </div>
+                      <p className="text-xs text-slate-500 leading-snug">
+                        {hunterSimplifiedData?.enabled
+                          ? "Seuls Prénom, Nom, Pays / Nationalité et Téléphone sont obligatoires pour les agents (complétion ultérieure possible)."
+                          : "Le formulaire complet reste exigé lors de la création d'un compte chasseur par un agent."}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Badge variant="secondary" className="text-[11px] font-medium px-2 py-0.5 whitespace-nowrap">
+                        {hunterSimplifiedData?.enabled ? "Activé" : "Désactivé"}
+                      </Badge>
+                      <Switch
+                        id="hunter-simplified-creation-toggle"
+                        checked={Boolean(hunterSimplifiedData?.enabled)}
+                        disabled={isLoadingHunterSimplified || toggleHunterSimplifiedMutation.isPending}
+                        onCheckedChange={(checked: boolean) => toggleHunterSimplifiedMutation.mutate(checked)}
+                        className="data-[state=checked]:bg-emerald-600"
+                      />
+                    </div>
+                  </div>
                 </CardContent>
               </Card>
 
@@ -1893,11 +2039,11 @@ export default function Accounts() {
                 <CardHeader className="p-4 sm:p-5 pb-3 border-b border-slate-100">
                   <CardTitle className="text-base sm:text-lg">Paramètres Terrain et GPS</CardTitle>
                   <CardDescription className="text-xs sm:text-sm">
-                    Gestion de la géolocalisation et tolérance.
+                    Gestion de la géolocalisation, tolérance et règles du Carnet de Chasse.
                   </CardDescription>
                 </CardHeader>
-                <CardContent className="p-4 sm:p-5">
-                  <div className="flex items-center justify-between gap-3">
+                <CardContent className="p-0 divide-y divide-slate-100">
+                  <div className="p-4 sm:p-5 flex items-center justify-between gap-3">
                     <div className="space-y-0.5 min-w-0">
                       <Label htmlFor="terrain-gps-tolerance" className="text-sm font-semibold text-slate-900 block">
                         Tolérance GPS des déclarations
@@ -1929,6 +2075,144 @@ export default function Accounts() {
                       ) : (
                         <span className="text-xs text-slate-500 whitespace-nowrap">min (1 à 60)</span>
                       )}
+                    </div>
+                  </div>
+
+                  {/* Espèces par défaut affichées dans le Carnet de Chasse par catégorie de permis */}
+                  <div className="p-4 sm:p-5 space-y-3">
+                    <div className="space-y-0.5 min-w-0">
+                      <Label className="text-sm font-semibold text-slate-900 block">
+                        Espèces par défaut dans le Carnet de Chasse
+                      </Label>
+                      <p className="text-xs text-slate-500 leading-snug">
+                        Activez ou masquez la liste des espèces prédéfinies par catégorie. Si désactivé, seuls le bouton « + » et les espèces épinglées du chasseur apparaissent.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      {(
+                        [
+                          { key: "water", label: "Gibier d'eau" },
+                          { key: "small", label: "Petite chasse" },
+                          { key: "large", label: "Grande chasse" },
+                        ] as const
+                      ).map((catItem) => {
+                        const checked = effectiveCarnetSpeciesPolicy.showDefaultSpecies[catItem.key];
+                        return (
+                          <div
+                            key={catItem.key}
+                            className={`flex items-center justify-between gap-2 rounded-lg border px-3 py-2 transition-colors ${
+                              checked
+                                ? "bg-emerald-50/50 border-emerald-200/80"
+                                : "bg-slate-50/70 border-slate-200"
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <Label
+                                htmlFor={`carnet-default-species-${catItem.key}`}
+                                className="text-xs font-semibold text-slate-800 cursor-pointer block truncate"
+                              >
+                                {catItem.label}
+                              </Label>
+                              <span className="text-[11px] text-slate-500">
+                                {checked ? "Affichées" : "Masquées"}
+                              </span>
+                            </div>
+                            <Switch
+                              id={`carnet-default-species-${catItem.key}`}
+                              checked={checked}
+                              disabled={isLoadingCarnetSpeciesPolicy || updateCarnetSpeciesPolicyMutation.isPending}
+                              onCheckedChange={(nextVal: boolean) =>
+                                updateCarnetSpeciesPolicyMutation.mutate({
+                                  ...effectiveCarnetSpeciesPolicy,
+                                  showDefaultSpecies: {
+                                    ...effectiveCarnetSpeciesPolicy.showDefaultSpecies,
+                                    [catItem.key]: nextVal,
+                                  },
+                                })
+                              }
+                              className="data-[state=checked]:bg-emerald-600 shrink-0"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Mode photo des déclarations dans le Carnet de Chasse */}
+                  <div className="p-4 sm:p-5 space-y-2.5">
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <Camera className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                        <Label className="text-sm font-semibold text-slate-900 block">
+                          Mode photo des déclarations
+                        </Label>
+                      </div>
+                      <p className="text-xs text-slate-500 leading-snug">
+                        Détermine si le chasseur peut utiliser la photo prédéfinie du catalogue ou doit obligatoirement capturer une photo caméra.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5" role="radiogroup" aria-label="Mode photo des déclarations">
+                      <label
+                        className={`flex items-start gap-2.5 rounded-lg border px-3 py-2.5 cursor-pointer transition-colors ${
+                          effectiveCarnetSpeciesPolicy.photoMode === "camera_or_default"
+                            ? "bg-emerald-50/70 border-emerald-400"
+                            : "bg-white border-slate-200 hover:bg-slate-50"
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="carnet-photo-mode"
+                          value="camera_or_default"
+                          checked={effectiveCarnetSpeciesPolicy.photoMode === "camera_or_default"}
+                          disabled={isLoadingCarnetSpeciesPolicy || updateCarnetSpeciesPolicyMutation.isPending}
+                          onChange={() =>
+                            updateCarnetSpeciesPolicyMutation.mutate({
+                              ...effectiveCarnetSpeciesPolicy,
+                              photoMode: "camera_or_default",
+                            })
+                          }
+                          className="mt-0.5 h-4 w-4 accent-emerald-600 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <span className="text-xs font-semibold text-slate-900 block">
+                            Caméra ou photo prédéfinie
+                          </span>
+                          <span className="text-[11px] text-slate-500 leading-snug block">
+                            Choix libre entre capture caméra et photo par défaut du catalogue.
+                          </span>
+                        </div>
+                      </label>
+
+                      <label
+                        className={`flex items-start gap-2.5 rounded-lg border px-3 py-2.5 cursor-pointer transition-colors ${
+                          effectiveCarnetSpeciesPolicy.photoMode === "camera_only"
+                            ? "bg-amber-50/70 border-amber-400"
+                            : "bg-white border-slate-200 hover:bg-slate-50"
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="carnet-photo-mode"
+                          value="camera_only"
+                          checked={effectiveCarnetSpeciesPolicy.photoMode === "camera_only"}
+                          disabled={isLoadingCarnetSpeciesPolicy || updateCarnetSpeciesPolicyMutation.isPending}
+                          onChange={() =>
+                            updateCarnetSpeciesPolicyMutation.mutate({
+                              ...effectiveCarnetSpeciesPolicy,
+                              photoMode: "camera_only",
+                            })
+                          }
+                          className="mt-0.5 h-4 w-4 accent-amber-600 shrink-0"
+                        />
+                        <div className="min-w-0">
+                          <span className="text-xs font-semibold text-slate-900 block">
+                            Photo caméra uniquement
+                          </span>
+                          <span className="text-[11px] text-slate-500 leading-snug block">
+                            Capture caméra obligatoire (hors espèces déjà épinglées par le chasseur).
+                          </span>
+                        </div>
+                      </label>
                     </div>
                   </div>
                 </CardContent>

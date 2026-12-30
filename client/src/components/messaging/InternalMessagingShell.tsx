@@ -13,8 +13,17 @@ import InternalMessageComposer, {
 } from "@/components/messaging/InternalMessageComposer";
 import InternalMessageList from "@/components/messaging/InternalMessageList";
 import type { InternalMessageRecord } from "@/hooks/useInternalMessaging";
-import { Inbox, Mail, PenSquare, Search, Send, X } from "lucide-react";
+import { authenticatedFetch } from "@/lib/authenticatedFetch";
+import { useToast } from "@/hooks/use-toast";
+import { Inbox, Loader2, Mail, PenSquare, Phone, Search, Send, X } from "lucide-react";
 import { useState } from "react";
+
+function isPhoneSearchQuery(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!/^[\s+\-.()\/\u00a0\u202f]*\d[\d\s+\-.()\/\u00a0\u202f]{5,}$/.test(trimmed)) return false;
+  const digits = trimmed.replace(/\D/g, "");
+  return digits.length >= 7 && digits.length <= 15;
+}
 
 interface InternalMessagingShellProps {
   title?: string;
@@ -81,11 +90,51 @@ export default function InternalMessagingShell({
   showAdminQuickPick = false,
 }: InternalMessagingShellProps) {
   const [composeOpen, setComposeOpen] = useState(false);
+  const [composeInitialRecipient, setComposeInitialRecipient] = useState<string>("");
+  const [composeInitialLabel, setComposeInitialLabel] = useState<string>("");
+  const [resolvingPhone, setResolvingPhone] = useState(false);
+  const { toast } = useToast();
 
   const safeInbox = Array.isArray(inbox) ? inbox : [];
   const safeSent = Array.isArray(sent) ? sent : [];
   const unreadCount = safeInbox.filter((m: any) => m?.isRead === false).length;
   const canCompose = !inboxOnly && typeof onSubmitCompose === "function";
+  const showDirectPhoneLookup = canCompose && isPhoneSearchQuery(query);
+
+  const handleDirectPhoneLookup = async () => {
+    const raw = query.trim();
+    if (!raw || resolvingPhone) return;
+    setResolvingPhone(true);
+    try {
+      const res = await authenticatedFetch(`/api/users/resolve-identifier?ident=${encodeURIComponent(raw)}`);
+      if (!res.ok) {
+        toast({
+          title: "Destinataire introuvable",
+          description: `Aucun utilisateur trouvé pour le numéro « ${raw} ».`,
+          variant: "destructive",
+        });
+        return;
+      }
+      const userObj = await res.json();
+      const displayName =
+        [userObj.grade, userObj.firstName, userObj.lastName].filter(Boolean).join(" ").trim() ||
+        userObj.roleMetierLabel ||
+        userObj.roleMetier ||
+        userObj.username ||
+        raw;
+      setComposeInitialRecipient(raw);
+      setComposeInitialLabel(displayName);
+      setComposeOpen(true);
+    } catch {
+      toast({
+        title: "Erreur de recherche",
+        description: "Impossible de vérifier ce numéro pour le moment.",
+        variant: "destructive",
+      });
+    } finally {
+      setResolvingPhone(false);
+    }
+  };
 
   const handleComposeSubmit = async (
     payload: InternalMessageComposerSubmitPayload
@@ -94,6 +143,8 @@ export default function InternalMessagingShell({
     const ok = await onSubmitCompose(payload);
     if (ok) {
       setComposeOpen(false);
+      setComposeInitialRecipient("");
+      setComposeInitialLabel("");
     }
     return ok;
   };
@@ -123,7 +174,11 @@ export default function InternalMessagingShell({
             {canCompose && (
               <Button
                 type="button"
-                onClick={() => setComposeOpen(true)}
+                onClick={() => {
+                  setComposeInitialRecipient("");
+                  setComposeInitialLabel("");
+                  setComposeOpen(true);
+                }}
                 className="bg-neutral-900 hover:bg-neutral-800 text-white rounded-lg shadow-sm gap-2 px-4 h-9 sm:h-10 text-xs sm:text-sm font-medium shrink-0"
               >
                 <PenSquare className="h-4 w-4" />
@@ -192,7 +247,13 @@ export default function InternalMessagingShell({
                 type="text"
                 value={query}
                 onChange={(e) => onQueryChange(e.target.value)}
-                placeholder="Rechercher un message, un expéditeur..."
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && showDirectPhoneLookup) {
+                    e.preventDefault();
+                    void handleDirectPhoneLookup();
+                  }
+                }}
+                placeholder="Rechercher un message ou un n° de tél..."
                 className="h-9 w-full rounded-lg border border-gray-200 bg-white pl-9 pr-8 text-sm text-gray-800 placeholder:text-gray-400 shadow-xs outline-none transition-colors focus:border-green-600 focus:ring-2 focus:ring-green-600/15"
               />
               {query.trim().length > 0 && (
@@ -207,6 +268,25 @@ export default function InternalMessagingShell({
               )}
             </div>
           </div>
+          {showDirectPhoneLookup && (
+            <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50/80 px-3 py-2">
+              <div className="flex items-center gap-2 min-w-0 text-xs text-emerald-950">
+                <Phone className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                <span className="truncate">
+                  Écrire au numéro <strong>{query.trim()}</strong>
+                </span>
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                disabled={resolvingPhone}
+                onClick={() => void handleDirectPhoneLookup()}
+                className="h-7 px-3 bg-emerald-700 hover:bg-emerald-800 text-white text-xs whitespace-nowrap shrink-0"
+              >
+                {resolvingPhone ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Contacter"}
+              </Button>
+            </div>
+          )}
         </div>
 
         {/* Liste des messages (100 % largeur, ultra aérée) */}
@@ -271,7 +351,13 @@ export default function InternalMessagingShell({
                 defaultRegionValue={defaultRegionValue}
                 adminRecipients={adminRecipients}
                 showAdminQuickPick={showAdminQuickPick}
-                onCancel={() => setComposeOpen(false)}
+                initialRecipient={composeInitialRecipient}
+                initialRecipientLabel={composeInitialLabel}
+                onCancel={() => {
+                  setComposeOpen(false);
+                  setComposeInitialRecipient("");
+                  setComposeInitialLabel("");
+                }}
               />
             </div>
           </SheetContent>

@@ -2,9 +2,10 @@ import { useToast } from "@/hooks/use-toast";
 import { compressImageFileToWebp, resolveImageMime } from "@/lib/imageCompression";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { Pencil } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { CheckCircle2, Pencil } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 // removed user association feature (no DB column)
@@ -187,161 +188,182 @@ const SPECIAL_WEAPON_CODES = new Set([
   'lance-pierre', 'lancepierre', 'lance_pierre'
 ]);
 
-const hunterFormSchema = z.object({
-  // Informations personnelles
-  lastName: z.string().min(2, { message: "Le nom est requis" })
-    .regex(/^[a-zA-ZÀ-ÿ\s'-]+$/, { message: "Le nom ne peut contenir que des lettres" }),
-  firstName: z.string().min(2, { message: "Le prénom est requis" })
-    .regex(/^[a-zA-ZÀ-ÿ\s'-]+$/, { message: "Le prénom ne peut contenir que des lettres" }),
-  dateOfBirth: z.string().min(1, { message: "La date de naissance est requise" })
-    .refine(val => !isNaN(Date.parse(val)), { message: "Date de naissance invalide" })
-    .refine(val => {
-      const birthDate = new Date(val);
-      const today = new Date();
-      const age = today.getFullYear() - birthDate.getFullYear();
-      const monthDiff = today.getMonth() - birthDate.getMonth();
-      const dayDiff = today.getDate() - birthDate.getDate();
+const isAtLeast18YearsOld = (val: string): boolean => {
+  const birthDate = new Date(val);
+  const today = new Date();
+  const age = today.getFullYear() - birthDate.getFullYear();
+  const monthDiff = today.getMonth() - birthDate.getMonth();
+  const dayDiff = today.getDate() - birthDate.getDate();
+  const exactAge = age - (monthDiff < 0 || (monthDiff === 0 && dayDiff < 0) ? 1 : 0);
+  return exactAge >= 18;
+};
 
-      // Calcul précis de l'âge
-      const exactAge = age - (monthDiff < 0 || (monthDiff === 0 && dayDiff < 0) ? 1 : 0);
+function buildHunterFormSchema(simplified: boolean) {
+  return z.object({
+    // Informations personnelles
+    lastName: z.string().min(2, { message: "Le nom est requis" })
+      .regex(/^[a-zA-ZÀ-ÿ\s'-]+$/, { message: "Le nom ne peut contenir que des lettres" }),
+    firstName: z.string().min(2, { message: "Le prénom est requis" })
+      .regex(/^[a-zA-ZÀ-ÿ\s'-]+$/, { message: "Le prénom ne peut contenir que des lettres" }),
+    dateOfBirth: simplified
+      ? z.string().optional()
+          .refine(val => !val || !isNaN(Date.parse(val)), { message: "Date de naissance invalide" })
+          .refine(val => !val || isAtLeast18YearsOld(val), { message: "L'âge minimum est de 18 ans" })
+      : z.string().min(1, { message: "La date de naissance est requise" })
+          .refine(val => !isNaN(Date.parse(val)), { message: "Date de naissance invalide" })
+          .refine(val => isAtLeast18YearsOld(val), { message: "L'âge minimum est de 18 ans" }),
+    idNumber: simplified
+      ? z.string().optional().refine(val => !val || val.trim().length >= 5, {
+          message: "Le numéro de pièce d'identité doit contenir au moins 5 caractères",
+        })
+      : z.string().min(5, { message: "Le numéro de pièce d'identité est requis" }),
+    pays: z.string().min(1, { message: "Le pays est requis" }),
+    nationality: z.string().min(1, { message: "La nationalité est requise" }),
+    // Téléphone obligatoire en mode simplifié Agents (>= 6 chiffres), optionnel sinon
+    phone: simplified
+      ? z.string().refine(val => (val || '').replace(/[^0-9]/g, '').length >= 6, {
+          message: "Le numéro de téléphone est requis (minimum 6 chiffres)",
+        })
+      : z.string().optional(),
+    username: z.string().optional(),
+    address: z.string().optional(),
+    experience: z.coerce.number().min(0, { message: "L'expérience ne peut pas être négative" }).default(0),
+    profession: simplified
+      ? z.string().optional()
+      : z.string().min(2, { message: "La profession est requise" }),
+    category: z.enum(["resident", "coutumier", "touristique"], { message: "Veuillez sélectionner une catégorie valide" }),
+    region: z.string().optional(),
+    departement: z.string().optional(),
 
-      return exactAge >= 18;
-    }, { message: "L'âge minimum est de 18 ans" }),
-  idNumber: z.string().min(5, { message: "Le numéro de pièce d'identité est requis" }),
-  pays: z.string().min(1, { message: "Le pays est requis" }),
-  nationality: z.string().min(1, { message: "La nationalité est requise" }),
-  // Téléphone et adresse: optionnels si catégorie = 'touristique' (touriste)
-  phone: z.string().optional(),
-  username: z.string().optional(),
-  address: z.string().optional(),
-  experience: z.coerce.number().min(0, { message: "L'expérience ne peut pas être négative" }),
-  profession: z.string().min(2, { message: "La profession est requise" }),
-  category: z.enum(["resident", "coutumier", "touristique"], { message: "Veuillez sélectionner une catégorie valide" }),
-  region: z.string().optional(),
-  departement: z.string().optional(),
+    // Informations sur l'arme
+    weaponType: simplified
+      ? z.string().optional()
+      : z.string().min(1, { message: "Le type d'arme est requis" }),
+    weaponBrand: z.string().default(''),
+    weaponReference: z.string().default(''),
+    weaponCaliber: z.string().default(''),
+    weaponOtherDetails: z.string().optional(),
 
-  // Informations sur l'arme
-  weaponType: z.string().min(1, { message: "Le type d'arme est requis" }),
-  weaponBrand: z.string().default(''),
-  weaponReference: z.string().default(''),
-  weaponCaliber: z.string().default(''),
-  weaponOtherDetails: z.string().optional(),
+    // Documents justificatifs avec validation
+    idCardDocument: z.any()
+      .refine(file => validateFile(file), {
+        message: "Format de fichier non supporté ou taille supérieure à 5MB"
+      }),
+    idCardExpiryDate: z.string().optional()
+      .refine(date => !date || validateExpiryDate(date), {
+        message: "La pièce d'identité a expiré"
+      }),
 
-  // Documents justificatifs avec validation
-  idCardDocument: z.any()
-    .refine(file => validateFile(file), {
-      message: "Format de fichier non supporté ou taille supérieure à 5MB"
-    }),
-  idCardExpiryDate: z.string().optional()
-    .refine(date => !date || validateExpiryDate(date), {
-      message: "La pièce d'identité a expiré"
-    }),
+    weaponPermit: z.any()
+      .refine(file => validateFile(file), {
+        message: "Format de fichier non supporté ou taille supérieure à 5MB"
+      }),
+    weaponPermitIssueDate: z.string().optional()
+      .refine(date => !date || validateIssueDateNotFuture(date), {
+        message: "La date d'émission ne peut pas être dans le futur"
+      })
+      .refine(date => !date || validateIssueDateStillValid(date), {
+        message: "Ce document a expiré (validité : 1 an)"
+      }),
 
-  weaponPermit: z.any()
-    .refine(file => validateFile(file), {
-      message: "Format de fichier non supporté ou taille supérieure à 5MB"
-    }),
-  weaponPermitIssueDate: z.string().optional()
-    .refine(date => !date || validateIssueDateNotFuture(date), {
-      message: "La date d'émission ne peut pas être dans le futur"
-    })
-    .refine(date => !date || validateIssueDateStillValid(date), {
-      message: "Ce document a expiré (validité : 1 an)"
-    }),
+    hunterPhoto: z.any()
+      .refine(file => validateFile(file), {
+        message: "Format de fichier non supporté ou taille supérieure à 5MB"
+      }),
 
-  hunterPhoto: z.any()
-    .refine(file => validateFile(file), {
-      message: "Format de fichier non supporté ou taille supérieure à 5MB"
-    }),
+    treasuryStamp: z.any()
+      .refine(file => validateFile(file), {
+        message: "Format de fichier non supporté ou taille supérieure à 5MB"
+      }),
+    treasuryStampIssueDate: z.string().optional()
+      .refine(date => !date || validateIssueDateNotFuture(date), {
+        message: "La date d'émission ne peut pas être dans le futur"
+      })
+      .refine(date => !date || validateIssueDateStillValid(date), {
+        message: "Ce timbre a expiré (validité : 1 an)"
+      }),
 
-  treasuryStamp: z.any()
-    .refine(file => validateFile(file), {
-      message: "Format de fichier non supporté ou taille supérieure à 5MB"
-    }),
-  treasuryStampIssueDate: z.string().optional()
-    .refine(date => !date || validateIssueDateNotFuture(date), {
-      message: "La date d'émission ne peut pas être dans le futur"
-    })
-    .refine(date => !date || validateIssueDateStillValid(date), {
-      message: "Ce timbre a expiré (validité : 1 an)"
-    }),
+    weaponReceipt: z.any()
+      .refine(file => validateFile(file), {
+        message: "Format de fichier non supporté ou taille supérieure à 5MB"
+      }),
+    weaponReceiptIssueDate: z.string().optional()
+      .refine(date => !date || validateIssueDateNotFuture(date), {
+        message: "La date d'émission ne peut pas être dans le futur"
+      })
+      .refine(date => !date || validateIssueDateStillValid(date), {
+        message: "Cette quittance a expiré (validité : 1 an)"
+      }),
 
-  weaponReceipt: z.any()
-    .refine(file => validateFile(file), {
-      message: "Format de fichier non supporté ou taille supérieure à 5MB"
-    }),
-  weaponReceiptIssueDate: z.string().optional()
-    .refine(date => !date || validateIssueDateNotFuture(date), {
-      message: "La date d'émission ne peut pas être dans le futur"
-    })
-    .refine(date => !date || validateIssueDateStillValid(date), {
-      message: "Cette quittance a expiré (validité : 1 an)"
-    }),
+    insurance: z.any()
+      .refine(file => validateFile(file), {
+        message: "Format de fichier non supporté ou taille supérieure à 5MB"
+      }),
+    insuranceIssueDate: z.string().optional()
+      .refine(date => !date || validateIssueDateNotFuture(date), {
+        message: "La date d'émission ne peut pas être dans le futur"
+      })
+      .refine(date => !date || validateIssueDateStillValid(date), {
+        message: "Cette assurance a expiré (validité : 1 an)"
+      }),
 
-  insurance: z.any()
-    .refine(file => validateFile(file), {
-      message: "Format de fichier non supporté ou taille supérieure à 5MB"
-    }),
-  insuranceIssueDate: z.string().optional()
-    .refine(date => !date || validateIssueDateNotFuture(date), {
-      message: "La date d'émission ne peut pas être dans le futur"
-    })
-    .refine(date => !date || validateIssueDateStillValid(date), {
-      message: "Cette assurance a expiré (validité : 1 an)"
-    }),
+    // Document optionnel
+    moralCertificate: z.any().optional(),
+    moralCertificateExpiryDate: z.string().optional()
+      .refine(date => !date || validateExpiryDate(date), {
+        message: "Le document a expiré"
+      })
+  }).superRefine((vals, ctx) => {
+    if (!simplified) {
+      // Rendre adresse, région et département obligatoires sauf pour la catégorie 'touristique'
+      const cat = (vals.category || '').toString().trim().toLowerCase();
+      const isTourist = cat === 'touristique' || cat.startsWith('tour');
+      if (!isTourist) {
+        const address = (vals.address || '').toString().trim();
+        if (!address || address.length < 3) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['address'], message: "L'adresse est requise (minimum 3 caractères)" });
+        }
+        const region = (vals.region || '').toString().trim();
+        if (!region) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['region'], message: "La région est requise" });
+        }
+        const departement = (vals.departement || '').toString().trim();
+        if (!departement) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['departement'], message: "Le département est requis" });
+        }
+      }
 
-  // Document optionnel
-  moralCertificate: z.any().optional(),
-  moralCertificateExpiryDate: z.string().optional()
-    .refine(date => !date || validateExpiryDate(date), {
-      message: "Le document a expiré"
-    })
-}).superRefine((vals, ctx) => {
-  // Rendre adresse, région et département obligatoires sauf pour la catégorie 'touristique'
-  const cat = (vals.category || '').toString().trim().toLowerCase();
-  const isTourist = cat === 'touristique' || cat.startsWith('tour');
-  if (!isTourist) {
-    const address = (vals.address || '').toString().trim();
-    if (!address || address.length < 3) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['address'], message: "L'adresse est requise (minimum 3 caractères)" });
+      // Rendre les champs marque/calibre non obligatoires pour arbalète / arc / lance-pierre (référence toujours optionnelle)
+      const code = vals.weaponType || '';
+      const normalized = normalizeStr(code);
+      const isSpecial = SPECIAL_WEAPON_CODES.has(normalized);
+      if (!isSpecial) {
+        if (!vals.weaponBrand || vals.weaponBrand.trim().length === 0) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['weaponBrand'], message: "La marque de l'arme est requise" });
+        }
+        if (!vals.weaponCaliber || vals.weaponCaliber.trim().length === 0) {
+          ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['weaponCaliber'], message: "Le calibre de l'arme est requis" });
+        }
+      }
     }
-    const region = (vals.region || '').toString().trim();
-    if (!region) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['region'], message: "La région est requise" });
-    }
-    const departement = (vals.departement || '').toString().trim();
-    if (!departement) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['departement'], message: "Le département est requis" });
-    }
-  }
 
-  // Rendre les champs marque/calibre non obligatoires pour arbalète / arc / lance-pierre (référence toujours optionnelle)
-  const code = vals.weaponType || '';
-  const normalized = normalizeStr(code);
-  const isSpecial = SPECIAL_WEAPON_CODES.has(normalized);
-  if (!isSpecial) {
-    if (!vals.weaponBrand || vals.weaponBrand.trim().length === 0) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['weaponBrand'], message: "La marque de l'arme est requise" });
+    // Si un justificatif avec date est téléversé, exiger la date associée
+    if (vals.idCardDocument instanceof File && !vals.idCardExpiryDate) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['idCardExpiryDate'], message: "La date d'expiration de la pièce d'identité est requise" });
     }
-    if (!vals.weaponCaliber || vals.weaponCaliber.trim().length === 0) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['weaponCaliber'], message: "Le calibre de l'arme est requis" });
+    if (vals.weaponPermit instanceof File && !vals.weaponPermitIssueDate) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['weaponPermitIssueDate'], message: "La date d'émission du permis de port d'arme est requise" });
     }
-  }
+    if (vals.weaponReceipt instanceof File && !vals.weaponReceiptIssueDate) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['weaponReceiptIssueDate'], message: "La date d'émission de la quittance est requise" });
+    }
+    if (vals.insurance instanceof File && !vals.insuranceIssueDate) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['insuranceIssueDate'], message: "La date d'émission de l'assurance est requise" });
+    }
+  });
+}
 
-  // Si un justificatif avec date est téléversé, exiger la date associée
-  if (vals.idCardDocument instanceof File && !vals.idCardExpiryDate) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['idCardExpiryDate'], message: "La date d'expiration de la pièce d'identité est requise" });
-  }
-  if (vals.weaponPermit instanceof File && !vals.weaponPermitIssueDate) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['weaponPermitIssueDate'], message: "La date d'émission du permis de port d'arme est requise" });
-  }
-  if (vals.weaponReceipt instanceof File && !vals.weaponReceiptIssueDate) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['weaponReceiptIssueDate'], message: "La date d'émission de la quittance est requise" });
-  }
-  if (vals.insurance instanceof File && !vals.insuranceIssueDate) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['insuranceIssueDate'], message: "La date d'émission de l'assurance est requise" });
-  }
-});
+const hunterFormSchema = buildHunterFormSchema(false);
 
 type HunterFormData = z.infer<typeof hunterFormSchema>;
 
@@ -371,11 +393,39 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
     });
   }, []);
   const isFieldLocked = useCallback((fieldName: string) => isEditing && !unlockedFields.has(fieldName), [isEditing, unlockedFields]);
+  const [isSimplifiedExistingHunter, setIsSimplifiedExistingHunter] = useState(false);
 
-  // user association removed
+  // Paramètre administratif : enregistrement simplifié des chasseurs pour les agents
+  const { data: simplifiedSettingData } = useQuery<{ enabled: boolean }>({
+    queryKey: ["/api/settings/hunter-simplified-creation"],
+    queryFn: async () => {
+      try {
+        const res = await apiRequest<{ enabled?: boolean }>({
+          url: "/api/settings/hunter-simplified-creation",
+          method: "GET",
+          silent: true,
+        });
+        return { enabled: Boolean((res as any)?.enabled) };
+      } catch {
+        return { enabled: false };
+      }
+    },
+    enabled: open,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  });
+
+  const isSimplifiedActive =
+    (!isEditing && Boolean(simplifiedSettingData?.enabled)) ||
+    (isEditing && (Boolean(simplifiedSettingData?.enabled) || isSimplifiedExistingHunter));
+
+  const activeSchema = useMemo(() => buildHunterFormSchema(isSimplifiedActive), [isSimplifiedActive]);
+  const activeSchemaRef = useRef(activeSchema);
+  activeSchemaRef.current = activeSchema;
 
   const form = useForm<z.infer<typeof hunterFormSchema>>({
-    resolver: zodResolver(hunterFormSchema),
+    resolver: (values, context, options) =>
+      zodResolver(activeSchemaRef.current as any)(values, context, options),
     mode: "onChange",
     defaultValues: {
       lastName: "",
@@ -586,10 +636,15 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
       (async () => {
         try {
           const hunterData = await apiRequest<any>({ url: `/api/hunters/${hunterId}?includeDocuments=true`, method: 'GET' });
-          // Format de la date pour l'input date
-          const formattedDate = hunterData.dateOfBirth
+          // Format de la date pour l'input date (masquer la date sentinelle 1900-01-01 issue du mode simplifié)
+          const rawFormattedDate = hunterData.dateOfBirth
             ? format(new Date(hunterData.dateOfBirth), "yyyy-MM-dd")
-            : format(new Date(), "yyyy-MM-dd");
+            : "";
+          const isPlaceholderDob = rawFormattedDate === "1900-01-01";
+          const rawIdNumberStr = String(hunterData.idNumber || "");
+          const isPlaceholderIdNumber = rawIdNumberStr.startsWith("TEMP-");
+          setIsSimplifiedExistingHunter(isPlaceholderDob || isPlaceholderIdNumber);
+          const formattedDate = isPlaceholderDob ? "" : rawFormattedDate;
 
           // Préparer les données des documents
           const documentFields: Record<string, any> = {};
@@ -664,7 +719,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
             dateOfBirth: formattedDate,
             pays: hunterData.pays || "Sénégal",
             nationality: hunterData.nationality || getNationality(hunterData.pays) || "sénégalaise",
-            idNumber: hunterData.idNumber || "",
+            idNumber: isPlaceholderIdNumber ? "" : rawIdNumberStr,
             phone: hunterData.phone || "",
             address: hunterData.address || "",
             experience: hunterData.experience || 0,
@@ -811,8 +866,16 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
     }
   }, [isEditing, weaponCalibers, form]);
 
+  // Réinitialiser les erreurs de validation si le mode simplifié bascule après ouverture
+  useEffect(() => {
+    form.clearErrors();
+  }, [isSimplifiedActive, form]);
+
   // Fonction pour calculer l'âge et déterminer si le chasseur est mineur
-  const calculateAge = (dateOfBirth: string): { age: number; isMinor: boolean } => {
+  const calculateAge = (dateOfBirth?: string): { age: number; isMinor: boolean } => {
+    if (!dateOfBirth || isNaN(Date.parse(dateOfBirth))) {
+      return { age: 18, isMinor: false };
+    }
     const birthDate = new Date(dateOfBirth);
     const today = new Date();
     const age = today.getFullYear() - birthDate.getFullYear();
@@ -901,9 +964,22 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
       const payload: any = {
         ...rest,
         departement: departement || null,
-        experience: Number(rest.experience),
+        experience: Number(rest.experience || 0),
         isMinor,
       };
+
+      // En mode simplifié création, ne pas enregistrer un type d'arme par défaut si aucune info arme n'a été saisie
+      if (
+        isSimplifiedActive &&
+        !isEditing &&
+        !form.getFieldState('weaponType').isDirty &&
+        !String(payload.weaponBrand || '').trim() &&
+        !String(payload.weaponCaliber || '').trim() &&
+        !String(payload.weaponReference || '').trim() &&
+        !String(payload.weaponOtherDetails || '').trim()
+      ) {
+        payload.weaponType = null;
+      }
 
       // Coercions pour garantir la persistance des modifications
       const wtCode = String(payload.weaponType || '').trim();
@@ -1007,6 +1083,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
     dateOfBirth: "Date de naissance",
     pays: "Pays",
     nationality: "Nationalité",
+    phone: "Téléphone",
     idNumber: "N° Pièce d'identité",
     address: "Adresse",
     experience: "Expérience",
@@ -1099,6 +1176,14 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
         ) : (
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit, onFormError)} className="space-y-4">
+            {isSimplifiedActive && (
+              <div className="flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 text-xs text-emerald-950">
+                <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" />
+                <p className="leading-snug">
+                  <strong>Enregistrement simplifié actif :</strong> seuls <strong>Prénom</strong>, <strong>Nom</strong>, <strong>Pays / Nationalité</strong> et <strong>Téléphone</strong> sont obligatoires. Les autres champs pourront être complétés ultérieurement.
+                </p>
+              </div>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <FormField
                 control={form.control}
@@ -1156,7 +1241,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                   maxBirthDate.setFullYear(maxBirthDate.getFullYear() - 18);
                   return (
                     <FormItem>
-                      <FormLabel>Date de Naissance * {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('dateOfBirth')}><Pencil className={`h-3 w-3 ${unlockedFields.has('dateOfBirth') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                      <FormLabel>{isSimplifiedActive ? "Date de Naissance" : "Date de Naissance *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('dateOfBirth')}><Pencil className={`h-3 w-3 ${unlockedFields.has('dateOfBirth') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
                       <FormControl>
                         <DatePickerInput
                           name={field.name}
@@ -1214,7 +1299,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
               name="idNumber"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Numéro de Pièce d'Identité ou de passeport * {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('idNumber')}><Pencil className={`h-3 w-3 ${unlockedFields.has('idNumber') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                  <FormLabel>{isSimplifiedActive ? "Numéro de Pièce d'Identité ou de passeport" : "Numéro de Pièce d'Identité ou de passeport *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('idNumber')}><Pencil className={`h-3 w-3 ${unlockedFields.has('idNumber') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
                   <FormControl>
                     <Input
                       placeholder="Numéro de Pièce d'Identité ou de passeport"
@@ -1262,7 +1347,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
 
                 return (
                   <FormItem>
-                    <FormLabel>Téléphone {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('phone')}><Pencil className={`h-3 w-3 ${unlockedFields.has('phone') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                    <FormLabel>{isSimplifiedActive ? "Téléphone *" : "Téléphone"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('phone')}><Pencil className={`h-3 w-3 ${unlockedFields.has('phone') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
                     <FormControl>
                       <div className="flex items-center max-w-[250px] mx-auto">
                         {dialCode && (
@@ -1329,7 +1414,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
               name="address"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Adresse * {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('address')}><Pencil className={`h-3 w-3 ${unlockedFields.has('address') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                  <FormLabel>{isSimplifiedActive ? "Adresse" : "Adresse *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('address')}><Pencil className={`h-3 w-3 ${unlockedFields.has('address') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
                   <FormControl>
                     <Textarea placeholder="Adresse" disabled={isFieldLocked('address')} {...field} />
                   </FormControl>
@@ -1343,7 +1428,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
               name="experience"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Années d'expérience de chasse * {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('experience')}><Pencil className={`h-3 w-3 ${unlockedFields.has('experience') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                  <FormLabel>{isSimplifiedActive ? "Années d'expérience de chasse" : "Années d'expérience de chasse *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('experience')}><Pencil className={`h-3 w-3 ${unlockedFields.has('experience') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
                   <FormControl>
                     <Input type="number" min="0" {...field} className="text-center font-bold max-w-[140px] mx-auto" disabled={isFieldLocked('experience')} />
                   </FormControl>
@@ -1357,7 +1442,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
               name="profession"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Profession * {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('profession')}><Pencil className={`h-3 w-3 ${unlockedFields.has('profession') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                  <FormLabel>{isSimplifiedActive ? "Profession" : "Profession *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('profession')}><Pencil className={`h-3 w-3 ${unlockedFields.has('profession') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
                   <FormControl>
                     <Input
                       placeholder="Profession"
@@ -1427,7 +1512,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
               name="category"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>Catégorie * {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('category')}><Pencil className={`h-3 w-3 ${unlockedFields.has('category') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                  <FormLabel>{isSimplifiedActive ? "Catégorie" : "Catégorie *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('category')}><Pencil className={`h-3 w-3 ${unlockedFields.has('category') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
                   <Select
                     onValueChange={field.onChange}
                     value={field.value}
@@ -1456,7 +1541,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                   name="region"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Région de résidence * {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('region')}><Pencil className={`h-3 w-3 ${unlockedFields.has('region') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                      <FormLabel>{isSimplifiedActive ? "Région de résidence" : "Région de résidence *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('region')}><Pencil className={`h-3 w-3 ${unlockedFields.has('region') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
                       <Select
                         onValueChange={field.onChange}
                         value={field.value}
@@ -1493,7 +1578,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                   name="departement"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Département * {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('departement')}><Pencil className={`h-3 w-3 ${unlockedFields.has('departement') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                      <FormLabel>{isSimplifiedActive ? "Département" : "Département *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('departement')}><Pencil className={`h-3 w-3 ${unlockedFields.has('departement') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
                       <Select
                         onValueChange={field.onChange}
                         value={field.value}
@@ -1527,7 +1612,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                   name="weaponType"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>Type d'arme * {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('weaponType')}><Pencil className={`h-3 w-3 ${unlockedFields.has('weaponType') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                      <FormLabel>{isSimplifiedActive ? "Type d'arme" : "Type d'arme *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('weaponType')}><Pencil className={`h-3 w-3 ${unlockedFields.has('weaponType') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
                       <Select onValueChange={field.onChange} value={field.value} disabled={isFieldLocked('weaponType')}>
                         <FormControl>
                           <SelectTrigger>
@@ -1553,7 +1638,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                   name="weaponBrand"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{isSpecialWeapon ? "Marque de l'arme" : "Marque de l'arme *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('weaponBrand')}><Pencil className={`h-3 w-3 ${unlockedFields.has('weaponBrand') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                      <FormLabel>{isSpecialWeapon || isSimplifiedActive ? "Marque de l'arme" : "Marque de l'arme *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('weaponBrand')}><Pencil className={`h-3 w-3 ${unlockedFields.has('weaponBrand') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
                       <Select
                         onValueChange={field.onChange}
                         value={field.value}
@@ -1584,7 +1669,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                   name="weaponCaliber"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{isSpecialWeapon ? "Calibre" : "Calibre *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('weaponCaliber')}><Pencil className={`h-3 w-3 ${unlockedFields.has('weaponCaliber') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                      <FormLabel>{isSpecialWeapon || isSimplifiedActive ? "Calibre" : "Calibre *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('weaponCaliber')}><Pencil className={`h-3 w-3 ${unlockedFields.has('weaponCaliber') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
                       <Select
                         onValueChange={field.onChange}
                         value={field.value}

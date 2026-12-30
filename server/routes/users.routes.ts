@@ -7,6 +7,7 @@ import { db } from '../db.js';
 import { getDepartementCentroid, getRegionCentroid } from '../lib/geoAgentLookup.js';
 import { resolveUserActiveDomains, syncUserDomainToAffectation } from '../lib/agentSyncUtils.js';
 import { buildParticipantMap } from '../lib/messagingParticipants.js';
+import { checkDistributedRateLimit } from '../lib/redisClient.js';
 import { validateEmailDomainDeliverable } from '../lib/emailDomainValidation.js';
 import { comparePassword } from '../lib/passwordHash.js';
 import {
@@ -1345,11 +1346,20 @@ router.get('/', isAuthenticated, isAdmin, async (req: Request<{}, {}, {}, UserLi
   }
 });
 
-// Résoudre un utilisateur par identifiant (matricule, tel, email) pour messagerie directe
+// Résoudre un utilisateur par identifiant (téléphone avec/sans indicatif, matricule, email, pièce d'identité) pour messagerie directe
 router.get('/resolve-identifier', isAuthenticated, async (req, res) => {
   try {
-    const ident = req.query.ident as string;
-    if (!ident) return res.status(400).json({ message: "Identifiant requis" });
+    const currentUserId = Number((req as any)?.user?.id || 0);
+    if (currentUserId > 0) {
+      const rl = await checkDistributedRateLimit(`resolve-ident:${currentUserId}`, 40, 60_000);
+      if (!rl.allowed) {
+        return res.status(429).json({ message: 'Trop de recherches effectuées. Patientez quelques instants.' });
+      }
+    }
+    const ident = String(req.query.ident || '').trim();
+    if (!ident || ident.length < 2) {
+      return res.status(400).json({ message: "Identifiant ou numéro de téléphone requis" });
+    }
     const user = await storage.findUserByIdentifier(ident);
     if (!user || !user.id) {
       return res.status(404).json({ message: "Utilisateur non trouvé" });

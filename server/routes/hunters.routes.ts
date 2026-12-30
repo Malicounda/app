@@ -17,6 +17,7 @@ import { sendCachedBinary } from '../lib/httpMediaCache.js';
 import { resolveStoredBinary } from '../lib/objectStorage.js';
 import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
 import { parsePaginationParams, setPaginationHeaders } from '../lib/pagination.js';
+import { getHunterSimplifiedCreationEnabled } from './settings.routes.js';
 
 
 const router = Router();
@@ -33,8 +34,8 @@ router.use((req, res, next) => {
 const baseHunterSchema = z.object({
   firstName: z.string().min(1, "Le prénom est requis"),
   lastName: z.string().min(1, "Le nom est requis"),
-  // Important: la DB exige date_of_birth NOT NULL
-  dateOfBirth: z.string().or(z.date()),
+  // Important: la DB exige date_of_birth NOT NULL (optionnel uniquement si mode simplifié Agents activé)
+  dateOfBirth: z.union([z.string(), z.date()]).optional().nullable(),
   phone: z.string().optional().nullable(),
   idNumber: z.string().optional().nullable(),
   address: z.string().optional().nullable(),
@@ -746,17 +747,100 @@ router.post('/', isAuthenticated, async (req: Request, res: Response) => {
 
     // Enforcer le périmètre selon le rôle
     const role = normalizeRole((req.user as any)?.role as string | undefined);
-    const userRegion = String((req.user as any)?.region || '');
+    const isSuperAdmin = Boolean((req.user as any)?.isSuperAdmin);
+    const isOperationalAgentOrAdmin =
+      isSuperAdmin ||
+      [
+        'admin',
+        'superadmin',
+        'super_admin',
+        'agent',
+        'sub_agent',
+        'agent_secteur',
+        'sous_secteur',
+        'brigade',
+        'triage',
+        'poste_control',
+        'poste_controle',
+      ].includes(String(role || '').toLowerCase());
+    const simplifiedEnabled = isOperationalAgentOrAdmin
+      ? await getHunterSimplifiedCreationEnabled()
+      : false;
 
     // Construire une copie mutable
-    const scopedHunterData: typeof hunterData = { ...hunterData } as any;
+    const scopedHunterData: Record<string, any> = { ...hunterData };
     // Compat: si le frontend envoie 'zone', le mapper vers 'departement'
     if (!scopedHunterData.departement && typeof (req.body as any)?.zone === 'string' && (req.body as any).zone.trim() !== '') {
-      (scopedHunterData as any).departement = (req.body as any).zone;
+      scopedHunterData.departement = (req.body as any).zone;
     }
     // S'assurer que dateOfBirth transite bien même si côté client envoie une string
     if ((req.body as any)?.dateOfBirth && scopedHunterData.dateOfBirth === undefined) {
-      (scopedHunterData as any).dateOfBirth = (req.body as any).dateOfBirth;
+      scopedHunterData.dateOfBirth = (req.body as any).dateOfBirth;
+    }
+
+    const rawDob = scopedHunterData.dateOfBirth;
+    const hasValidDob =
+      rawDob instanceof Date
+        ? !Number.isNaN(rawDob.getTime())
+        : typeof rawDob === 'string' && rawDob.trim().length > 0 && !Number.isNaN(Date.parse(rawDob));
+
+    if (simplifiedEnabled) {
+      const phoneDigits = String(scopedHunterData.phone || '').replace(/[^0-9]/g, '');
+      if (phoneDigits.length < 6) {
+        return res.status(400).json({
+          message: 'Le numéro de téléphone est obligatoire (minimum 6 chiffres) en mode simplifié.',
+          field: 'phone',
+        });
+      }
+      const paysVal = String(scopedHunterData.pays || '').trim();
+      const natVal = String(scopedHunterData.nationality || '').trim();
+      if (!paysVal && !natVal) {
+        return res.status(400).json({
+          message: 'Le pays ou la nationalité est obligatoire en mode simplifié.',
+          field: 'pays',
+        });
+      }
+      if (!paysVal && natVal) {
+        scopedHunterData.pays = natVal;
+      }
+      if (!natVal && paysVal) {
+        scopedHunterData.nationality = paysVal;
+      }
+
+      if (!hasValidDob) {
+        scopedHunterData.dateOfBirth = '1900-01-01';
+        scopedHunterData.isMinor = false;
+      }
+      const rawIdTrim = typeof scopedHunterData.idNumber === 'string' ? scopedHunterData.idNumber.trim() : '';
+      if (!rawIdTrim) {
+        scopedHunterData.idNumber = `TEMP-${Date.now().toString(36).toUpperCase()}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
+      }
+      if (scopedHunterData.address === undefined || scopedHunterData.address === null) {
+        scopedHunterData.address = '';
+      }
+      if (scopedHunterData.profession === undefined || scopedHunterData.profession === null) {
+        scopedHunterData.profession = '';
+      }
+      const expNum = Number(scopedHunterData.experience);
+      scopedHunterData.experience = Number.isFinite(expNum) && expNum >= 0 ? expNum : 0;
+      if (!scopedHunterData.category || String(scopedHunterData.category).trim() === '') {
+        const paysNorm = String(scopedHunterData.pays || '')
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .toLowerCase();
+        scopedHunterData.category = paysNorm.includes('senegal') ? 'resident' : 'touristique';
+      }
+      if (!scopedHunterData.region && (req.user as any)?.region) {
+        scopedHunterData.region = String((req.user as any).region);
+      }
+      if (!scopedHunterData.departement && (req.user as any)?.departement) {
+        scopedHunterData.departement = String((req.user as any).departement);
+      }
+    } else if (!hasValidDob) {
+      return res.status(400).json({
+        message: 'La date de naissance est requise.',
+        field: 'dateOfBirth',
+      });
     }
 
     // Politique mise à jour: les agents régionaux et agents de secteur peuvent créer
@@ -765,7 +849,7 @@ router.post('/', isAuthenticated, async (req: Request, res: Response) => {
 
     // Unicité par numéro de pièce d'identité (idNumber) pour éviter les doublons de compte chasseur
     try {
-      const rawId = (hunterData as any)?.idNumber ?? (req.body as any)?.idNumber;
+      const rawId = scopedHunterData.idNumber ?? (req.body as any)?.idNumber;
       const idNum = typeof rawId === 'string' ? rawId.trim() : '';
       if (idNum) {
         const exists = await db.execute(sql`

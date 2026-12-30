@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { User as UserIcon, Users as UsersIcon } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { compressImageFileToWebp, isImageUploadFile } from "@/lib/imageCompression";
 
 export interface InternalMessageComposerTarget {
@@ -45,12 +45,14 @@ interface InternalMessageComposerProps {
   defaultRegionValue?: string;
   adminRecipients?: Array<{ value: string; label: string }>;
   showAdminQuickPick?: boolean;
+  initialRecipient?: string;
+  initialRecipientLabel?: string;
   onCancel?: () => void;
 }
 
 const MAX_ATTACHMENT_SIZE = 5 * 1024 * 1024; // 5 Mo
 
-const INDIVIDUAL_PLACEHOLDER = "Matricule, e-mail ou numéro de pièce d'identité";
+const INDIVIDUAL_PLACEHOLDER = "Téléphone (avec/sans indicatif), matricule, e-mail ou pièce d'identité";
 
 export function InternalMessageComposer({
   loading,
@@ -64,6 +66,8 @@ export function InternalMessageComposer({
   defaultRegionValue,
   adminRecipients = [],
   showAdminQuickPick = false,
+  initialRecipient,
+  initialRecipientLabel,
   onCancel,
 }: InternalMessageComposerProps) {
   const hasGroupMode = allowGroup && regionTargets.length > 0;
@@ -81,8 +85,16 @@ export function InternalMessageComposer({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [mode, setMode] = useState<"individual" | "group">(initialMode);
   const [message, setMessage] = useState("");
-  const [recipientValue, setRecipientValue] = useState("");
+  const [recipientValue, setRecipientValue] = useState(initialRecipient || "");
   const [recipientSelected, setRecipientSelected] = useState(false);
+
+  useEffect(() => {
+    if (initialRecipient && initialRecipient.trim()) {
+      setMode("individual");
+      setRecipientValue(initialRecipient.trim());
+      setRecipientSelected(false);
+    }
+  }, [initialRecipient]);
   const [selectedTargets, setSelectedTargets] = useState<string[]>([]);
   const [attachment, setAttachment] = useState<File | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -126,7 +138,7 @@ export function InternalMessageComposer({
     if (mode === "individual" && hasIndividualMode) {
       const trimmedRecipient = recipientValue.trim();
       if (!trimmedRecipient) {
-        setError("Veuillez saisir le matricule, l'e-mail ou le numéro de pièce d'identité du destinataire.");
+        setError("Veuillez saisir le numéro de téléphone, matricule, e-mail ou numéro de pièce d'identité du destinataire.");
         return;
       }
       const result = await onSubmit({
@@ -243,8 +255,13 @@ export function InternalMessageComposer({
                 />
               </div>
             </div>
+            {initialRecipientLabel && recipientValue.trim() === (initialRecipient || "").trim() && (
+              <p className="text-xs font-medium text-emerald-700 leading-snug">
+                Destinataire identifié : {initialRecipientLabel}
+              </p>
+            )}
             <p className="text-xs text-gray-500 leading-snug">
-              Indiquez le matricule, l'adresse e-mail ou le numéro de pièce d'identité du destinataire. Vous pouvez en mettre plusieurs en les séparant par ";".
+              Indiquez le numéro de téléphone (avec ou sans indicatif, espaces acceptés), le matricule, l'adresse e-mail ou le numéro de pièce d'identité du destinataire. Vous pouvez en mettre plusieurs en les séparant par ";".
             </p>
           </div>
         )}

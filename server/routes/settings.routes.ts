@@ -2226,6 +2226,214 @@ router.post('/guide-declaration-validation', isAuthenticated, async (req, res) =
   }
 });
 
+// ============ POLITIQUE ESPECES ET PHOTO DU CARNET DE CHASSE ============
+
+export interface CarnetSpeciesPolicy {
+  showDefaultSpecies: {
+    water: boolean;
+    small: boolean;
+    large: boolean;
+  };
+  photoMode: 'camera_or_default' | 'camera_only';
+}
+
+export const DEFAULT_CARNET_SPECIES_POLICY: CarnetSpeciesPolicy = {
+  showDefaultSpecies: {
+    water: true,
+    small: true,
+    large: true,
+  },
+  photoMode: 'camera_or_default',
+};
+
+const CARNET_SPECIES_POLICY_KEY = 'carnet_species_policy';
+const CARNET_SPECIES_POLICY_CACHE_TTL_MS = 60_000;
+let carnetSpeciesPolicyCache: { policy: CarnetSpeciesPolicy; expiresAt: number } | null = null;
+
+const carnetSpeciesPolicySchema = z.object({
+  showDefaultSpecies: z.object({
+    water: z.boolean(),
+    small: z.boolean(),
+    large: z.boolean(),
+  }),
+  photoMode: z.enum(['camera_or_default', 'camera_only']),
+});
+
+function sanitizeCarnetSpeciesPolicy(raw: unknown): CarnetSpeciesPolicy {
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_CARNET_SPECIES_POLICY, showDefaultSpecies: { ...DEFAULT_CARNET_SPECIES_POLICY.showDefaultSpecies } };
+    const src = parsed as any;
+    const sds = src.showDefaultSpecies && typeof src.showDefaultSpecies === 'object' ? src.showDefaultSpecies : {};
+    return {
+      showDefaultSpecies: {
+        water: sds.water !== false,
+        small: sds.small !== false,
+        large: sds.large !== false,
+      },
+      photoMode: src.photoMode === 'camera_only' ? 'camera_only' : 'camera_or_default',
+    };
+  } catch {
+    return {
+      showDefaultSpecies: { ...DEFAULT_CARNET_SPECIES_POLICY.showDefaultSpecies },
+      photoMode: DEFAULT_CARNET_SPECIES_POLICY.photoMode,
+    };
+  }
+}
+
+export async function getCarnetSpeciesPolicy(): Promise<CarnetSpeciesPolicy> {
+  const now = Date.now();
+  if (carnetSpeciesPolicyCache && carnetSpeciesPolicyCache.expiresAt > now) {
+    return carnetSpeciesPolicyCache.policy;
+  }
+  try {
+    const rows = extractRows<{ setting_value?: string | null }>(
+      await db.execute(sql`
+        SELECT setting_value FROM system_settings
+        WHERE setting_key = ${CARNET_SPECIES_POLICY_KEY}
+        LIMIT 1
+      `)
+    );
+    const policy =
+      rows.length > 0 && rows[0]?.setting_value
+        ? sanitizeCarnetSpeciesPolicy(rows[0].setting_value)
+        : sanitizeCarnetSpeciesPolicy(null);
+    carnetSpeciesPolicyCache = { policy, expiresAt: now + CARNET_SPECIES_POLICY_CACHE_TTL_MS };
+    return policy;
+  } catch (error) {
+    console.error('[getCarnetSpeciesPolicy] error', error);
+    return sanitizeCarnetSpeciesPolicy(null);
+  }
+}
+
+// GET /api/settings/carnet-species-policy
+router.get('/carnet-species-policy', isAuthenticated, async (_req, res) => {
+  try {
+    const policy = await getCarnetSpeciesPolicy();
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json(policy);
+  } catch (error) {
+    console.error('[GET /api/settings/carnet-species-policy] error', error);
+    return res.json(sanitizeCarnetSpeciesPolicy(null));
+  }
+});
+
+// POST /api/settings/carnet-species-policy (admin / superadmin)
+router.post('/carnet-species-policy', isAuthenticated, async (req, res) => {
+  try {
+    const role = (req as any)?.user?.role;
+    const isSuper = await isRequestSuperAdmin(req);
+    if (role !== 'admin' && !isSuper) {
+      return res.status(403).json({ message: 'Accès refusé.' });
+    }
+    const parsed = carnetSpeciesPolicySchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ message: 'Paramètres de politique du carnet invalides.' });
+    }
+    const nextPolicy: CarnetSpeciesPolicy = sanitizeCarnetSpeciesPolicy(parsed.data);
+    const descriptionText =
+      'Affichage des espèces par défaut par catégorie et mode photo (caméra obligatoire ou photo prédéfinie) dans le Carnet de Chasse';
+
+    await db.execute(sql`
+      INSERT INTO system_settings(setting_key, setting_value, description)
+      VALUES (${CARNET_SPECIES_POLICY_KEY}, ${JSON.stringify(nextPolicy)}, ${descriptionText})
+      ON CONFLICT (setting_key) DO UPDATE SET
+        setting_value = EXCLUDED.setting_value,
+        description = EXCLUDED.description,
+        updated_at = CURRENT_TIMESTAMP
+    `);
+
+    carnetSpeciesPolicyCache = {
+      policy: nextPolicy,
+      expiresAt: Date.now() + CARNET_SPECIES_POLICY_CACHE_TTL_MS,
+    };
+    return res.json(nextPolicy);
+  } catch (error) {
+    console.error('[POST /api/settings/carnet-species-policy] error', error);
+    return res.status(500).json({ message: 'Erreur interne du serveur.' });
+  }
+});
+
+// ============ ENREGISTREMENT SIMPLIFIE DES CHASSEURS (AGENTS) ============
+
+const HUNTER_SIMPLIFIED_CREATION_KEY = 'hunter_simplified_creation';
+const HUNTER_SIMPLIFIED_CACHE_TTL_MS = 60_000;
+let hunterSimplifiedCreationCache: { enabled: boolean; expiresAt: number } | null = null;
+
+const hunterSimplifiedCreationSchema = z.object({
+  enabled: z.boolean(),
+});
+
+export async function getHunterSimplifiedCreationEnabled(): Promise<boolean> {
+  const now = Date.now();
+  if (hunterSimplifiedCreationCache && hunterSimplifiedCreationCache.expiresAt > now) {
+    return hunterSimplifiedCreationCache.enabled;
+  }
+  try {
+    const rows = extractRows<{ setting_value?: string | null }>(
+      await db.execute(sql`
+        SELECT setting_value FROM system_settings
+        WHERE setting_key = ${HUNTER_SIMPLIFIED_CREATION_KEY}
+        LIMIT 1
+      `)
+    );
+    const enabled = rows.length > 0 && String(rows[0]?.setting_value || '').trim().toLowerCase() === 'true';
+    hunterSimplifiedCreationCache = { enabled, expiresAt: now + HUNTER_SIMPLIFIED_CACHE_TTL_MS };
+    return enabled;
+  } catch (error) {
+    console.error('[getHunterSimplifiedCreationEnabled] error', error);
+    return false;
+  }
+}
+
+// GET /api/settings/hunter-simplified-creation
+router.get('/hunter-simplified-creation', isAuthenticated, async (_req, res) => {
+  try {
+    const enabled = await getHunterSimplifiedCreationEnabled();
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({ enabled });
+  } catch (error) {
+    console.error('[GET /api/settings/hunter-simplified-creation] error', error);
+    return res.json({ enabled: false });
+  }
+});
+
+// POST /api/settings/hunter-simplified-creation (admin / superadmin)
+router.post('/hunter-simplified-creation', isAuthenticated, async (req, res) => {
+  try {
+    const role = (req as any)?.user?.role;
+    const isSuper = await isRequestSuperAdmin(req);
+    if (role !== 'admin' && !isSuper) {
+      return res.status(403).json({ message: 'Accès refusé.' });
+    }
+    const parsed = hunterSimplifiedCreationSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ message: 'Paramètre invalide.' });
+    }
+    const enabled = Boolean(parsed.data.enabled);
+    const descriptionText =
+      'Autorise les agents à créer un compte chasseur en mode simplifié (Prénom, Nom, Pays/Nationalité et Téléphone obligatoires uniquement)';
+
+    await db.execute(sql`
+      INSERT INTO system_settings(setting_key, setting_value, description)
+      VALUES (${HUNTER_SIMPLIFIED_CREATION_KEY}, ${enabled ? 'true' : 'false'}, ${descriptionText})
+      ON CONFLICT (setting_key) DO UPDATE SET
+        setting_value = EXCLUDED.setting_value,
+        description = EXCLUDED.description,
+        updated_at = CURRENT_TIMESTAMP
+    `);
+
+    hunterSimplifiedCreationCache = {
+      enabled,
+      expiresAt: Date.now() + HUNTER_SIMPLIFIED_CACHE_TTL_MS,
+    };
+    return res.json({ enabled });
+  } catch (error) {
+    console.error('[POST /api/settings/hunter-simplified-creation] error', error);
+    return res.status(500).json({ message: 'Erreur interne du serveur.' });
+  }
+});
+
 // ============ PERSONNALISATION CARNET DE CHASSE & CARTE PERMIS PDF ============
 
 const CARNET_DESIGN_SETTING_KEY = 'carnet_design_config';

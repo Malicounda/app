@@ -704,7 +704,45 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
         candidates.push(u);
       };
 
-      const isPhoneLike = /^[+]?\d[\d\s\-\.]{4,}$/.test(value);
+      const isPhoneLike = /^[\s+\-.()\/\u00a0\u202f]*\d[\d\s+\-.()\/\u00a0\u202f]{5,}$/.test(value);
+
+      // Générer les variantes normalisées d'un numéro de téléphone (avec/sans indicatif, espaces, tirets, points, parenthèses)
+      const buildPhoneSearchVariants = (rawPhone: string): { exactDigits: string[]; tail9: string | null } => {
+        const digits = rawPhone.replace(/\D/g, '');
+        if (digits.length < 7 || digits.length > 15) {
+          return { exactDigits: [], tail9: null };
+        }
+        const variants = new Set<string>();
+        variants.add(digits);
+        const without00 = digits.startsWith('00') && digits.length >= 9 ? digits.slice(2) : digits;
+        variants.add(without00);
+
+        // Sénégal (+221) : 9 chiffres locaux (ex. 77 123 45 67 <-> 221771234567 <-> 00221771234567)
+        if (without00.startsWith('221') && without00.length === 12) {
+          const local9 = without00.slice(3);
+          variants.add(local9);
+          variants.add(`00${without00}`);
+        } else if (without00.length === 9 && /^[378]\d{8}$/.test(without00)) {
+          variants.add(`221${without00}`);
+          variants.add(`00221${without00}`);
+        }
+
+        // Préfixe national 0 (ex. 0612345678 <-> 612345678)
+        if (without00.startsWith('0') && without00.length >= 9 && without00.length <= 11) {
+          variants.add(without00.slice(1));
+        }
+
+        // Queue locale sur 9 chiffres pour correspondance souple avec/sans indicatif international
+        const tail9 = without00.length >= 9 ? without00.slice(-9) : null;
+        if (tail9 && /^[1-9]\d{8}$/.test(tail9)) {
+          variants.add(tail9);
+        }
+
+        return { exactDigits: Array.from(variants), tail9 };
+      };
+
+      const phoneSearch = isPhoneLike ? buildPhoneSearchVariants(value) : { exactDigits: [], tail9: null };
+      const hasPhoneVariants = phoneSearch.exactDigits.length > 0;
 
       // 1. Exact username first (fast-path: pour les identifiants non-téléphone, username est unique -> retour immédiat)
       const exactUser = await this.getUserByUsername(value);
@@ -723,7 +761,7 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
       }
 
       // 3-7. Lookups secondaires en parallèle tout en conservant strictement l'ordre de priorité
-      const phoneNorm = isPhoneLike ? value.replace(/[\s\-\.]/g, '') : '';
+      const phoneNorm = isPhoneLike ? value.replace(/[\s\-\.\(\)\/\u00a0\u202f]/g, '') : '';
       const isPureDigits = /^\d+$/.test(value);
       const numericId = isPureDigits ? Number(value) : NaN;
       const validNumericId =
@@ -769,31 +807,113 @@ import { getJwtExpiresInSeconds } from "./sessionConfig.js";
           return found;
         })(),
         (async () => {
-          if (!isPhoneLike) return [] as User[];
+          if (!hasPhoneVariants) return [] as User[];
           const found: User[] = [];
-          const hunter = await this.getHunterByPhone(value);
-          if ((hunter as any)?.id) {
-            const u = await this.getUserByHunterId((hunter as any).id);
+          const foundIds = new Set<number>();
+          const addUserById = async (uid: number) => {
+            if (!Number.isFinite(uid) || uid <= 0 || foundIds.has(uid)) return;
+            foundIds.add(uid);
+            const u = await this.getUser(uid);
             if (u) found.push(u);
-          }
+          };
+
+          const inListSql = sqlRaw.join(
+            phoneSearch.exactDigits.map((d) => sqlRaw`${d}`),
+            sqlRaw`, `
+          );
+          const tail9 = phoneSearch.tail9;
+
+          // 1) Table users (phone ou username normalisés en chiffres, avec ou sans indicatif)
           try {
-            const normRes = await db.execute(sqlRaw`
-              SELECT id FROM users
-              WHERE replace(replace(replace(coalesce(phone,''), ' ', ''), '-', ''), '.', '') = ${phoneNorm}
-              ORDER BY CASE WHEN role = 'hunter' THEN 0 ELSE 1 END, id ASC
+            const userPhoneRes = await db.execute(sqlRaw`
+              SELECT id,
+                CASE
+                  WHEN regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') IN (${inListSql})
+                    OR regexp_replace(coalesce(username, ''), '[^0-9]', '', 'g') IN (${inListSql})
+                  THEN 0 ELSE 1
+                END AS match_rank
+              FROM users
+              WHERE is_active IS NOT FALSE
+                AND (
+                  regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g') IN (${inListSql})
+                  OR regexp_replace(coalesce(username, ''), '[^0-9]', '', 'g') IN (${inListSql})
+                  ${tail9
+                    ? sqlRaw`OR (
+                        length(regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g')) BETWEEN 9 AND 15
+                        AND right(regexp_replace(coalesce(phone, ''), '[^0-9]', '', 'g'), 9) = ${tail9}
+                      )
+                      OR (
+                        length(regexp_replace(coalesce(username, ''), '[^0-9]', '', 'g')) BETWEEN 9 AND 15
+                        AND right(regexp_replace(coalesce(username, ''), '[^0-9]', '', 'g'), 9) = ${tail9}
+                      )`
+                    : sqlRaw``}
+                )
+              ORDER BY match_rank ASC, CASE WHEN role = 'hunter' THEN 0 ELSE 1 END, id ASC
               LIMIT 10
             `);
-            if (Array.isArray(normRes)) {
-              for (const row of normRes as any[]) {
-                if (row?.id) {
-                  const u = await this.getUser(Number(row.id));
-                  if (u) found.push(u);
-                }
+            if (Array.isArray(userPhoneRes)) {
+              for (const row of userPhoneRes as any[]) {
+                if (row?.id) await addUserById(Number(row.id));
               }
             }
           } catch (err) {
-            console.warn('[storage.findUserCandidatesByIdentifier] phone lookup failed, continuing', err);
+            console.warn('[storage.findUserCandidatesByIdentifier] users phone lookup failed, continuing', err);
           }
+
+          // 2) Table hunters (phone normalisé -> compte utilisateur lié)
+          try {
+            const hunterPhoneRes = await db.execute(sqlRaw`
+              SELECT u.id
+              FROM hunters h
+              INNER JOIN users u ON u.hunter_id = h.id
+              WHERE u.is_active IS NOT FALSE
+                AND (
+                  regexp_replace(coalesce(h.phone, ''), '[^0-9]', '', 'g') IN (${inListSql})
+                  ${tail9
+                    ? sqlRaw`OR (
+                        length(regexp_replace(coalesce(h.phone, ''), '[^0-9]', '', 'g')) BETWEEN 9 AND 15
+                        AND right(regexp_replace(coalesce(h.phone, ''), '[^0-9]', '', 'g'), 9) = ${tail9}
+                      )`
+                    : sqlRaw``}
+                )
+              LIMIT 10
+            `);
+            if (Array.isArray(hunterPhoneRes)) {
+              for (const row of hunterPhoneRes as any[]) {
+                if (row?.id) await addUserById(Number(row.id));
+              }
+            }
+          } catch (err) {
+            console.warn('[storage.findUserCandidatesByIdentifier] hunters phone lookup failed, continuing', err);
+          }
+
+          // 3) Table hunting_guides (phone normalisé -> compte utilisateur lié)
+          try {
+            const guidePhoneRes = await db.execute(sqlRaw`
+              SELECT u.id
+              FROM hunting_guides hg
+              INNER JOIN users u ON u.id = hg.user_id
+              WHERE u.is_active IS NOT FALSE
+                AND (
+                  regexp_replace(coalesce(hg.phone, ''), '[^0-9]', '', 'g') IN (${inListSql})
+                  ${tail9
+                    ? sqlRaw`OR (
+                        length(regexp_replace(coalesce(hg.phone, ''), '[^0-9]', '', 'g')) BETWEEN 9 AND 15
+                        AND right(regexp_replace(coalesce(hg.phone, ''), '[^0-9]', '', 'g'), 9) = ${tail9}
+                      )`
+                    : sqlRaw``}
+                )
+              LIMIT 10
+            `);
+            if (Array.isArray(guidePhoneRes)) {
+              for (const row of guidePhoneRes as any[]) {
+                if (row?.id) await addUserById(Number(row.id));
+              }
+            }
+          } catch (err) {
+            console.warn('[storage.findUserCandidatesByIdentifier] guides phone lookup failed, continuing', err);
+          }
+
           return found;
         })(),
         validNumericId !== null ? this.getUser(validNumericId) : Promise.resolve(undefined),

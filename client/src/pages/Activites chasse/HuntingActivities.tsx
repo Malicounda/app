@@ -255,11 +255,14 @@ export default function HuntingActivities() {
   const getActivityPhotoUrl = (activity: HuntingActivity) => {
     if (!activity.photoAvailable || !activity.reportId) return '';
     const vParam = activity.photoVersion ? `&v=${encodeURIComponent(activity.photoVersion)}` : '';
+    const rsParam = (activity as any).record_source
+      ? `&record_source=${encodeURIComponent(String((activity as any).record_source))}`
+      : '';
     return `/api/hunting-activities/${activity.reportId}/photo?source_type=${encodeURIComponent(
       (activity as any).source_type || ''
     )}&status=${encodeURIComponent(activity.status || '')}&is_validated=${
       activity.type === 'validated' ? 'true' : 'false'
-    }${vParam}`;
+    }${rsParam}${vParam}`;
   };
 
   // Index des photos catalogue d'espèces (secours hors-ligne/en-ligne si espèce listée déclarée sans photo caméra)
@@ -464,7 +467,7 @@ export default function HuntingActivities() {
       type: calculatedType,
       photoAvailable: Boolean(activity.photo_data || activity.has_photo || activity.photoAvailable),
       photoVersion: (activity as any).photo_version || null,
-      reportId: activity.is_validated_activity
+      reportId: (activity.is_validated_activity || (activity as any).record_source === 'activity')
         ? ((activity as any).id ?? activity.source_id)
         : (activity.source_id ?? (activity as any).id),
       activityNumber: activity.activity_number,
@@ -473,6 +476,7 @@ export default function HuntingActivities() {
           ? activity.sequence_number
           : null,
       source_type: activity.source_type,
+      record_source: (activity as any).record_source || null,
       review_notes: (activity as any).review_notes,
       isOptimistic: Boolean(activity.isOptimistic),
       clientId: activity.clientId,
@@ -737,12 +741,30 @@ export default function HuntingActivities() {
                             contentClassName="space-y-4 pt-2 pl-2 pr-1.5 pb-6"
                             bottomFadeClassName="from-amber-50 via-amber-50/75"
                           >
-                            {sortedActivities.map((activity, index) => (
-                              <div key={activity.id} className="bg-gradient-to-r from-amber-100 to-amber-50 rounded-lg p-3 sm:p-6 shadow-md border-l-4 border-amber-600 relative" style={{
-                                backgroundImage: 'repeating-linear-gradient(0deg, transparent, transparent 24px, rgba(139, 69, 19, 0.05) 24px, rgba(139, 69, 19, 0.05) 25px)'
-                              }}>
+                            {sortedActivities.map((activity, index) => {
+                              const isPendingRedFrame =
+                                !(activity as any).isOptimistic &&
+                                (activity.type === 'ai_pending' || activity.type === 'pending');
+                              return (
+                              <div
+                                key={activity.id}
+                                className={
+                                  isPendingRedFrame
+                                    ? 'bg-gradient-to-r from-red-100/95 via-rose-50 to-red-50/90 rounded-lg p-3 sm:p-6 shadow-md border border-red-300 border-l-4 border-l-red-600 relative'
+                                    : 'bg-gradient-to-r from-amber-100 to-amber-50 rounded-lg p-3 sm:p-6 shadow-md border-l-4 border-amber-600 relative'
+                                }
+                                style={{
+                                  backgroundImage: isPendingRedFrame
+                                    ? 'repeating-linear-gradient(0deg, transparent, transparent 24px, rgba(220, 38, 38, 0.08) 24px, rgba(220, 38, 38, 0.08) 25px)'
+                                    : 'repeating-linear-gradient(0deg, transparent, transparent 24px, rgba(139, 69, 19, 0.05) 24px, rgba(139, 69, 19, 0.05) 25px)',
+                                }}
+                              >
                                 {/* Numéro chronologique réel d'abattage (1 = tout premier prélèvement) */}
-                                <div className="absolute -left-2 -top-2 w-8 h-8 bg-amber-600 text-white rounded-full flex items-center justify-center font-bold text-sm">
+                                <div
+                                  className={`absolute -left-2 -top-2 w-8 h-8 text-white rounded-full flex items-center justify-center font-bold text-sm ${
+                                    isPendingRedFrame ? 'bg-red-600' : 'bg-amber-600'
+                                  }`}
+                                >
                                   {getActivityChronoNumber(activity, index)}
                                 </div>
 
@@ -761,9 +783,9 @@ export default function HuntingActivities() {
                                   ) : activity.type === 'ai_pending' ? (
                                     <Badge
                                       variant="outline"
-                                      className="bg-amber-100 text-amber-900 border-amber-300 inline-flex items-center gap-1"
+                                      className="bg-red-600 text-white border-red-700 inline-flex items-center gap-1 shadow-xs"
                                     >
-                                      <Hourglass className="h-3 w-3 text-amber-600 shrink-0" />
+                                      <Hourglass className="h-3 w-3 text-white shrink-0" />
                                       <span>Envoyé - En attente</span>
                                     </Badge>
                                   ) : activity.type === 'validated' ? (
@@ -777,9 +799,9 @@ export default function HuntingActivities() {
                                   ) : activity.type === 'pending' ? (
                                     <Badge
                                       variant="outline"
-                                      className="bg-amber-50 text-amber-900 border-amber-300 inline-flex items-center gap-1"
+                                      className="bg-red-600 text-white border-red-700 inline-flex items-center gap-1 shadow-xs"
                                     >
-                                      <Hourglass className="h-3 w-3 text-amber-600 shrink-0" />
+                                      <Hourglass className="h-3 w-3 text-white shrink-0" />
                                       <span>Envoyé - En attente</span>
                                     </Badge>
                                   ) : (
@@ -844,7 +866,11 @@ export default function HuntingActivities() {
                                               type="button"
                                               onClick={openDetails}
                                               aria-label={`Voir les détails : ${altText}`}
-                                              className="group relative w-24 h-24 rounded-md overflow-hidden border-2 border-amber-300 bg-amber-50/70 shadow-sm mb-2 cursor-pointer focus:outline-none focus:ring-2 focus:ring-amber-500 active:scale-95 transition-transform flex items-center justify-center"
+                                              className={`group relative w-24 h-24 rounded-md overflow-hidden border-2 shadow-sm mb-2 cursor-pointer focus:outline-none focus:ring-2 active:scale-95 transition-transform flex items-center justify-center ${
+                                                isPendingRedFrame
+                                                  ? 'border-red-400 bg-red-50/70 focus:ring-red-500'
+                                                  : 'border-amber-300 bg-amber-50/70 focus:ring-amber-500'
+                                              }`}
                                             >
                                               <AuthenticatedImage
                                                 src={getActivityPhotoUrl(activity)}
@@ -917,7 +943,8 @@ export default function HuntingActivities() {
                                   </div>
                                 </div>
                               </div>
-                            ))}
+                              );
+                            })}
                             {/* Curseur historique hors-ligne (liste continue sans pagination Précédent/Suivant) */}
                             {carnetOffline.hasMore && (
                               <div className="flex items-center justify-center pt-2">
