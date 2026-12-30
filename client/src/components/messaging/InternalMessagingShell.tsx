@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent } from "@/components/ui/dialog";
 import {
   Sheet,
   SheetContent,
@@ -6,16 +7,19 @@ import {
   SheetHeader,
   SheetTitle,
 } from "@/components/ui/sheet";
+import HunterGroupsWhatsAppChat, { type HunterGroupSummary } from "@/components/messaging/HunterGroupsWhatsAppChat";
 import InternalMessageComposer, {
   type InternalMessageComposerRegionOption,
   type InternalMessageComposerSubmitPayload,
   type InternalMessageComposerTarget,
 } from "@/components/messaging/InternalMessageComposer";
 import InternalMessageList from "@/components/messaging/InternalMessageList";
+import { useAuth } from "@/contexts/AuthContext";
 import type { InternalMessageRecord } from "@/hooks/useInternalMessaging";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { useToast } from "@/hooks/use-toast";
-import { Inbox, Loader2, Mail, PenSquare, Phone, Search, Send, X } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Inbox, Loader2, Mail, PenSquare, Phone, Search, Send, Users, X } from "lucide-react";
 import { useState } from "react";
 
 function isPhoneSearchQuery(raw: string): boolean {
@@ -90,10 +94,31 @@ export default function InternalMessagingShell({
   showAdminQuickPick = false,
 }: InternalMessagingShellProps) {
   const [composeOpen, setComposeOpen] = useState(false);
+  const [hunterGroupsOpen, setHunterGroupsOpen] = useState(false);
   const [composeInitialRecipient, setComposeInitialRecipient] = useState<string>("");
   const [composeInitialLabel, setComposeInitialLabel] = useState<string>("");
   const [resolvingPhone, setResolvingPhone] = useState(false);
+  const { user } = useAuth();
   const { toast } = useToast();
+
+  const { data: hunterGroupsMeta } = useQuery<{ canCreate: boolean; groups: HunterGroupSummary[] }>({
+    queryKey: ["/api/hunter-groups", user?.id],
+    queryFn: async () => {
+      const res = await authenticatedFetch("/api/hunter-groups");
+      if (!res.ok) return { canCreate: false, groups: [] };
+      return res.json();
+    },
+    enabled: Boolean(user?.id),
+    staleTime: 30_000,
+    refetchInterval: 30_000,
+    refetchIntervalInBackground: false,
+  });
+  const canUseHunterGroups =
+    Boolean(hunterGroupsMeta?.canCreate) || (hunterGroupsMeta?.groups?.length ?? 0) > 0;
+  const hunterGroupsUnread = (hunterGroupsMeta?.groups || []).reduce(
+    (sum, g) => sum + (g.unreadCount || 0),
+    0
+  );
 
   const safeInbox = Array.isArray(inbox) ? inbox : [];
   const safeSent = Array.isArray(sent) ? sent : [];
@@ -171,20 +196,38 @@ export default function InternalMessagingShell({
               </div>
             </div>
 
-            {canCompose && (
-              <Button
-                type="button"
-                onClick={() => {
-                  setComposeInitialRecipient("");
-                  setComposeInitialLabel("");
-                  setComposeOpen(true);
-                }}
-                className="bg-neutral-900 hover:bg-neutral-800 text-white rounded-lg shadow-sm gap-2 px-4 h-9 sm:h-10 text-xs sm:text-sm font-medium shrink-0"
-              >
-                <PenSquare className="h-4 w-4" />
-                <span>Nouveau message</span>
-              </Button>
-            )}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {canUseHunterGroups && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setHunterGroupsOpen(true)}
+                  className="border-emerald-300 bg-emerald-50/70 hover:bg-emerald-100 text-emerald-900 rounded-lg gap-2 px-3.5 h-9 sm:h-10 text-xs sm:text-sm font-medium shrink-0 whitespace-nowrap"
+                >
+                  <Users className="h-4 w-4 text-emerald-700 shrink-0" />
+                  <span>Groupes Chasseurs</span>
+                  {hunterGroupsUnread > 0 && (
+                    <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full bg-emerald-700 text-white text-[11px] font-bold">
+                      {hunterGroupsUnread > 99 ? "99+" : hunterGroupsUnread}
+                    </span>
+                  )}
+                </Button>
+              )}
+              {canCompose && (
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setComposeInitialRecipient("");
+                    setComposeInitialLabel("");
+                    setComposeOpen(true);
+                  }}
+                  className="bg-neutral-900 hover:bg-neutral-800 text-white rounded-lg shadow-sm gap-2 px-4 h-9 sm:h-10 text-xs sm:text-sm font-medium shrink-0 whitespace-nowrap"
+                >
+                  <PenSquare className="h-4 w-4" />
+                  <span>Nouveau message</span>
+                </Button>
+              )}
+            </div>
           </div>
         </div>
 
@@ -362,6 +405,14 @@ export default function InternalMessagingShell({
             </div>
           </SheetContent>
         </Sheet>
+      )}
+      {/* Modale Groupes de discussion Chasseurs (Agents et Chasseurs membres) */}
+      {canUseHunterGroups && (
+        <Dialog open={hunterGroupsOpen} onOpenChange={setHunterGroupsOpen}>
+          <DialogContent className="w-[calc(100vw-1.5rem)] max-w-5xl h-[86dvh] p-0 overflow-hidden rounded-2xl">
+            <HunterGroupsWhatsAppChat onClose={() => setHunterGroupsOpen(false)} />
+          </DialogContent>
+        </Dialog>
       )}
     </div>
   );

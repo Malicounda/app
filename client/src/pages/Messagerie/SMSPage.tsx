@@ -1,6 +1,7 @@
 import ResponsivePage from "@/components/layout/ResponsivePage";
 import AgentTopHeader from "@/components/layout/AgentTopHeader";
 import AmodiataireWhatsAppChat from "@/components/messaging/AmodiataireWhatsAppChat";
+import HunterGroupsWhatsAppChat, { type HunterGroupSummary } from "@/components/messaging/HunterGroupsWhatsAppChat";
 import InternalMessageList from "@/components/messaging/InternalMessageList";
 import InternalMessagingShell from "@/components/messaging/InternalMessagingShell";
 import { Dialog, DialogContent } from "@/components/ui/dialog";
@@ -2369,8 +2370,8 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
             {/* Icône agent */}
             <AgentNotFoundAvatar />
             <div className="text-center">
-              <p className="text-base font-bold text-gray-800">Agent introuvable</p>
-              <p className="text-xs text-gray-500 mt-1">Aucun agent ne correspond à cet identifiant dans le système.</p>
+              <p className="text-base font-bold text-gray-800">Destinataire introuvable</p>
+              <p className="text-xs text-gray-500 mt-1">Aucun utilisateur ne correspond à cet identifiant ou numéro de téléphone dans le système.</p>
             </div>
             <button
               onClick={() => {
@@ -2469,6 +2470,82 @@ function GuideZoneGroupBanner() {
   );
 }
 
+function HunterGroupsBanner() {
+  const { user } = useAuth();
+  const [open, setOpen] = useState(false);
+
+  const { data } = useQuery<{ canCreate: boolean; groups: HunterGroupSummary[] }>({
+    queryKey: ["/api/hunter-groups", "banner", user?.id],
+    queryFn: async () => {
+      const res = await authenticatedFetch("/api/hunter-groups");
+      if (!res.ok) return { canCreate: false, groups: [] };
+      return res.json();
+    },
+    enabled: Boolean(user?.id),
+    staleTime: 30_000,
+    gcTime: 15 * 60_000,
+    refetchInterval: 25_000,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: false,
+    placeholderData: keepPreviousData,
+  });
+
+  const groups = data?.groups || [];
+  const canCreate = Boolean(data?.canCreate);
+  if (groups.length === 0 && !canCreate) return null;
+
+  const totalUnread = groups.reduce((sum, g) => sum + (g.unreadCount || 0), 0);
+
+  return (
+    <>
+      <div className="shrink-0 px-3 pt-2 bg-transparent">
+        <button
+          type="button"
+          onClick={() => setOpen(true)}
+          className="w-full max-w-3xl mx-auto flex items-center justify-between gap-3 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white px-4 py-2.5 shadow-sm transition-colors"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/15 shrink-0">
+              <Users className="h-4 w-4" />
+            </span>
+            <div className="text-left min-w-0">
+              <div className="text-xs sm:text-sm font-bold truncate">
+                {groups.length === 1
+                  ? groups[0].name
+                  : groups.length > 1
+                    ? `Groupes Chasseurs (${groups.length})`
+                    : "Groupes Chasseurs"}
+              </div>
+              <div className="text-[11px] text-emerald-100 truncate">
+                {canCreate
+                  ? "Créer et animer vos groupes de discussion chasseurs"
+                  : "Informations et discussions de groupe avec vos agents"}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {totalUnread > 0 && (
+              <span className="inline-flex items-center justify-center min-w-[22px] h-[22px] px-1.5 rounded-full bg-amber-400 text-emerald-950 text-[11px] font-extrabold">
+                {totalUnread > 99 ? "99+" : totalUnread}
+              </span>
+            )}
+            <span className="text-xs font-semibold bg-white/15 px-2.5 py-1 rounded-lg whitespace-nowrap">Ouvrir</span>
+          </div>
+        </button>
+      </div>
+
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-5xl h-[88dvh] p-0 overflow-hidden rounded-2xl">
+          <HunterGroupsWhatsAppChat
+            initialGroupId={groups.length === 1 ? groups[0].id : null}
+            onClose={() => setOpen(false)}
+          />
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
 export default function SimpleSMSPage() {
   const { user } = useAuth();
   const role = String(user?.role || "").toLowerCase();
@@ -2478,8 +2555,17 @@ export default function SimpleSMSPage() {
   }
 
   if (role === "hunting-guide" || role.includes("guide")) {
-    return <LegacySMSPage topBanner={<GuideZoneGroupBanner />} />;
+    return (
+      <LegacySMSPage
+        topBanner={
+          <>
+            <GuideZoneGroupBanner />
+            <HunterGroupsBanner />
+          </>
+        }
+      />
+    );
   }
 
-  return <LegacySMSPage />;
+  return <LegacySMSPage topBanner={<HunterGroupsBanner />} />;
 }

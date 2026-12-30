@@ -22,6 +22,7 @@ import {
 import { storage } from '../storage.js';
 import { emitSocketEventToUser } from '../lib/socketEvents.js';
 import { getUnreadAmodiataireGroupCount } from './amodiataire-chat.routes.js';
+import { getUnreadHunterGroupCount } from './hunter-groups.routes.js';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 
 const router = Router();
@@ -1388,8 +1389,11 @@ router.get('/unread-count', isAuthenticated, async (req, res) => {
     }
 
     const counts = await storage.countUnreadMessages(userId, domaineId);
-    const amoGroupUnread = await getUnreadAmodiataireGroupCount(Number(userId), String((req as any)?.user?.role || ''));
-    const totalGroup = counts.group + amoGroupUnread;
+    const [amoGroupUnread, hunterGroupUnread] = await Promise.all([
+      getUnreadAmodiataireGroupCount(Number(userId), String((req as any)?.user?.role || '')),
+      getUnreadHunterGroupCount(Number(userId)),
+    ]);
+    const totalGroup = counts.group + amoGroupUnread + hunterGroupUnread;
     res.json({ ...counts, group: totalGroup, total: counts.individual + totalGroup });
   } catch (error) {
     console.error('Erreur lors du comptage des messages non lus:', error);

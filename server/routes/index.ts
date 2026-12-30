@@ -34,6 +34,7 @@ import carnetRoutes from './carnet.routes.js';
 import infractionsRoutes from './infractions.routes.js';
 import localitesRoutes from './localites.routes.js';
 import messageRoutes from './messages.routes.js';
+import hunterGroupsRoutes from './hunter-groups.routes.js';
 import { isAdmin, isAdminAgentOrSubAgent, isAuthenticated } from './middlewares/auth.middleware.js';
 import { idempotencyMiddleware } from './middlewares/idempotency.middleware.js';
 import { apiTelemetryMiddleware } from './middlewares/apiTelemetry.middleware.js';
@@ -116,6 +117,7 @@ export function createApiRouter(): Router {
 
   // Routes pour la messagerie
   api.use('/messages', messageRoutes);
+  api.use('/hunter-groups', hunterGroupsRoutes);
 
   // Routes pour la synchronisation offline (batch)
   api.use('/sync', syncRoutes);
