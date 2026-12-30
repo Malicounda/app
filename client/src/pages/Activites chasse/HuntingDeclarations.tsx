@@ -290,6 +290,18 @@ export default function HuntingDeclarationsPage() {
     );
   }
 
+  // Association active uniquement si un objet guide valide est présent (évite crash sur cache offline / objet vide)
+  const activeGuideAssociation =
+    guideAssociation && typeof guideAssociation === "object" && guideAssociation.guide
+      ? guideAssociation
+      : null;
+  const activeGuideDisplayName = activeGuideAssociation
+    ? [activeGuideAssociation.guide?.firstName, activeGuideAssociation.guide?.lastName]
+        .filter(Boolean)
+        .join(" ")
+        .trim() || "Guide de chasse"
+    : "";
+
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden bg-slate-50">
       <AgentTopHeader />
@@ -324,8 +336,8 @@ export default function HuntingDeclarationsPage() {
             </Button>
           </div>
 
-          {/* Ligne 2 : Carte Guide Associé (toujours visible, compacte Web & APK) */}
-          {guideAssociation ? (
+          {/* Ligne 2 : Carte Guide Associé (toujours visible, compacte Web et APK) */}
+          {activeGuideAssociation ? (
             <div className="flex items-center justify-between gap-2.5 rounded-xl border border-blue-200/90 bg-blue-50/70 px-3 py-2">
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className="h-8 w-8 sm:h-9 sm:w-9 rounded-full bg-blue-600 text-white flex items-center justify-center shrink-0">
@@ -336,7 +348,7 @@ export default function HuntingDeclarationsPage() {
                     Guide associé actif
                   </div>
                   <div className="text-sm sm:text-base font-bold text-slate-900 truncate mt-0.5">
-                    {guideAssociation.guide.firstName} {guideAssociation.guide.lastName}
+                    {activeGuideDisplayName}
                   </div>
                 </div>
               </div>
@@ -435,7 +447,19 @@ export default function HuntingDeclarationsPage() {
                 const isCatalogPhoto = !customImgSrc && Boolean(defaultSpeciesSrc);
                 const cleanedLocation = cleanDeclarationLocation(declaration.location);
 
-                return (
+                // Association active uniquement si un objet guide valide est présent (évite crash sur cache offline / objet vide)
+  const activeGuideAssociation =
+    guideAssociation && typeof guideAssociation === "object" && guideAssociation.guide
+      ? guideAssociation
+      : null;
+  const activeGuideDisplayName = activeGuideAssociation
+    ? [activeGuideAssociation.guide?.firstName, activeGuideAssociation.guide?.lastName]
+        .filter(Boolean)
+        .join(" ")
+        .trim() || "Guide de chasse"
+    : "";
+
+  return (
                   <article
                     key={declaration.id}
                     className="overflow-hidden border border-slate-200/90 rounded-2xl shadow-2xs bg-white transition-shadow active:shadow-none sm:hover:shadow-md"
@@ -596,7 +620,7 @@ export default function HuntingDeclarationsPage() {
       )}
 
       {/* Modal de confirmation de suppression d'association */}
-      {showRemoveAssociationConfirm && guideAssociation && (
+      {showRemoveAssociationConfirm && activeGuideAssociation && (
         <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-[300] p-4">
           <div className="bg-white rounded-2xl p-5 sm:p-6 max-w-md w-full shadow-xl">
             <div className="flex items-center gap-3 mb-4">
@@ -607,10 +631,7 @@ export default function HuntingDeclarationsPage() {
             </div>
             <p className="text-sm text-gray-600 mb-4">
               Êtes-vous sûr de vouloir supprimer l&apos;association avec{" "}
-              <strong>
-                {guideAssociation.guide.firstName} {guideAssociation.guide.lastName}
-              </strong>{" "}
-              ?
+              <strong>{activeGuideDisplayName}</strong> ?
             </p>
             <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 mb-4">
               <p className="text-amber-800 text-xs sm:text-sm">
@@ -623,7 +644,7 @@ export default function HuntingDeclarationsPage() {
               </Button>
               <Button
                 onClick={() => {
-                  removeAssociationMutation.mutate(guideAssociation.associationId);
+                  removeAssociationMutation.mutate(activeGuideAssociation.associationId);
                   setShowRemoveAssociationConfirm(false);
                 }}
                 variant="destructive"
