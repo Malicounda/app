@@ -1747,6 +1747,29 @@ export default function AiSpeciesPage() {
                         </Badge>
                       </div>
 
+                      {testPhotoResult.recaptureSuspect && (
+                        <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge className="bg-amber-600 text-white text-[11px]">
+                              {testPhotoResult.recaptureType === 'recapture_print'
+                                ? 'Suspicion photo imprimée / papier'
+                                : "Suspicion photo d'écran (interposition)"}
+                            </Badge>
+                            {Number(testPhotoResult.recaptureScorePct || 0) > 0 && (
+                              <Badge variant="outline" className="border-amber-300 bg-white text-amber-900 text-[10px]">
+                                Indice {testPhotoResult.recaptureScorePct} %
+                                {Number(testPhotoResult.moireScorePct || 0) > 0
+                                  ? ` - Moiré ${testPhotoResult.moireScorePct} %`
+                                  : ''}
+                              </Badge>
+                            )}
+                          </div>
+                          {testPhotoResult.recaptureReasonFr && (
+                            <p className="text-xs text-amber-900 font-medium">{testPhotoResult.recaptureReasonFr}</p>
+                          )}
+                        </div>
+                      )}
+
                       {testPhotoResult.reasoningFr && (
                         <p className="text-xs text-foreground bg-muted/50 rounded-md p-2.5 border border-border">
                           {testPhotoResult.reasoningFr}
@@ -1775,6 +1798,13 @@ export default function AiSpeciesPage() {
                         </div>
                       )}
                     </>
+                  )}
+
+                  {testPhotoResult.duplicateWarningFr && (
+                    <div className="rounded-lg border border-rose-300 bg-rose-50 px-3 py-2 space-y-1">
+                      <Badge className="bg-rose-600 text-white text-[11px]">Doublon visuel détecté</Badge>
+                      <p className="text-xs text-rose-900 font-medium">{testPhotoResult.duplicateWarningFr}</p>
+                    </div>
                   )}
 
                   <div className="text-[11px] text-muted-foreground">

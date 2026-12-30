@@ -110,6 +110,17 @@ export interface PrelevementAiAnalysisRecord {
   analyzedAt: string;
   quarantineCleared?: boolean;
   isAiQuarantined?: boolean;
+  invalidCategory?: string | null;
+  invalidLabelFr?: string | null;
+  recaptureSuspect?: boolean;
+  recaptureType?: string | null;
+  recaptureScorePct?: number;
+  recaptureReasonFr?: string | null;
+  imageDhash?: string | null;
+  duplicateOfSource?: string | null;
+  duplicateOfId?: number | null;
+  duplicateDistance?: number | null;
+  duplicateWarningFr?: string | null;
 }
 
 export interface PrelevementCorrectionLogInput {
@@ -390,6 +401,20 @@ export async function ensureAiSpeciesTables(): Promise<void> {
           ALTER TABLE prelevement_ai_analyses ADD COLUMN IF NOT EXISTS quarantine_cleared BOOLEAN NOT NULL DEFAULT false;
           ALTER TABLE prelevement_ai_analyses ADD COLUMN IF NOT EXISTS quarantine_cleared_at TIMESTAMPTZ;
           ALTER TABLE prelevement_ai_analyses ADD COLUMN IF NOT EXISTS quarantine_cleared_by INTEGER;
+          ALTER TABLE prelevement_ai_analyses ADD COLUMN IF NOT EXISTS invalid_category VARCHAR(48);
+          ALTER TABLE prelevement_ai_analyses ADD COLUMN IF NOT EXISTS invalid_label_fr VARCHAR(160);
+          ALTER TABLE prelevement_ai_analyses ADD COLUMN IF NOT EXISTS recapture_suspect BOOLEAN NOT NULL DEFAULT false;
+          ALTER TABLE prelevement_ai_analyses ADD COLUMN IF NOT EXISTS recapture_type VARCHAR(32);
+          ALTER TABLE prelevement_ai_analyses ADD COLUMN IF NOT EXISTS recapture_score_pct INTEGER NOT NULL DEFAULT 0;
+          ALTER TABLE prelevement_ai_analyses ADD COLUMN IF NOT EXISTS recapture_reason_fr TEXT;
+          ALTER TABLE prelevement_ai_analyses ADD COLUMN IF NOT EXISTS image_sha256 VARCHAR(64);
+          ALTER TABLE prelevement_ai_analyses ADD COLUMN IF NOT EXISTS image_dhash VARCHAR(16);
+          ALTER TABLE prelevement_ai_analyses ADD COLUMN IF NOT EXISTS duplicate_of_source VARCHAR(20);
+          ALTER TABLE prelevement_ai_analyses ADD COLUMN IF NOT EXISTS duplicate_of_id INTEGER;
+          ALTER TABLE prelevement_ai_analyses ADD COLUMN IF NOT EXISTS duplicate_distance INTEGER;
+          ALTER TABLE prelevement_ai_analyses ADD COLUMN IF NOT EXISTS duplicate_warning_fr TEXT;
+          CREATE INDEX IF NOT EXISTS idx_prelevement_ai_analyses_dhash ON prelevement_ai_analyses (image_dhash) WHERE image_dhash IS NOT NULL;
+          CREATE INDEX IF NOT EXISTS idx_prelevement_ai_analyses_sha256 ON prelevement_ai_analyses (image_sha256) WHERE image_sha256 IS NOT NULL;
           ALTER TABLE prelevement_correction_logs ADD COLUMN IF NOT EXISTS region VARCHAR(120);
           ALTER TABLE prelevement_correction_logs ADD COLUMN IF NOT EXISTS original_photo_data TEXT;
           ALTER TABLE prelevement_correction_logs ADD COLUMN IF NOT EXISTS original_photo_mime VARCHAR(80);
@@ -827,6 +852,12 @@ interface RawAiClassification {
   confidencePct: number;
   reasoningFr: string;
   top3: Array<{ speciesFr: string; scientificName: string; confidencePct: number }>;
+  imageDhash?: string | null;
+  recaptureSuspect?: boolean;
+  recaptureType?: string | null;
+  recaptureScorePct?: number;
+  recaptureReasonFr?: string | null;
+  moireScorePct?: number;
 }
 
 function buildVisionPrompt(catalog: CatalogSpeciesEntry[], declaredSpeciesName: string | null): string {
@@ -836,19 +867,20 @@ function buildVisionPrompt(catalog: CatalogSpeciesEntry[], declaredSpeciesName: 
     .join('\n');
 
   return [
-    "Tu es un expert ornithologue et mammalogiste spécialisé en faune sauvage du Sénégal et d'Afrique de l'Ouest pour l'administration des Eaux et Forêts (SCODI).",
-    'Analyse la photo jointe et vérifie D ABORD s il s agit réellement d un animal sauvage ou gibier, et non d un humain, d un objet, d un écran, d un document ou d un paysage vide.',
+    "Tu es un expert ornithologue, mammalogiste et analyste anti-fraude photographique pour l'administration des Eaux et Forêts du Sénégal (SCODI).",
+    "Analyse la photo jointe en vérifiant D ABORD deux points essentiels : (A) s il s agit réellement d un animal sauvage ou gibier, et (B) s il s agit d une VRAIE photo terrain directe ou d une PHOTO PAR INTERPOSITION (photo d un écran de téléphone/PC/TV ou photo d une image imprimée sur papier/livre/magazine).",
     declaredSpeciesName && !isUnknownSpeciesName(declaredSpeciesName)
       ? `Espèce déclarée par le déclarant (à vérifier objectivement sans biais) : "${declaredSpeciesName}".`
       : 'Le déclarant a indiqué "Espèce inconnue / non listée" : propose directement l espèce exacte observée.',
     'Catalogue officiel des espèces chassables enregistrées dans SCODI :',
     catalogList || '(catalogue non renseigné)',
     'Règles strictes :',
-    '1. Si la photo montre un humain / selfie sans gibier, un objet (téléphone, chaise, voiture, mur, vêtement, nourriture), un écran/document ou un paysage vide/flou sans animal : mets impérativement has_animal = false, is_fraud_or_screen = true si objet/humain/écran, et renseigne invalid_category ("human" | "object" | "screen_or_document" | "empty_scene") + invalid_label_fr (ex. "Personne / Humain", "Objet du quotidien", "Écran / Document") + top3 = []. Ne classe JAMAIS un objet ou un humain comme une espèce animale.',
-    '2. Si un animal sauvage est visible et correspond au catalogue ci-dessus, utilise son nom français exact et son nom scientifique latin exact.',
-    '3. Si l espèce animale réelle n est PAS dans le catalogue (ex. espèce protégée ou autre faune), identifie quand même la vraie espèce biologique (nom français officiel et nom scientifique latin exact).',
-    '4. Réponds UNIQUEMENT en JSON valide (sans markdown, sans tiret long) avec exactement ce format :',
-    '{"has_animal": true, "is_fraud_or_screen": false, "invalid_category": null, "invalid_label_fr": null, "primary_species_fr": "Nom français", "primary_scientific_name": "Genus species", "confidence_pct": 88, "reasoning_fr": "Justification visuelle concise en 1 phrase en français.", "top3": [{"species_fr": "Nom 1", "scientific_name": "Genus species", "confidence_pct": 88}]}',
+    '1. Contrôle anti-objet et anti-humain : si la photo montre un humain / selfie sans gibier, un objet (téléphone, chaise, voiture, mur, vêtement, nourriture), un document ou un paysage vide/flou sans animal -> mets impérativement has_animal = false, is_fraud_or_screen = true si objet/humain/document, invalid_category ("human" | "object" | "screen_or_document" | "empty_scene") et invalid_label_fr explicite + top3 = [].',
+    "2. Contrôle anti-interposition (très important) : inspecte attentivement les bords, reflets, grille de pixels RGB, effet moiré, barre de statut téléphone (heure/batterie), interface Galerie/WhatsApp/Google Images, bordures d écran, bords blancs de papier, plis ou grain d encre. Si la photo est manifestement prise d un écran ou d une photo imprimée sur papier -> mets has_animal = false, is_fraud_or_screen = true, invalid_category = \"recapture_screen\" (ou \"recapture_print\"), invalid_label_fr = \"Photo d'écran détectée (interposition)\" (ou \"Photo imprimée / papier détectée (interposition)\"), recapture_suspect = true, recapture_type = \"recapture_screen\" ou \"recapture_print\", recapture_score_pct (75-99) et top3 = []. Si tu observes seulement un doute modéré d écran ou de papier sans certitude absolue -> identifie l espèce mais mets recapture_suspect = true, recapture_type, recapture_score_pct (50-74) et recapture_reason_fr.",
+    '3. Si un animal sauvage authentique est visible et correspond au catalogue ci-dessus, utilise son nom français exact et son nom scientifique latin exact.',
+    '4. Si l espèce animale réelle n est PAS dans le catalogue (ex. espèce protégée ou autre faune), identifie quand même la vraie espèce biologique (nom français officiel et nom scientifique latin exact).',
+    '5. Réponds UNIQUEMENT en JSON valide (sans markdown, sans tiret long) avec exactement ce format :',
+    '{"has_animal": true, "is_fraud_or_screen": false, "invalid_category": null, "invalid_label_fr": null, "recapture_suspect": false, "recapture_type": null, "recapture_score_pct": 0, "recapture_reason_fr": null, "primary_species_fr": "Nom français", "primary_scientific_name": "Genus species", "confidence_pct": 88, "reasoning_fr": "Justification visuelle concise en 1 phrase en français.", "top3": [{"species_fr": "Nom 1", "scientific_name": "Genus species", "confidence_pct": 88}]}',
   ].join('\n');
 }
 
@@ -899,6 +931,23 @@ function normalizeRawJsonResult(
     top3.push({ speciesFr: primarySpeciesFr, scientificName: primaryScientificName, confidencePct });
   }
 
+  const imageDhash =
+    typeof parsed?.image_dhash === 'string' && /^[0-9a-f]{16}$/i.test(parsed.image_dhash.trim())
+      ? parsed.image_dhash.trim().toLowerCase()
+      : null;
+  const recaptureSuspect = Boolean(parsed?.recapture_suspect) || invalidCategory === 'recapture_screen' || invalidCategory === 'recapture_print';
+  const recaptureType = parsed?.recapture_type
+    ? String(parsed.recapture_type).trim()
+    : invalidCategory === 'recapture_screen' || invalidCategory === 'recapture_print'
+      ? invalidCategory
+      : null;
+  const recaptureScorePct = Math.max(
+    0,
+    Math.min(100, Math.round(Number(parsed?.recapture_score_pct ?? 0) || 0))
+  );
+  const recaptureReasonFr = parsed?.recapture_reason_fr ? String(parsed.recapture_reason_fr).trim() : null;
+  const moireScorePct = Math.max(0, Math.min(100, Math.round(Number(parsed?.moire_score_pct ?? 0) || 0)));
+
   return {
     providerUsed,
     modelUsed,
@@ -911,6 +960,12 @@ function normalizeRawJsonResult(
     confidencePct: hasAnimal ? confidencePct : 0,
     reasoningFr,
     top3: hasAnimal ? top3 : [],
+    imageDhash,
+    recaptureSuspect,
+    recaptureType,
+    recaptureScorePct,
+    recaptureReasonFr,
+    moireScorePct,
   };
 }
 
@@ -1097,6 +1152,163 @@ async function runBioclipLocalClassification(
   }
 }
 
+async function fetchDhashFromBioclipLocal(cfg: InternalAiConfig, imageBuffer: Buffer): Promise<string | null> {
+  if (!cfg.bioclipUrl) return null;
+  const endpoint = `${cfg.bioclipUrl.replace(/\/+$/, '')}/dhash`;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 1800);
+  try {
+    const resp = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(process.env.BIOCLIP_INTERNAL_TOKEN
+          ? { 'X-Scodi-Internal-Key': process.env.BIOCLIP_INTERNAL_TOKEN }
+          : {}),
+      },
+      body: JSON.stringify({ image_base64: imageBuffer.toString('base64') }),
+      signal: controller.signal,
+    });
+    if (!resp.ok) return null;
+    const data: any = await resp.json().catch(() => null);
+    const hash = typeof data?.image_dhash === 'string' ? data.image_dhash.trim().toLowerCase() : '';
+    return /^[0-9a-f]{16}$/.test(hash) ? hash : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function hammingDistanceHex64(a: string, b: string): number {
+  if (!/^[0-9a-f]{16}$/i.test(a) || !/^[0-9a-f]{16}$/i.test(b)) return 64;
+  let xor = BigInt(`0x${a}`) ^ BigInt(`0x${b}`);
+  let dist = 0;
+  while (xor > 0n) {
+    xor &= xor - 1n;
+    dist += 1;
+  }
+  return dist;
+}
+
+export interface DuplicatePhotoMatch {
+  recordSource: 'activity' | 'declaration';
+  recordId: number;
+  distance: number;
+  similarityPct: number;
+  warningFr: string;
+}
+
+async function findDuplicatePrelevementPhoto(
+  imageSha256: string,
+  imageDhash: string | null,
+  exclude?: { recordSource: 'activity' | 'declaration'; recordId: number }
+): Promise<DuplicatePhotoMatch | null> {
+  try {
+    await ensureAiSpeciesTables();
+    const excludeClause = exclude
+      ? `NOT (record_source = $1 AND record_id = $2)`
+      : `TRUE`;
+    const baseParams: any[] = exclude ? [exclude.recordSource, exclude.recordId] : [];
+
+    // 1. Correspondance binaire exacte (SHA-256)
+    const exactRes = await pg.query(
+      `
+        SELECT record_source, record_id, declared_species_name, analyzed_at
+        FROM prelevement_ai_analyses
+        WHERE image_sha256 = $${baseParams.length + 1}
+          AND ${excludeClause}
+        ORDER BY analyzed_at ASC
+        LIMIT 1
+      `,
+      [...baseParams, imageSha256]
+    );
+    let matchedRow: any = exactRes.rows?.[0] || null;
+    let bestDist = 0;
+
+    // 2. Correspondance perceptuelle tolérante au recadrage / recompression (dHash Hamming <= 6 / 64 bits)
+    if (!matchedRow && imageDhash) {
+      const candRes = await pg.query(
+        `
+          SELECT record_source, record_id, image_dhash, declared_species_name, analyzed_at
+          FROM prelevement_ai_analyses
+          WHERE image_dhash IS NOT NULL
+            AND ${excludeClause}
+          ORDER BY analyzed_at DESC
+          LIMIT 5000
+        `,
+        baseParams
+      );
+      bestDist = 65;
+      for (const cand of candRes.rows || []) {
+        const d = hammingDistanceHex64(imageDhash, String(cand.image_dhash || ''));
+        if (d <= 6 && d < bestDist) {
+          bestDist = d;
+          matchedRow = cand;
+          if (d === 0) break;
+        }
+      }
+    }
+
+    if (!matchedRow) return null;
+
+    const mSource: 'activity' | 'declaration' =
+      matchedRow.record_source === 'declaration' ? 'declaration' : 'activity';
+    const mId = Number(matchedRow.record_id);
+    const similarityPct = Math.round(((64 - bestDist) / 64) * 100);
+
+    // Enrichir avec date / nom du chasseur pour une alerte immédiatement exploitable par l'agent
+    let metaSuffix = '';
+    try {
+      const detailRes =
+        mSource === 'activity'
+          ? await pg.query(
+              `
+                SELECT ha.hunting_date AS dt,
+                       COALESCE(NULLIF(TRIM(CONCAT(h.first_name, ' ', h.last_name)), ''), '') AS hunter_name
+                FROM hunting_activities ha
+                LEFT JOIN hunters h ON h.id = ha.hunter_id
+                WHERE ha.id = $1
+                LIMIT 1
+              `,
+              [mId]
+            )
+          : await pg.query(
+              `
+                SELECT de.date_declaration AS dt,
+                       COALESCE(NULLIF(TRIM(CONCAT(h.first_name, ' ', h.last_name)), ''), '') AS hunter_name
+                FROM declaration_especes de
+                LEFT JOIN hunters h ON h.id = de.hunter_id
+                WHERE de.id = $1
+                LIMIT 1
+              `,
+              [mId]
+            );
+      const det = detailRes.rows?.[0];
+      const dtStr = det?.dt ? new Date(det.dt).toLocaleDateString('fr-FR') : '';
+      const hName = det?.hunter_name ? String(det.hunter_name).trim() : '';
+      const parts = [dtStr, hName].filter(Boolean);
+      if (parts.length > 0) metaSuffix = ` (${parts.join(' - ')})`;
+    } catch {}
+
+    const warningFr =
+      bestDist === 0
+        ? `Doublon photo détecté : image identique déjà utilisée sur le prélèvement #${mId}${metaSuffix}.`
+        : `Doublon visuel détecté (similarité ${similarityPct} %) : photo quasi-identique déjà utilisée sur le prélèvement #${mId}${metaSuffix}.`;
+
+    return {
+      recordSource: mSource,
+      recordId: mId,
+      distance: bestDist,
+      similarityPct,
+      warningFr,
+    };
+  } catch (err: any) {
+    console.warn('[speciesAiService] Vérification doublon dHash ignorée:', err?.message || err);
+    return null;
+  }
+}
+
 function finalizeClassification(
   raw: RawAiClassification,
   catalog: CatalogSpeciesEntry[],
@@ -1115,6 +1327,12 @@ function finalizeClassification(
   matchStatus: AiMatchStatus;
   invalidCategory: string | null;
   invalidLabelFr: string | null;
+  recaptureSuspect: boolean;
+  recaptureType: string | null;
+  recaptureScorePct: number;
+  recaptureReasonFr: string | null;
+  moireScorePct: number;
+  imageDhash: string | null;
   top3: AiSpeciesCandidatePrediction[];
   reasoningFr: string;
 } {
@@ -1181,6 +1399,12 @@ function finalizeClassification(
     matchStatus,
     invalidCategory: raw.invalidCategory || null,
     invalidLabelFr: raw.invalidLabelFr || null,
+    recaptureSuspect: Boolean(raw.recaptureSuspect),
+    recaptureType: raw.recaptureType || null,
+    recaptureScorePct: Number(raw.recaptureScorePct || 0),
+    recaptureReasonFr: raw.recaptureReasonFr || null,
+    moireScorePct: Number(raw.moireScorePct || 0),
+    imageDhash: raw.imageDhash || null,
     top3: matchStatus === 'no_animal' ? [] : top3,
     reasoningFr,
   };
@@ -1190,29 +1414,40 @@ export async function analyzePhotoBufferWithAi(
   imageBuffer: Buffer,
   imageMime: string,
   declaredSpeciesName: string | null,
-  overrideCfg?: Partial<InternalAiConfig>
+  overrideCfg?: Partial<InternalAiConfig>,
+  dedupOpts?: {
+    skipDuplicateCheck?: boolean;
+    exclude?: { recordSource: 'activity' | 'declaration'; recordId: number };
+  }
 ) {
   const baseCfg = await getInternalAiConfig();
   const cfg: InternalAiConfig = { ...baseCfg, ...(overrideCfg || {}) };
   const catalog = await loadMergedSpeciesCatalog();
   const t0 = Date.now();
+  const imageSha256 = crypto.createHash('sha256').update(imageBuffer).digest('hex');
 
   let raw: RawAiClassification;
+  let capturedDhash: string | null = null;
   if (cfg.mode === 'bioclip_local') {
     raw = await runBioclipLocalClassification(cfg, imageBuffer, imageMime, catalog);
+    capturedDhash = raw.imageDhash || null;
   } else if (cfg.mode === 'hybrid') {
     let bioclipRaw: RawAiClassification | null = null;
     try {
       bioclipRaw = await runBioclipLocalClassification(cfg, imageBuffer, imageMime, catalog);
+      capturedDhash = bioclipRaw.imageDhash || null;
     } catch {
       bioclipRaw = null;
     }
     const prelim = bioclipRaw
       ? finalizeClassification(bioclipRaw, catalog, declaredSpeciesName, cfg.minConfidencePct)
       : null;
+    // Escalader automatiquement vers API Vision si suspicion d'interposition (Couche 2)
+    const needsRecaptureVerification = Boolean(bioclipRaw?.recaptureSuspect) && prelim?.matchStatus !== 'no_animal';
     const bioclipSufficient =
       bioclipRaw &&
       prelim &&
+      !needsRecaptureVerification &&
       ((bioclipRaw.confidencePct >= cfg.hybridEscalationPct &&
         (prelim.matchStatus === 'match' || prelim.matchStatus === 'unknown_identified')) ||
         prelim.matchStatus === 'no_animal');
@@ -1222,6 +1457,15 @@ export async function analyzePhotoBufferWithAi(
     } else if (cfg.visionApiKey || cfg.visionProvider === 'openai_compatible') {
       raw = await runVisionApiClassification(cfg, imageBuffer, imageMime, catalog, declaredSpeciesName);
       raw.providerUsed = bioclipRaw ? `hybrid:${raw.providerUsed}` : raw.providerUsed;
+      if (!raw.imageDhash && capturedDhash) raw.imageDhash = capturedDhash;
+      // Conserver la suspicion locale si Vision n'a pas rejeté formellement mais BioCLIP avait détecté un moiré net
+      if (!raw.recaptureSuspect && bioclipRaw?.recaptureSuspect && (bioclipRaw.moireScorePct || 0) >= 60) {
+        raw.recaptureSuspect = true;
+        raw.recaptureType = bioclipRaw.recaptureType || 'recapture_screen';
+        raw.recaptureScorePct = bioclipRaw.recaptureScorePct || 60;
+        raw.recaptureReasonFr = bioclipRaw.recaptureReasonFr || null;
+        raw.moireScorePct = bioclipRaw.moireScorePct || 0;
+      }
     } else if (bioclipRaw) {
       raw = bioclipRaw;
     } else {
@@ -1229,11 +1473,25 @@ export async function analyzePhotoBufferWithAi(
     }
   } else {
     raw = await runVisionApiClassification(cfg, imageBuffer, imageMime, catalog, declaredSpeciesName);
+    if (!raw.imageDhash && !dedupOpts?.skipDuplicateCheck) {
+      capturedDhash = await fetchDhashFromBioclipLocal(cfg, imageBuffer);
+      if (capturedDhash) raw.imageDhash = capturedDhash;
+    }
   }
 
   const finalized = finalizeClassification(raw, catalog, declaredSpeciesName, cfg.minConfidencePct);
+  const duplicateMatch = dedupOpts?.skipDuplicateCheck
+    ? null
+    : await findDuplicatePrelevementPhoto(imageSha256, finalized.imageDhash, dedupOpts?.exclude);
+
   return {
     ...finalized,
+    imageSha256: dedupOpts?.skipDuplicateCheck ? null : imageSha256,
+    duplicateMatch,
+    duplicateOfSource: duplicateMatch?.recordSource ?? null,
+    duplicateOfId: duplicateMatch?.recordId ?? null,
+    duplicateDistance: duplicateMatch?.distance ?? null,
+    duplicateWarningFr: duplicateMatch?.warningFr ?? null,
     durationMs: Date.now() - t0,
   };
 }
@@ -1399,6 +1657,17 @@ function mapAnalysisDbRow(r: any): PrelevementAiAnalysisRecord {
       r.status !== 'failed' &&
       String(r.match_status || '') === 'no_animal' &&
       !Boolean(r.quarantine_cleared),
+    invalidCategory: r.invalid_category ?? null,
+    invalidLabelFr: r.invalid_label_fr ?? null,
+    recaptureSuspect: Boolean(r.recapture_suspect),
+    recaptureType: r.recapture_type ?? null,
+    recaptureScorePct: Number(r.recapture_score_pct || 0),
+    recaptureReasonFr: r.recapture_reason_fr ?? null,
+    imageDhash: r.image_dhash ?? null,
+    duplicateOfSource: r.duplicate_of_source ?? null,
+    duplicateOfId: r.duplicate_of_id != null ? Number(r.duplicate_of_id) : null,
+    duplicateDistance: r.duplicate_distance != null ? Number(r.duplicate_distance) : null,
+    duplicateWarningFr: r.duplicate_warning_fr ?? null,
   };
 }
 
@@ -1453,6 +1722,7 @@ export async function analyzePrelevementById(
   }
 
   const declaredName = row.declared_name ? String(row.declared_name).trim() : null;
+  const isDefaultPhoto = !Boolean(row.photo_data);
   let binary: Buffer | null = null;
   let imageMime = String(row.photo_mime || 'image/webp');
 
@@ -1476,7 +1746,10 @@ export async function analyzePrelevementById(
   }
 
   try {
-    const result = await analyzePhotoBufferWithAi(binary, imageMime, declaredName);
+    const result = await analyzePhotoBufferWithAi(binary, imageMime, declaredName, undefined, {
+      skipDuplicateCheck: isDefaultPhoto,
+      exclude: { recordSource, recordId },
+    });
     const upserted = await pg.query(
       `
         INSERT INTO prelevement_ai_analyses (
@@ -1485,6 +1758,10 @@ export async function analyzePrelevementById(
           primary_species_fr, primary_scientific_name,
           matched_espece_id, matched_espece_nom, in_catalog,
           confidence_pct, match_status, top3_json, reasoning_fr,
+          invalid_category, invalid_label_fr,
+          recapture_suspect, recapture_type, recapture_score_pct, recapture_reason_fr,
+          image_sha256, image_dhash,
+          duplicate_of_source, duplicate_of_id, duplicate_distance, duplicate_warning_fr,
           duration_ms, error_message, triggered_by_user_id, analyzed_at
         ) VALUES (
           $1, $2, 'completed', $3, $4,
@@ -1492,7 +1769,11 @@ export async function analyzePrelevementById(
           $7, $8,
           $9, $10, $11,
           $12, $13, $14::jsonb, $15,
-          $16, NULL, $17, NOW()
+          $16, $17,
+          $18, $19, $20, $21,
+          $22, $23,
+          $24, $25, $26, $27,
+          $28, NULL, $29, NOW()
         )
         ON CONFLICT (record_source, record_id)
         DO UPDATE SET
@@ -1510,6 +1791,18 @@ export async function analyzePrelevementById(
           match_status = EXCLUDED.match_status,
           top3_json = EXCLUDED.top3_json,
           reasoning_fr = EXCLUDED.reasoning_fr,
+          invalid_category = EXCLUDED.invalid_category,
+          invalid_label_fr = EXCLUDED.invalid_label_fr,
+          recapture_suspect = EXCLUDED.recapture_suspect,
+          recapture_type = EXCLUDED.recapture_type,
+          recapture_score_pct = EXCLUDED.recapture_score_pct,
+          recapture_reason_fr = EXCLUDED.recapture_reason_fr,
+          image_sha256 = EXCLUDED.image_sha256,
+          image_dhash = EXCLUDED.image_dhash,
+          duplicate_of_source = EXCLUDED.duplicate_of_source,
+          duplicate_of_id = EXCLUDED.duplicate_of_id,
+          duplicate_distance = EXCLUDED.duplicate_distance,
+          duplicate_warning_fr = EXCLUDED.duplicate_warning_fr,
           duration_ms = EXCLUDED.duration_ms,
           error_message = NULL,
           quarantine_cleared = false,
@@ -1535,6 +1828,18 @@ export async function analyzePrelevementById(
         result.matchStatus,
         JSON.stringify(result.top3),
         result.reasoningFr,
+        result.invalidCategory,
+        result.invalidLabelFr,
+        result.recaptureSuspect,
+        result.recaptureType,
+        result.recaptureScorePct,
+        result.recaptureReasonFr,
+        isDefaultPhoto ? null : result.imageSha256,
+        isDefaultPhoto ? null : result.imageDhash,
+        result.duplicateOfSource,
+        result.duplicateOfId,
+        result.duplicateDistance,
+        result.duplicateWarningFr,
         result.durationMs,
         opts?.triggeredByUserId ?? null,
       ]

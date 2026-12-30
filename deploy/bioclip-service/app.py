@@ -26,6 +26,7 @@ _gate_model = None
 _gate_preprocess = None
 _gate_tokenizer = None
 _gate_text_features = None
+_recapture_text_features = None
 
 
 # Prompts Stage 1 (OpenCLIP ViT-B-32 LAION-2B : distingue avec haute fiabilité faune sauvage vs humain/objet/écran/vide)
@@ -74,9 +75,106 @@ INVALID_GROUPS: List[Tuple[str, str, List[str]]] = [
     ),
 ]
 
+# Prompts Stage 1.5 (Anti-interposition orthogonal : Prise directe terrain vs Photo d'écran vs Photo imprimée/papier)
+DIRECT_FIELD_PROMPTS = [
+    "a direct real-life outdoor camera photograph of a real wild animal or hunted game in nature",
+    "an authentic field photograph taken directly outdoors on grass, dirt or savanna with natural lighting",
+    "a real three-dimensional wild bird or mammal photographed directly outdoors, not on any screen or paper",
+    "a natural daylight wildlife photo with authentic fur or feathers and realistic outdoor depth of field",
+]
+
+SCREEN_RECAPTURE_PROMPTS = [
+    "a photograph taken of a smartphone screen, tablet screen or computer monitor displaying an animal photo",
+    "a photo of a digital LCD or OLED screen showing a wildlife picture with screen glare, reflections or moire stripes",
+    "a camera photo of a mobile phone display with black screen bezels, gallery interface, status bar or visible RGB pixels",
+    "a picture of a laptop monitor or television screen displaying an animal image from Google Images or WhatsApp",
+    "a re-photographed screen showing a photo of a wild animal with blueish backlight and pixel grid",
+]
+
+PRINT_RECAPTURE_PROMPTS = [
+    "a photograph of a printed paper photograph or magazine page showing an animal picture",
+    "a photo of a printed sheet of paper, book page or poster with an animal image lying on a table or held in hand",
+    "a flat printed animal picture on paper with white paper margins, borders, creases, ink grain or glossy reflection",
+    "a camera photo of a printed photograph or brochure showing a bird or mammal instead of a real animal",
+]
+
+
+def compute_image_dhash(image: Image.Image) -> str:
+    """Empreinte visuelle perceptuelle dHash 64 bits (16 caractères hexadécimaux) tolérante au redimensionnement/recompression."""
+    gray = image.convert("L").resize((9, 8), Image.Resampling.LANCZOS)
+    pixels = list(gray.getdata())
+    bits = 0
+    for row in range(8):
+        offset = row * 9
+        for col in range(8):
+            bits = (bits << 1) | (1 if pixels[offset + col] > pixels[offset + col + 1] else 0)
+    return f"{bits:016x}"
+
+
+def compute_moire_fft_score(image: Image.Image) -> float:
+    """
+    Analyse spectrale FFT 2D sur l'image native (sans réduction de résolution) pour détecter
+    les pics périodiques hors-axes caractéristiques d'un écran photographié (moiré et grille RGB).
+    Retourne un score borné dans [0.0, 1.0].
+    """
+    w, h = image.size
+    side = min(w, h, 512)
+    if side < 160:
+        return 0.0
+
+    # Extraire un carré centré à résolution native 1:1 (sans downscale)
+    left = (w - side) // 2
+    top = (h - side) // 2
+    crop = image.crop((left, top, left + side, top + side)).convert("RGB")
+
+    # Convertir en tenseur float32 [H, W, 3] dans [0, 1]
+    raw = torch.frombuffer(bytearray(crop.tobytes()), dtype=torch.uint8).view(side, side, 3).float() / 255.0
+    lum = 0.299 * raw[:, :, 0] + 0.587 * raw[:, :, 1] + 0.114 * raw[:, :, 2]
+    chroma = raw[:, :, 0] - raw[:, :, 2]  # R - B sensible aux sous-pixels LCD/OLED
+
+    # Fenêtre de Hann 2D pour éviter les fuites spectrales dues aux bords du crop
+    hann1d = torch.hann_window(side, periodic=False)
+    win2d = hann1d.unsqueeze(1) * hann1d.unsqueeze(0)
+
+    # Masque fréquentiel : exclure DC/basses fréquences, axes stricts (horizon/troncs) et harmoniques blocs 8x8
+    half = side // 2
+    coords = torch.arange(side, dtype=torch.float32) - half
+    yy, xx = torch.meshgrid(coords, coords, indexing="ij")
+    rr = torch.sqrt(xx * xx + yy * yy) / float(side)
+    mask = (rr >= 0.09) & (rr <= 0.46) & (xx.abs() > 3.5) & (yy.abs() > 3.5)
+
+    # Exclure les harmoniques exactes de quantification 8x8 JPEG/WebP (multiples de side/8)
+    step8 = side / 8.0
+    for k in (1, 2, 3):
+        fx_dist = (xx.abs() - k * step8).abs()
+        fy_dist = (yy.abs() - k * step8).abs()
+        mask = mask & ~((fx_dist <= 2.0) & (fy_dist <= 2.0))
+
+    def channel_peak_z(plane: torch.Tensor) -> float:
+        centered = (plane - plane.mean()) * win2d
+        spec = torch.fft.fftshift(torch.fft.fft2(centered))
+        mag = torch.log1p(spec.abs())
+        vals = mag[mask]
+        if vals.numel() < 64:
+            return 0.0
+        med = vals.median()
+        mad = (vals - med).abs().median().clamp(min=1e-4)
+        robust_sigma = 1.4826 * mad
+        # Moyenne des 6 pics les plus forts (le moiré crée des paires conjuguées très nettes)
+        top_vals = torch.topk(vals, k=min(6, vals.numel())).values
+        z_top = float(((top_vals.mean() - med) / robust_sigma).item())
+        return z_top
+
+    z_lum = channel_peak_z(lum)
+    z_chr = channel_peak_z(chroma)
+    z_best = max(z_lum, z_chr * 1.12)
+    # Calibrage conservateur : photo naturelle typique z ~ 3.2-5.4 ; moiré écran net z >= 6.8-11+
+    score = max(0.0, min(1.0, (z_best - 5.6) / 4.2))
+    return round(score, 4)
+
 
 def load_gatekeeper():
-    global _gate_model, _gate_preprocess, _gate_tokenizer, _gate_text_features
+    global _gate_model, _gate_preprocess, _gate_tokenizer, _gate_text_features, _recapture_text_features
     if _gate_model is None:
         torch.set_num_threads(int(os.environ.get("BIOCLIP_THREADS", "3")))
         model, _, preprocess = open_clip.create_model_and_transforms(
@@ -89,16 +187,23 @@ def load_gatekeeper():
         for _, _, prompts in INVALID_GROUPS:
             all_prompts.extend(prompts)
 
+        recap_prompts = list(DIRECT_FIELD_PROMPTS) + list(SCREEN_RECAPTURE_PROMPTS) + list(PRINT_RECAPTURE_PROMPTS)
+
         with torch.no_grad():
             tokens = tokenizer(all_prompts)
             txt_feat = model.encode_text(tokens)
             txt_feat = txt_feat / txt_feat.norm(dim=-1, keepdim=True)
 
+            recap_tokens = tokenizer(recap_prompts)
+            recap_feat = model.encode_text(recap_tokens)
+            recap_feat = recap_feat / recap_feat.norm(dim=-1, keepdim=True)
+
         _gate_model = model
         _gate_preprocess = preprocess
         _gate_tokenizer = tokenizer
         _gate_text_features = txt_feat
-    return _gate_model, _gate_preprocess, _gate_text_features
+        _recapture_text_features = recap_feat
+    return _gate_model, _gate_preprocess, _gate_text_features, _recapture_text_features
 
 
 def load_bioclip():
@@ -186,14 +291,14 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="SCODI BioCLIP + Gatekeeper Local Service",
-    version="2.2.0",
+    title="SCODI BioCLIP + Gatekeeper + Anti-Recapture Local Service",
+    version="2.3.0",
     lifespan=lifespan,
 )
 
 
 def run_gatekeeper_check(image: Image.Image) -> dict:
-    model, preprocess, txt_feat = load_gatekeeper()
+    model, preprocess, txt_feat, _ = load_gatekeeper()
     img_tensor = preprocess(image).unsqueeze(0)
     with torch.no_grad():
         img_feat = model.encode_image(img_tensor)
@@ -243,6 +348,135 @@ def run_gatekeeper_check(image: Image.Image) -> dict:
     }
 
 
+def run_recapture_check(image: Image.Image) -> dict:
+    """
+    Stage 1.5 Anti-Interposition (Photo d'écran / Photo imprimée sur papier) :
+    - Test CLIP orthogonal multi-vues (image globale + 4 coins + centre natif 1:1 non réduit)
+    - Analyse fréquentielle FFT 2D (moiré et grille RGB sous-pixels)
+    Retourne status = 'confirmed' | 'suspect' | 'clean' avec scores détaillés.
+    """
+    model, preprocess, _, recap_txt_feat = load_gatekeeper()
+    w, h = image.size
+    views: List[Tuple[str, Image.Image]] = [("full", image)]
+
+    min_dim = min(w, h)
+    if min_dim >= 320:
+        crop_s = max(224, int(round(min_dim * 0.56)))
+        crop_s = min(crop_s, w, h)
+        views.extend(
+            [
+                ("tl", image.crop((0, 0, crop_s, crop_s))),
+                ("tr", image.crop((w - crop_s, 0, w, crop_s))),
+                ("bl", image.crop((0, h - crop_s, crop_s, h))),
+                ("br", image.crop((w - crop_s, h - crop_s, w, h))),
+            ]
+        )
+    if min_dim >= 360:
+        c224 = 224
+        cx = (w - c224) // 2
+        cy = (h - c224) // 2
+        views.append(("center_1to1", image.crop((cx, cy, cx + c224, cy + c224))))
+
+    batch = torch.stack([preprocess(v_img) for _, v_img in views], dim=0)
+    n_dir = len(DIRECT_FIELD_PROMPTS)
+    n_scr = len(SCREEN_RECAPTURE_PROMPTS)
+
+    with torch.no_grad():
+        img_feats = model.encode_image(batch)
+        img_feats = img_feats / img_feats.norm(dim=-1, keepdim=True)
+        sims_all = (img_feats @ recap_txt_feat.T).tolist()
+
+    view_metrics: Dict[str, Dict[str, float]] = {}
+    for idx, (v_name, _) in enumerate(views):
+        row = sims_all[idx]
+        s_dir = max(row[:n_dir])
+        s_scr = max(row[n_dir : n_dir + n_scr])
+        s_prt = max(row[n_dir + n_scr :])
+        probs = torch.tensor([s_dir * 32.0, s_scr * 32.0, s_prt * 32.0], dtype=torch.float32).softmax(dim=0).tolist()
+        view_metrics[v_name] = {
+            "direct": probs[0],
+            "screen": probs[1],
+            "print": probs[2],
+            "recap": probs[1] + probs[2],
+            "raw_scr": s_scr,
+            "raw_prt": s_prt,
+            "raw_dir": s_dir,
+        }
+
+    full_m = view_metrics["full"]
+    corner_keys = [k for k in ("tl", "tr", "bl", "br") if k in view_metrics]
+    best_corner_recap = max((view_metrics[k]["recap"] for k in corner_keys), default=0.0)
+    best_corner_scr = max((view_metrics[k]["screen"] for k in corner_keys), default=0.0)
+    best_corner_prt = max((view_metrics[k]["print"] for k in corner_keys), default=0.0)
+    center_m = view_metrics.get("center_1to1", {"recap": 0.0, "screen": 0.0, "print": 0.0})
+
+    moire_score = compute_moire_fft_score(image)
+
+    screen_evidence = max(full_m["screen"], best_corner_scr * 0.92, center_m["screen"] * 0.95) + moire_score * 0.25
+    print_evidence = max(full_m["print"], best_corner_prt * 0.92, center_m["print"] * 0.95)
+    dominant_type = "recapture_screen" if screen_evidence >= print_evidence else "recapture_print"
+    dominant_label_fr = (
+        "Photo d'écran détectée (interposition)"
+        if dominant_type == "recapture_screen"
+        else "Photo imprimée / papier détectée (interposition)"
+    )
+
+    full_recap = full_m["recap"]
+    center_recap = center_m["recap"]
+    combined_score = min(
+        1.0,
+        max(
+            full_recap,
+            0.55 * full_recap + 0.30 * best_corner_recap + 0.15 * center_recap + 0.20 * moire_score,
+        ),
+    )
+
+    confirmed = (
+        full_recap >= 0.78
+        or (full_recap >= 0.60 and (best_corner_recap >= 0.72 or center_recap >= 0.72 or moire_score >= 0.58))
+        or (best_corner_recap >= 0.85 and full_recap >= 0.48)
+        or (moire_score >= 0.78 and max(full_m["screen"], center_m["screen"]) >= 0.45)
+    )
+
+    suspect = (
+        not confirmed
+        and (
+            full_recap >= 0.52
+            or (best_corner_recap >= 0.68 and full_recap >= 0.36)
+            or (center_recap >= 0.68 and full_recap >= 0.36)
+            or (moire_score >= 0.58 and max(full_m["screen"], center_m["screen"]) >= 0.30)
+        )
+    )
+
+    score_pct = int(round(combined_score * 100))
+    moire_pct = int(round(moire_score * 100))
+    status = "confirmed" if confirmed else ("suspect" if suspect else "clean")
+
+    reason_fr = None
+    if status == "confirmed":
+        extra = f" (moiré spectral {moire_pct} %)" if dominant_type == "recapture_screen" and moire_pct >= 45 else ""
+        reason_fr = (
+            f"Photo non conforme signalée : {dominant_label_fr} "
+            f"(indice interposition {score_pct} %{extra})."
+        )
+    elif status == "suspect":
+        kind_txt = "un écran" if dominant_type == "recapture_screen" else "un tirage papier"
+        extra = f", moiré {moire_pct} %" if moire_pct >= 45 else ""
+        reason_fr = (
+            f"Suspicion d'interposition : cette photo présente des indices de prise sur {kind_txt} "
+            f"({score_pct} %{extra}) - vérification visuelle recommandée."
+        )
+
+    return {
+        "status": status,
+        "type": dominant_type,
+        "label_fr": dominant_label_fr,
+        "score_pct": score_pct,
+        "moire_score_pct": moire_pct,
+        "reason_fr": reason_fr,
+    }
+
+
 class CandidateSpecies(BaseModel):
     espece_id: Optional[int] = None
     species_fr: str
@@ -259,16 +493,36 @@ class ClassifyRequest(BaseModel):
     candidates: List[CandidateSpecies]
 
 
+class DhashRequest(BaseModel):
+    image_base64: str
+
+
 @app.get("/health")
 def health():
     return {
         "ok": True,
-        "version": "2.2.0",
+        "version": "2.3.0",
         "prompt_ensemble": True,
+        "anti_recapture": True,
         "model": BIOCLIP_MODEL_ID,
         "gatekeeper": f"{GATEKEEPER_MODEL_NAME}:{GATEKEEPER_PRETRAINED}",
         "loaded": _bioclip_model is not None and _gate_model is not None,
     }
+
+
+@app.post("/dhash")
+def dhash_endpoint(
+    req: DhashRequest,
+    x_scodi_internal_key: Optional[str] = Header(default=None),
+):
+    if INTERNAL_TOKEN and x_scodi_internal_key != INTERNAL_TOKEN:
+        raise HTTPException(status_code=401, detail="Unauthorized")
+    try:
+        raw_bytes = base64.b64decode(req.image_base64)
+        image = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
+        return {"ok": True, "image_dhash": compute_image_dhash(image)}
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Invalid image: {exc}")
 
 
 @app.post("/classify")
@@ -287,6 +541,8 @@ def classify(
         image = Image.open(io.BytesIO(raw_bytes)).convert("RGB")
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Invalid image: {exc}")
+
+    image_dhash = compute_image_dhash(image)
 
     # Étape 1 : Filtre anti-objet / anti-humain / anti-écran / anti-paysage vide (OpenCLIP ViT-B-32 LAION-2B)
     if req.include_negative_classes:
@@ -309,7 +565,43 @@ def classify(
                     f"Aucun animal sauvage identifiable ({elapsed_ms} ms)."
                 ),
                 "top3": [],
+                "image_dhash": image_dhash,
+                "recapture_suspect": False,
+                "recapture_type": None,
+                "recapture_score_pct": 0,
+                "recapture_reason_fr": None,
+                "moire_score_pct": 0,
             }
+
+    # Étape 1.5 : Détecteur dédié Anti-Interposition (photo d'écran / photo imprimée sur papier + FFT 2D moiré)
+    recapture = run_recapture_check(image) if req.include_negative_classes else {
+        "status": "clean",
+        "type": None,
+        "label_fr": None,
+        "score_pct": 0,
+        "moire_score_pct": 0,
+        "reason_fr": None,
+    }
+    if recapture["status"] == "confirmed":
+        elapsed_ms = int((time.time() - t0) * 1000)
+        return {
+            "model": f"{GATEKEEPER_MODEL_NAME}+AntiRecapture+{BIOCLIP_MODEL_ID}",
+            "has_animal": False,
+            "is_fraud_or_screen": True,
+            "invalid_category": recapture["type"],
+            "invalid_label_fr": recapture["label_fr"],
+            "primary_species_fr": "",
+            "primary_scientific_name": "",
+            "confidence_pct": 0,
+            "reasoning_fr": f"{recapture['reason_fr']} ({elapsed_ms} ms).",
+            "top3": [],
+            "image_dhash": image_dhash,
+            "recapture_suspect": True,
+            "recapture_type": recapture["type"],
+            "recapture_score_pct": recapture["score_pct"],
+            "recapture_reason_fr": recapture["reason_fr"],
+            "moire_score_pct": recapture["moire_score_pct"],
+        }
 
     # Étape 2 : Identification taxonomique par BioCLIP avec Prompt Ensembling (4 prompts normalisés par espèce)
     model, preprocess, _ = load_bioclip()
@@ -348,6 +640,12 @@ def classify(
                 f"(similarité maximale {round(best_raw_sim, 2)}, {elapsed_ms} ms)."
             ),
             "top3": [],
+            "image_dhash": image_dhash,
+            "recapture_suspect": recapture["status"] == "suspect",
+            "recapture_type": recapture["type"] if recapture["status"] == "suspect" else None,
+            "recapture_score_pct": recapture["score_pct"],
+            "recapture_reason_fr": recapture["reason_fr"],
+            "moire_score_pct": recapture["moire_score_pct"],
         }
 
     top3 = [
@@ -359,6 +657,11 @@ def classify(
         for prob, _, cand in species_scores[:3]
     ]
 
+    is_suspect = recapture["status"] == "suspect"
+    base_reasoning = f"Identification locale BioCLIP ({int(round(best_prob * 100))} % en {elapsed_ms} ms)."
+    if is_suspect and recapture["reason_fr"]:
+        base_reasoning = f"{base_reasoning} {recapture['reason_fr']}"
+
     return {
         "model": BIOCLIP_MODEL_ID,
         "has_animal": True,
@@ -368,6 +671,12 @@ def classify(
         "primary_species_fr": best_cand.species_fr,
         "primary_scientific_name": best_cand.scientific_name,
         "confidence_pct": int(round(best_prob * 100)),
-        "reasoning_fr": f"Identification locale BioCLIP ({int(round(best_prob * 100))} % en {elapsed_ms} ms).",
+        "reasoning_fr": base_reasoning,
         "top3": top3,
+        "image_dhash": image_dhash,
+        "recapture_suspect": is_suspect,
+        "recapture_type": recapture["type"] if is_suspect else None,
+        "recapture_score_pct": recapture["score_pct"],
+        "recapture_reason_fr": recapture["reason_fr"],
+        "moire_score_pct": recapture["moire_score_pct"],
     }

@@ -106,6 +106,16 @@ export interface PrelevementAiAnalysis {
   analyzedAt: string;
   quarantineCleared?: boolean;
   isAiQuarantined?: boolean;
+  invalidCategory?: string | null;
+  invalidLabelFr?: string | null;
+  recaptureSuspect?: boolean;
+  recaptureType?: string | null;
+  recaptureScorePct?: number;
+  recaptureReasonFr?: string | null;
+  duplicateOfSource?: string | null;
+  duplicateOfId?: number | null;
+  duplicateDistance?: number | null;
+  duplicateWarningFr?: string | null;
 }
 
 export interface PrelevementRecord {
@@ -420,7 +430,9 @@ export default function HuntersPrelevementsModal({
         item.aiAnalysis.status === "completed" &&
         (item.aiAnalysis.matchStatus === "no_animal" ||
           item.aiAnalysis.matchStatus === "mismatch" ||
-          item.aiAnalysis.matchStatus === "unknown_identified")
+          item.aiAnalysis.matchStatus === "unknown_identified" ||
+          Boolean(item.aiAnalysis.recaptureSuspect) ||
+          Boolean(item.aiAnalysis.duplicateWarningFr))
     );
 
   const totalAiAlertCount = useMemo(
@@ -1362,29 +1374,56 @@ export default function HuntersPrelevementsModal({
                                       <div className="text-[10px] italic text-slate-500">{row.scientificName}</div>
                                     )}
                                     {row.aiAnalysis && row.aiAnalysis.status === "completed" && (
-                                      <div
-                                        className={`mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium border max-w-[200px] ${
-                                          row.aiAnalysis.matchStatus === "match"
-                                            ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                                            : row.aiAnalysis.matchStatus === "unknown_identified"
-                                              ? "bg-sky-50 text-sky-800 border-sky-200"
-                                              : row.aiAnalysis.matchStatus === "mismatch"
-                                                ? "bg-amber-50 text-amber-900 border-amber-300"
-                                                : row.aiAnalysis.matchStatus === "no_animal"
-                                                  ? "bg-red-50 text-red-800 border-red-200"
-                                                  : "bg-slate-50 text-slate-700 border-slate-200"
-                                        }`}
-                                        title={
-                                          row.aiAnalysis.reasoningFr ||
-                                          `IA : ${row.aiAnalysis.primarySpeciesFr || "-"} (${row.aiAnalysis.confidencePct} %)`
-                                        }
-                                      >
-                                        <Sparkles className="h-2.5 w-2.5 shrink-0" />
-                                        <span className="truncate">
-                                          {row.aiAnalysis.matchStatus === "no_animal"
-                                            ? "Photo non conforme"
-                                            : `${row.aiAnalysis.primarySpeciesFr || "Incertain"} (${row.aiAnalysis.confidencePct} %)`}
-                                        </span>
+                                      <div className="mt-1 flex flex-wrap items-center gap-1">
+                                        <div
+                                          className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium border max-w-[200px] ${
+                                            row.aiAnalysis.matchStatus === "match"
+                                              ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                              : row.aiAnalysis.matchStatus === "unknown_identified"
+                                                ? "bg-sky-50 text-sky-800 border-sky-200"
+                                                : row.aiAnalysis.matchStatus === "mismatch"
+                                                  ? "bg-amber-50 text-amber-900 border-amber-300"
+                                                  : row.aiAnalysis.matchStatus === "no_animal"
+                                                    ? "bg-red-50 text-red-800 border-red-200"
+                                                    : "bg-slate-50 text-slate-700 border-slate-200"
+                                          }`}
+                                          title={
+                                            row.aiAnalysis.reasoningFr ||
+                                            `IA : ${row.aiAnalysis.primarySpeciesFr || "-"} (${row.aiAnalysis.confidencePct} %)`
+                                          }
+                                        >
+                                          <Sparkles className="h-2.5 w-2.5 shrink-0" />
+                                          <span className="truncate">
+                                            {row.aiAnalysis.matchStatus === "no_animal"
+                                              ? row.aiAnalysis.invalidCategory === "recapture_screen"
+                                                ? "Photo d'écran"
+                                                : row.aiAnalysis.invalidCategory === "recapture_print"
+                                                  ? "Photo imprimée"
+                                                  : "Photo non conforme"
+                                              : `${row.aiAnalysis.primarySpeciesFr || "Incertain"} (${row.aiAnalysis.confidencePct} %)`}
+                                          </span>
+                                        </div>
+                                        {row.aiAnalysis.matchStatus !== "no_animal" && row.aiAnalysis.recaptureSuspect && (
+                                          <span
+                                            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9.5px] font-semibold border bg-amber-50 text-amber-900 border-amber-300 whitespace-nowrap"
+                                            title={
+                                              row.aiAnalysis.recaptureReasonFr ||
+                                              "Suspicion de photo prise sur écran ou papier"
+                                            }
+                                          >
+                                            {row.aiAnalysis.recaptureType === "recapture_print"
+                                              ? "Suspicion papier"
+                                              : "Suspicion écran"}
+                                          </span>
+                                        )}
+                                        {row.aiAnalysis.duplicateWarningFr && (
+                                          <span
+                                            className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[9.5px] font-semibold border bg-rose-50 text-rose-800 border-rose-300 whitespace-nowrap"
+                                            title={row.aiAnalysis.duplicateWarningFr}
+                                          >
+                                            Doublon photo
+                                          </span>
+                                        )}
                                       </div>
                                     )}
                                   </td>
@@ -1876,14 +1915,27 @@ export default function HuntersPrelevementsModal({
                   </div>
                 ) : editingItem.aiAnalysis && editingItem.aiAnalysis.status === "completed" ? (
                   editingItem.aiAnalysis.matchStatus === "no_animal" ? (
-                    <div className="rounded-lg border border-red-300 bg-red-50 px-2.5 py-2 space-y-1">
-                      <Badge className="bg-red-600 text-white text-[11px]">
-                        Photo non conforme (aucun animal)
-                      </Badge>
-                      <p className="text-[11px] font-medium text-red-900">
-                        {editingItem.aiAnalysis.reasoningFr ||
-                          "La photo soumise ne semble pas contenir d'animal sauvage (objet, humain, écran ou image vide)."}
-                      </p>
+                    <div className="space-y-2">
+                      <div className="rounded-lg border border-red-300 bg-red-50 px-2.5 py-2 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <Badge className="bg-red-600 text-white text-[11px]">
+                            {editingItem.aiAnalysis.invalidCategory === "recapture_screen"
+                              ? "Photo d'écran détectée (interposition)"
+                              : editingItem.aiAnalysis.invalidCategory === "recapture_print"
+                                ? "Photo imprimée / papier détectée"
+                                : "Photo non conforme (aucun animal)"}
+                          </Badge>
+                        </div>
+                        <p className="text-[11px] font-medium text-red-900">
+                          {editingItem.aiAnalysis.reasoningFr ||
+                            "La photo soumise ne semble pas contenir d'animal sauvage authentique (objet, humain, écran, tirage papier ou image vide)."}
+                        </p>
+                      </div>
+                      {editingItem.aiAnalysis.duplicateWarningFr && (
+                        <div className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] font-medium text-rose-900">
+                          {editingItem.aiAnalysis.duplicateWarningFr}
+                        </div>
+                      )}
                     </div>
                   ) : (
                   <div className="space-y-1.5">
@@ -1901,6 +1953,17 @@ export default function HuntersPrelevementsModal({
                         {editingItem.aiAnalysis.inCatalog ? "Catalogue SCODI" : "Hors catalogue"}
                       </Badge>
                     </div>
+                    {editingItem.aiAnalysis.recaptureSuspect && (
+                      <div className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-900">
+                        {editingItem.aiAnalysis.recaptureReasonFr ||
+                          "Suspicion de photo prise par interposition (écran ou tirage papier) - vérification visuelle recommandée."}
+                      </div>
+                    )}
+                    {editingItem.aiAnalysis.duplicateWarningFr && (
+                      <div className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] font-medium text-rose-900">
+                        {editingItem.aiAnalysis.duplicateWarningFr}
+                      </div>
+                    )}
                     {editingItem.aiAnalysis.reasoningFr && (
                       <p className="text-[11px] text-slate-700">{editingItem.aiAnalysis.reasoningFr}</p>
                     )}
