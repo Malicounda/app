@@ -623,7 +623,7 @@ export default function Accounts() {
       toast({
         title: saved.enabled ? "Enregistrement simplifié activé" : "Enregistrement complet rétabli",
         description: saved.enabled
-          ? "Les agents peuvent créer un chasseur avec Prénom, Nom, Nationalité et Téléphone uniquement."
+          ? "Les agents peuvent créer un chasseur avec Prénom, Nom, Pays / Nationalité, Téléphone et Photo du chasseur uniquement."
           : "Le formulaire complet est de nouveau exigé lors de la création d'un chasseur.",
       });
     },
@@ -2014,7 +2014,7 @@ export default function Accounts() {
                       </div>
                       <p className="text-xs text-slate-500 leading-snug">
                         {hunterSimplifiedData?.enabled
-                          ? "Seuls Prénom, Nom, Pays / Nationalité et Téléphone sont obligatoires pour les agents (complétion ultérieure possible)."
+                          ? "Seuls Prénom, Nom, Pays / Nationalité, Téléphone et Photo du chasseur sont obligatoires pour les agents (les autres champs restent déverrouillables au crayon et marqués À compléter)."
                           : "Le formulaire complet reste exigé lors de la création d'un compte chasseur par un agent."}
                       </p>
                     </div>

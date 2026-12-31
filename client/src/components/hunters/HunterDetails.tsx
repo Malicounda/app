@@ -24,6 +24,12 @@ import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
+import {
+  ToCompleteBadge,
+  isEmptyHunterField,
+  isPlaceholderHunterDob,
+  isPlaceholderHunterId,
+} from "./ToCompleteBadge";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { fr } from "date-fns/locale";
@@ -959,43 +965,57 @@ const handleDocumentSubmit = () => {
                       <div>
                         <h3 className="text-sm font-medium text-gray-500">Date de Naissance</h3>
                         <p className="text-base">
-                          {(hunter?.dateOfBirth || hunterData?.dateOfBirth) ? format(new Date(hunter?.dateOfBirth || hunterData?.dateOfBirth || ""), "dd MMMM yyyy", { locale: fr }) : "Non renseignée"}
+                          {!isPlaceholderHunterDob(hunter?.dateOfBirth || hunterData?.dateOfBirth)
+                            ? format(new Date(hunter?.dateOfBirth || hunterData?.dateOfBirth || ""), "dd MMMM yyyy", { locale: fr })
+                            : <ToCompleteBadge />}
                         </p>
                       </div>
                       <div>
                         <h3 className="text-sm font-medium text-gray-500">Numéro de Pièce d'Identité</h3>
-                        <p className="text-base">{(hunter as any)?.idNumber || "Non renseigné"}</p>
+                        <p className="text-base">
+                          {!isPlaceholderHunterId((hunter as any)?.idNumber)
+                            ? (hunter as any)?.idNumber
+                            : <ToCompleteBadge />}
+                        </p>
                       </div>
                       <div>
                         <h3 className="text-sm font-medium text-gray-500">Téléphone</h3>
-                        <p className="text-base">{(hunter as any)?.phone || "Non renseigné"}</p>
+                        <p className="text-base">{(hunter as any)?.phone || <ToCompleteBadge />}</p>
                       </div>
                       <div className="md:col-span-2">
                         <h3 className="text-sm font-medium text-gray-500">Adresse</h3>
-                        <p className="text-base">{(hunter as any)?.address || "Non renseignée"}</p>
+                        <p className="text-base">
+                          {!isEmptyHunterField((hunter as any)?.address)
+                            ? (hunter as any)?.address
+                            : <ToCompleteBadge />}
+                        </p>
                       </div>
 
                       <div>
                         <h3 className="text-sm font-medium text-gray-500">Pays</h3>
-                        <p className="text-base">{(hunter as any)?.pays || hunterData?.pays || "Non renseigné"}</p>
+                        <p className="text-base">{(hunter as any)?.pays || hunterData?.pays || <ToCompleteBadge />}</p>
                       </div>
 
                       <div>
                         <h3 className="text-sm font-medium text-gray-500">Nationalité</h3>
-                        <p className="text-base">{(hunter as any)?.nationality || hunterData?.nationality || "Non renseignée"}</p>
+                        <p className="text-base">{(hunter as any)?.nationality || hunterData?.nationality || <ToCompleteBadge />}</p>
                       </div>
 
                       <div>
                         <h3 className="text-sm font-medium text-gray-500">Profession</h3>
-                        <p className="text-base">{(hunter as any)?.profession || "Non renseignée"}</p>
+                        <p className="text-base">
+                          {!isEmptyHunterField((hunter as any)?.profession)
+                            ? (hunter as any)?.profession
+                            : <ToCompleteBadge />}
+                        </p>
                       </div>
                       <div>
                         <h3 className="text-sm font-medium text-gray-500">Années d'Expérience</h3>
-                        <p className="text-base">{(hunter as any)?.experience !== undefined && (hunter as any)?.experience !== null ? `${(hunter as any)?.experience} ans` : "Non renseigné"}</p>
+                        <p className="text-base">{(hunter as any)?.experience !== undefined && (hunter as any)?.experience !== null ? `${(hunter as any)?.experience} ans` : <ToCompleteBadge />}</p>
                       </div>
                       <div>
                         <h3 className="text-sm font-medium text-gray-500">Catégorie</h3>
-                        <p className="text-base capitalize">{(hunter as any)?.category || "Non renseignée"}</p>
+                        <p className="text-base capitalize">{(hunter as any)?.category || <ToCompleteBadge />}</p>
                       </div>
                       <div>
                         <h3 className="text-sm font-medium text-gray-500">Date d'Enregistrement</h3>
@@ -1012,9 +1032,9 @@ const handleDocumentSubmit = () => {
                       <div>
                         <h3 className="text-sm font-medium text-gray-500">Âge</h3>
                         <p className="text-base font-medium text-blue-600">
-                          {(hunter as any)?.dateOfBirth ?
-                            `${Math.floor((new Date().getTime() - new Date((hunter as any).dateOfBirth).getTime()) / (1000 * 60 * 60 * 24 * 365))} ans` :
-                            "Non renseigné"}
+                          {!isPlaceholderHunterDob((hunter as any)?.dateOfBirth)
+                            ? `${Math.floor((new Date().getTime() - new Date((hunter as any).dateOfBirth).getTime()) / (1000 * 60 * 60 * 24 * 365))} ans`
+                            : <ToCompleteBadge />}
                         </p>
                       </div>
                     </div>
@@ -1035,19 +1055,19 @@ const handleDocumentSubmit = () => {
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                           <div>
                             <h4 className="text-sm font-medium text-gray-500">Type d'Arme</h4>
-                            <p className="text-base capitalize">{(hunter as any)?.weaponType || "Non renseigné"}</p>
+                            <p className="text-base capitalize">{!isEmptyHunterField((hunter as any)?.weaponType) ? (hunter as any)?.weaponType : <ToCompleteBadge />}</p>
                           </div>
                           <div>
                             <h4 className="text-sm font-medium text-gray-500">Marque</h4>
-                            <p className="text-base">{(hunter as any)?.weaponBrand || "Non renseignée"}</p>
+                            <p className="text-base">{!isEmptyHunterField((hunter as any)?.weaponBrand) ? (hunter as any)?.weaponBrand : <ToCompleteBadge />}</p>
                           </div>
                           <div>
                             <h4 className="text-sm font-medium text-gray-500">Référence/Modèle</h4>
-                            <p className="text-base">{(hunter as any)?.weaponReference || "Non renseignée"}</p>
+                            <p className="text-base">{!isEmptyHunterField((hunter as any)?.weaponReference) ? (hunter as any)?.weaponReference : <ToCompleteBadge />}</p>
                           </div>
                           <div>
                             <h4 className="text-sm font-medium text-gray-500">Calibre</h4>
-                            <p className="text-base">{(hunter as any)?.weaponCaliber || "Non renseigné"}</p>
+                            <p className="text-base">{!isEmptyHunterField((hunter as any)?.weaponCaliber) ? (hunter as any)?.weaponCaliber : <ToCompleteBadge />}</p>
                           </div>
                           {(hunter as any)?.weaponOtherDetails && (
                             <div className="md:col-span-2">

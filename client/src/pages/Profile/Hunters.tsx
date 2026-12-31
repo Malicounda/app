@@ -1,6 +1,7 @@
 import HunterCarnetModal from "@/components/hunters/HunterCarnetModal";
 import HunterDetails from "@/components/hunters/HunterDetails";
 import HunterForm from "@/components/hunters/HunterForm";
+import { ToCompleteBadge, isHunterProfileIncomplete } from "@/components/hunters/ToCompleteBadge";
 import HuntersPrelevementsModal from "@/components/hunters/HuntersPrelevementsModal";
 import {
   AlertDialog,
@@ -807,15 +808,18 @@ export default function Hunters() {
                         </div>
                       </td>
                       <td className="hidden sm:table-cell p-3 text-sm">
-                        {hunter.isActive ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800">
-                            Actif
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-800">
-                            Inactif
-                          </span>
-                        )}
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {hunter.isActive ? (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800">
+                              Actif
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-red-100 text-red-800">
+                              Inactif
+                            </span>
+                          )}
+                          {isHunterProfileIncomplete(hunter) && <ToCompleteBadge compact />}
+                        </div>
                       </td>
                       <td className="p-3 text-sm">
                         <Button

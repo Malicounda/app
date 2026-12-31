@@ -4,8 +4,9 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery } from "@tanstack/react-query";
 import { format } from "date-fns";
-import { CheckCircle2, Pencil } from "lucide-react";
+import { Camera, CheckCircle2, ChevronDown, ChevronUp, Pencil } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ToCompleteBadge } from "./ToCompleteBadge";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 // removed user association feature (no DB column)
@@ -198,7 +199,7 @@ const isAtLeast18YearsOld = (val: string): boolean => {
   return exactAge >= 18;
 };
 
-function buildHunterFormSchema(simplified: boolean) {
+function buildHunterFormSchema(simplified: boolean, requireHunterPhoto = false) {
   return z.object({
     // Informations personnelles
     lastName: z.string().min(2, { message: "Le nom est requis" })
@@ -347,6 +348,19 @@ function buildHunterFormSchema(simplified: boolean) {
       }
     }
 
+    if (requireHunterPhoto) {
+      const hasPhoto =
+        vals.hunterPhoto instanceof File ||
+        (typeof vals.hunterPhoto === 'string' && vals.hunterPhoto.trim().length > 0);
+      if (!hasPhoto) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['hunterPhoto'],
+          message: "La photo du chasseur est obligatoire en mode simplifié",
+        });
+      }
+    }
+
     // Si un justificatif avec date est téléversé, exiger la date associée
     if (vals.idCardDocument instanceof File && !vals.idCardExpiryDate) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['idCardExpiryDate'], message: "La date d'expiration de la pièce d'identité est requise" });
@@ -373,6 +387,16 @@ interface HunterFormProps {
   onClose: () => void;
 }
 
+const SIMPLIFIED_ESSENTIAL_FIELDS = new Set([
+  "firstName",
+  "lastName",
+  "pays",
+  "nationality",
+  "phone",
+  "username",
+  "hunterPhoto",
+]);
+
 export default function HunterForm({ hunterId, open, onClose }: HunterFormProps) {
   const { toast } = useToast();
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -382,8 +406,9 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
   const initialWeaponBrandRef = useRef<string>("");
   const initialWeaponCaliberRef = useRef<string>("");
   const initialDepartementRef = useRef<string>("");
-  // Verrouillage individuel des champs en mode édition
+  // Verrouillage individuel des champs (en édition et pour les champs complémentaires en mode simplifié)
   const [unlockedFields, setUnlockedFields] = useState<Set<string>>(new Set());
+  const [showOptionalSections, setShowOptionalSections] = useState(false);
   const toggleFieldLock = useCallback((fieldName: string) => {
     setUnlockedFields(prev => {
       const next = new Set(prev);
@@ -392,7 +417,6 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
       return next;
     });
   }, []);
-  const isFieldLocked = useCallback((fieldName: string) => isEditing && !unlockedFields.has(fieldName), [isEditing, unlockedFields]);
   const [isSimplifiedExistingHunter, setIsSimplifiedExistingHunter] = useState(false);
 
   // Paramètre administratif : enregistrement simplifié des chasseurs pour les agents
@@ -418,8 +442,67 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
   const isSimplifiedActive =
     (!isEditing && Boolean(simplifiedSettingData?.enabled)) ||
     (isEditing && (Boolean(simplifiedSettingData?.enabled) || isSimplifiedExistingHunter));
+  const isSimplifiedCreate = !isEditing && Boolean(simplifiedSettingData?.enabled);
 
-  const activeSchema = useMemo(() => buildHunterFormSchema(isSimplifiedActive), [isSimplifiedActive]);
+  const isFieldLocked = useCallback(
+    (fieldName: string) => {
+      if (isEditing) return !unlockedFields.has(fieldName);
+      if (isSimplifiedCreate && !SIMPLIFIED_ESSENTIAL_FIELDS.has(fieldName)) {
+        return !unlockedFields.has(fieldName);
+      }
+      return false;
+    },
+    [isEditing, isSimplifiedCreate, unlockedFields]
+  );
+
+  const canShowPencilForField = useCallback(
+    (fieldName: string) =>
+      isEditing || (isSimplifiedCreate && !SIMPLIFIED_ESSENTIAL_FIELDS.has(fieldName)),
+    [isEditing, isSimplifiedCreate]
+  );
+
+  const renderFieldActionTag = useCallback(
+    (fieldName: string, currentValue?: unknown) => {
+      const showPencil = canShowPencilForField(fieldName);
+      const isOptional = !SIMPLIFIED_ESSENTIAL_FIELDS.has(fieldName);
+      const isEmpty =
+        currentValue === undefined ||
+        currentValue === null ||
+        String(currentValue).trim() === "";
+      const showToComplete =
+        isOptional &&
+        (isSimplifiedCreate || (isEditing && isSimplifiedExistingHunter)) &&
+        isEmpty;
+      if (!showPencil && !showToComplete) return null;
+      return (
+        <span className="inline-flex items-center gap-1 ml-1 align-middle">
+          {showPencil && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              title={unlockedFields.has(fieldName) ? "Verrouiller ce champ" : "Activer pour remplir ce champ"}
+              className="h-5 w-5 p-0"
+              onClick={() => toggleFieldLock(fieldName)}
+            >
+              <Pencil
+                className={`h-3 w-3 ${
+                  unlockedFields.has(fieldName) ? "text-green-600" : "text-gray-400 hover:text-gray-700"
+                }`}
+              />
+            </Button>
+          )}
+          {showToComplete && <ToCompleteBadge compact />}
+        </span>
+      );
+    },
+    [canShowPencilForField, isSimplifiedCreate, isEditing, isSimplifiedExistingHunter, unlockedFields, toggleFieldLock]
+  );
+
+  const activeSchema = useMemo(
+    () => buildHunterFormSchema(isSimplifiedActive, isSimplifiedCreate),
+    [isSimplifiedActive, isSimplifiedCreate]
+  );
   const activeSchemaRef = useRef(activeSchema);
   activeSchemaRef.current = activeSchema;
 
@@ -1094,6 +1177,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
     weaponType: "Type d'arme",
     weaponBrand: "Marque de l'arme",
     weaponCaliber: "Calibre",
+    hunterPhoto: "Photo du chasseur",
     idCardExpiryDate: "Expiration Pièce d'identité",
     weaponPermitIssueDate: "Émission Permis de Port d'Arme",
     treasuryStampIssueDate: "Émission Timbre Impôt",
@@ -1120,6 +1204,20 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
       firstEl?.scrollIntoView?.({ behavior: "smooth", block: "center" });
     }
   };
+
+  const watchedHunterPhoto = form.watch("hunterPhoto");
+  const [hunterPhotoPreviewUrl, setHunterPhotoPreviewUrl] = useState<string | null>(null);
+  useEffect(() => {
+    if (watchedHunterPhoto instanceof File) {
+      const url = URL.createObjectURL(watchedHunterPhoto);
+      setHunterPhotoPreviewUrl(url);
+      return () => {
+        try { URL.revokeObjectURL(url); } catch {}
+      };
+    }
+    setHunterPhotoPreviewUrl(null);
+    return undefined;
+  }, [watchedHunterPhoto]);
 
   const handleCompressedDocumentPick = async (
     file: File | undefined,
@@ -1180,10 +1278,12 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
               <div className="flex items-start gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50/80 px-3.5 py-2.5 text-xs text-emerald-950">
                 <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0 mt-0.5" />
                 <p className="leading-snug">
-                  <strong>Enregistrement simplifié actif :</strong> seuls <strong>Prénom</strong>, <strong>Nom</strong>, <strong>Pays / Nationalité</strong> et <strong>Téléphone</strong> sont obligatoires. Les autres champs pourront être complétés ultérieurement.
+                  <strong>Enregistrement simplifié actif :</strong> seuls <strong>Prénom</strong>, <strong>Nom</strong>, <strong>Pays / Nationalité</strong>, <strong>Téléphone</strong> et <strong>Photo du chasseur</strong> sont obligatoires. Les autres champs sont marqués <strong className="text-red-600">À compléter</strong> et activables au crayon.
                 </p>
               </div>
             )}
+
+            {/* BLOC ESSENTIEL (toujours visible) : Prénom, Nom */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <FormField
                 control={form.control}
@@ -1232,6 +1332,199 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
               />
             </div>
 
+            {/* En mode création simplifié : Pays, Nationalité, Téléphone, Identifiant et Photo du chasseur (*) directement regroupés */}
+            {isSimplifiedCreate && (
+              <div className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <FormField
+                    control={form.control}
+                    name="pays"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Pays *</FormLabel>
+                        <Select
+                          onValueChange={(val) => {
+                            field.onChange(val);
+                            const nationality = getNationality(val) || '';
+                            form.setValue('nationality', nationality, { shouldValidate: true });
+                          }}
+                          value={field.value}
+                        >
+                          <FormControl>
+                            <SelectTrigger>
+                              <SelectValue placeholder="Sélectionner un pays" />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            {countriesList.map((c) => (
+                              <SelectItem key={c} value={c}>{c}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name="nationality"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Nationalité *</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="Nationalité"
+                            {...field}
+                            readOnly
+                            className="bg-gray-100 text-center font-bold capitalize"
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <FormField
+                    control={form.control}
+                    name="phone"
+                    render={({ field }) => {
+                      const selectedCountry = form.watch('pays');
+                      const dialCode = selectedCountry ? getDialCode(selectedCountry) : '';
+                      return (
+                        <FormItem>
+                          <FormLabel>Téléphone *</FormLabel>
+                          <FormControl>
+                            <div className="flex items-center">
+                              {dialCode && (
+                                <div className="flex items-center justify-center bg-gray-200 h-10 px-3 border border-input rounded-l-md text-sm whitespace-nowrap">
+                                  <span>{dialCode}</span>
+                                </div>
+                              )}
+                              <Input
+                                type="tel"
+                                placeholder={dialCode ? "XX XXX XX XX" : "Téléphone"}
+                                {...field}
+                                className={`text-center font-bold ${dialCode ? "rounded-l-none" : ""}`}
+                                onChange={(e) => {
+                                  const raw = e.target.value.replace(/[^0-9]/g, '');
+                                  let formatted = '';
+                                  for (let i = 0; i < raw.length && i < 15; i++) {
+                                    if (i === 2 || i === 5 || i === 7) formatted += ' ';
+                                    formatted += raw[i];
+                                  }
+                                  field.onChange(formatted);
+                                  if (!form.getFieldState('username').isDirty) {
+                                    form.setValue('username', raw, { shouldDirty: false });
+                                  }
+                                }}
+                              />
+                            </div>
+                          </FormControl>
+                          <FormMessage />
+                        </FormItem>
+                      );
+                    }}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name="username"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Identifiant (auto-rempli)</FormLabel>
+                        <FormControl>
+                          <Input
+                            placeholder="Ex. : 771234567"
+                            {...field}
+                            onChange={(e) => {
+                              const cleaned = e.target.value.replace(/\s+/g, '');
+                              field.onChange(cleaned);
+                            }}
+                          />
+                        </FormControl>
+                        <FormDescription className="text-[11px]">
+                          Mot de passe par défaut : <strong>chasse000</strong>
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* Photo du chasseur obligatoire en mode simplifié */}
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/40 p-3.5">
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3">
+                    <div className="h-16 w-16 rounded-xl border border-emerald-200 bg-white overflow-hidden flex items-center justify-center shrink-0">
+                      {hunterPhotoPreviewUrl ? (
+                        <img
+                          src={hunterPhotoPreviewUrl}
+                          alt="Aperçu photo chasseur"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <Camera className="h-6 w-6 text-emerald-700/60" />
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0 w-full">
+                      <FormField
+                        control={form.control}
+                        name="hunterPhoto"
+                        render={({ field: { onChange, value, ...field } }) => (
+                          <FormItem>
+                            <FormLabel className="text-sm font-semibold text-emerald-950">
+                              Photo du chasseur *
+                            </FormLabel>
+                            <FormControl>
+                              <Input
+                                type="file"
+                                accept="image/*"
+                                capture="environment"
+                                className="w-full max-w-full min-w-0 overflow-hidden text-ellipsis bg-white"
+                                onChange={(e) => {
+                                  void handleCompressedDocumentPick(e.target.files?.[0], onChange, 1024);
+                                }}
+                                {...field}
+                              />
+                            </FormControl>
+                            <FormDescription className="text-[11px]">
+                              Photo portrait obligatoire (compressée automatiquement en WebP)
+                            </FormDescription>
+                            <FormMessage />
+                          </FormItem>
+                        )}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Barre repliable des champs complémentaires (tous verrouillés au crayon par défaut) */}
+                <div className="rounded-lg border border-slate-200 bg-slate-50/80 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                    <span className="text-xs font-semibold text-slate-800">
+                      Autres champs (auto-remplis)
+                    </span>
+                    <ToCompleteBadge compact />
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setShowOptionalSections((prev) => !prev)}
+                    className="h-7 px-2.5 text-xs gap-1.5 bg-white whitespace-nowrap shrink-0"
+                  >
+                    <Pencil className="h-3 w-3 text-emerald-700" />
+                    <span>{showOptionalSections ? "Masquer" : "Compléter"}</span>
+                    {showOptionalSections ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {/* Champs complémentaires (affichés directement en mode complet/édition, ou au clic sur Compléter en mode simplifié) */}
+            {(!isSimplifiedCreate || showOptionalSections) && (
+            <>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <FormField
                 control={form.control}
@@ -1241,7 +1534,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                   maxBirthDate.setFullYear(maxBirthDate.getFullYear() - 18);
                   return (
                     <FormItem>
-                      <FormLabel>{isSimplifiedActive ? "Date de Naissance" : "Date de Naissance *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('dateOfBirth')}><Pencil className={`h-3 w-3 ${unlockedFields.has('dateOfBirth') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                      <FormLabel>{isSimplifiedActive ? "Date de Naissance" : "Date de Naissance *"} {renderFieldActionTag('dateOfBirth', field.value)}</FormLabel>
                       <FormControl>
                         <DatePickerInput
                           name={field.name}
@@ -1260,6 +1553,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                   );
                 }}
               />
+              {!isSimplifiedCreate && (
               <FormField
                 control={form.control}
                 name="pays"
@@ -1292,6 +1586,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                   </FormItem>
                 )}
               />
+              )}
             </div>
 
             <FormField
@@ -1299,7 +1594,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
               name="idNumber"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{isSimplifiedActive ? "Numéro de Pièce d'Identité ou de passeport" : "Numéro de Pièce d'Identité ou de passeport *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('idNumber')}><Pencil className={`h-3 w-3 ${unlockedFields.has('idNumber') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                  <FormLabel>{isSimplifiedActive ? "Numéro de Pièce d'Identité ou de passeport" : "Numéro de Pièce d'Identité ou de passeport *"} {renderFieldActionTag('idNumber', field.value)}</FormLabel>
                   <FormControl>
                     <Input
                       placeholder="Numéro de Pièce d'Identité ou de passeport"
@@ -1318,6 +1613,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
               )}
             />
 
+            {!isSimplifiedCreate && (
             <FormField
               control={form.control}
               name="nationality"
@@ -1337,7 +1633,9 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                 </FormItem>
               )}
             />
+            )}
 
+            {!isSimplifiedCreate && (
             <FormField
               control={form.control}
               name="phone"
@@ -1382,8 +1680,9 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                 );
               }}
             />
+            )}
 
-            {!isEditing && (
+            {!isEditing && !isSimplifiedCreate && (
               <FormField
                 control={form.control}
                 name="username"
@@ -1414,7 +1713,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
               name="address"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{isSimplifiedActive ? "Adresse" : "Adresse *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('address')}><Pencil className={`h-3 w-3 ${unlockedFields.has('address') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                  <FormLabel>{isSimplifiedActive ? "Adresse" : "Adresse *"} {renderFieldActionTag('address', field.value)}</FormLabel>
                   <FormControl>
                     <Textarea placeholder="Adresse" disabled={isFieldLocked('address')} {...field} />
                   </FormControl>
@@ -1428,7 +1727,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
               name="experience"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{isSimplifiedActive ? "Années d'expérience de chasse" : "Années d'expérience de chasse *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('experience')}><Pencil className={`h-3 w-3 ${unlockedFields.has('experience') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                  <FormLabel>{isSimplifiedActive ? "Années d'expérience de chasse" : "Années d'expérience de chasse *"} {renderFieldActionTag('experience', field.value || '')}</FormLabel>
                   <FormControl>
                     <Input type="number" min="0" {...field} className="text-center font-bold max-w-[140px] mx-auto" disabled={isFieldLocked('experience')} />
                   </FormControl>
@@ -1442,7 +1741,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
               name="profession"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{isSimplifiedActive ? "Profession" : "Profession *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('profession')}><Pencil className={`h-3 w-3 ${unlockedFields.has('profession') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                  <FormLabel>{isSimplifiedActive ? "Profession" : "Profession *"} {renderFieldActionTag('profession', field.value)}</FormLabel>
                   <FormControl>
                     <Input
                       placeholder="Profession"
@@ -1512,7 +1811,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
               name="category"
               render={({ field }) => (
                 <FormItem>
-                  <FormLabel>{isSimplifiedActive ? "Catégorie" : "Catégorie *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('category')}><Pencil className={`h-3 w-3 ${unlockedFields.has('category') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                  <FormLabel>{isSimplifiedActive ? "Catégorie" : "Catégorie *"} {renderFieldActionTag('category', field.value)}</FormLabel>
                   <Select
                     onValueChange={field.onChange}
                     value={field.value}
@@ -1541,7 +1840,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                   name="region"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{isSimplifiedActive ? "Région de résidence" : "Région de résidence *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('region')}><Pencil className={`h-3 w-3 ${unlockedFields.has('region') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                      <FormLabel>{isSimplifiedActive ? "Région de résidence" : "Région de résidence *"} {renderFieldActionTag('region', field.value)}</FormLabel>
                       <Select
                         onValueChange={field.onChange}
                         value={field.value}
@@ -1578,7 +1877,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                   name="departement"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{isSimplifiedActive ? "Département" : "Département *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('departement')}><Pencil className={`h-3 w-3 ${unlockedFields.has('departement') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                      <FormLabel>{isSimplifiedActive ? "Département" : "Département *"} {renderFieldActionTag('departement', field.value)}</FormLabel>
                       <Select
                         onValueChange={field.onChange}
                         value={field.value}
@@ -1612,7 +1911,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                   name="weaponType"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{isSimplifiedActive ? "Type d'arme" : "Type d'arme *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('weaponType')}><Pencil className={`h-3 w-3 ${unlockedFields.has('weaponType') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                      <FormLabel>{isSimplifiedActive ? "Type d'arme" : "Type d'arme *"} {renderFieldActionTag('weaponType', field.value)}</FormLabel>
                       <Select onValueChange={field.onChange} value={field.value} disabled={isFieldLocked('weaponType')}>
                         <FormControl>
                           <SelectTrigger>
@@ -1638,7 +1937,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                   name="weaponBrand"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{isSpecialWeapon || isSimplifiedActive ? "Marque de l'arme" : "Marque de l'arme *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('weaponBrand')}><Pencil className={`h-3 w-3 ${unlockedFields.has('weaponBrand') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                      <FormLabel>{isSpecialWeapon || isSimplifiedActive ? "Marque de l'arme" : "Marque de l'arme *"} {renderFieldActionTag('weaponBrand', field.value)}</FormLabel>
                       <Select
                         onValueChange={field.onChange}
                         value={field.value}
@@ -1669,7 +1968,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                   name="weaponCaliber"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{isSpecialWeapon || isSimplifiedActive ? "Calibre" : "Calibre *"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('weaponCaliber')}><Pencil className={`h-3 w-3 ${unlockedFields.has('weaponCaliber') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                      <FormLabel>{isSpecialWeapon || isSimplifiedActive ? "Calibre" : "Calibre *"} {renderFieldActionTag('weaponCaliber', field.value)}</FormLabel>
                       <Select
                         onValueChange={field.onChange}
                         value={field.value}
@@ -1698,7 +1997,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                   name="weaponReference"
                   render={({ field }) => (
                     <FormItem>
-                      <FormLabel>{isSpecialWeapon ? "Référence/Modèle" : "Référence/Modèle"} {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('weaponReference')}><Pencil className={`h-3 w-3 ${unlockedFields.has('weaponReference') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                      <FormLabel>{isSpecialWeapon ? "Référence/Modèle" : "Référence/Modèle"} {renderFieldActionTag('weaponReference', field.value)}</FormLabel>
                       <FormControl>
                         <Input placeholder={isSpecialWeapon ? 'Optionnel pour ce type' : "Référence ou modèle de l'arme"} disabled={isSpecialWeapon || isFieldLocked('weaponReference')} {...field} />
                       </FormControl>
@@ -1713,7 +2012,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                 name="weaponOtherDetails"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Autres détails sur l'arme {isEditing && <Button type="button" variant="ghost" size="sm" className="ml-1 h-5 w-5 p-0" onClick={() => toggleFieldLock('weaponOtherDetails')}><Pencil className={`h-3 w-3 ${unlockedFields.has('weaponOtherDetails') ? 'text-green-600' : 'text-gray-400'}`} /></Button>}</FormLabel>
+                    <FormLabel>Autres détails sur l'arme {renderFieldActionTag('weaponOtherDetails', field.value)}</FormLabel>
                     <FormControl>
                       <Textarea
                         placeholder="Détails supplémentaires sur l'arme"
@@ -1868,7 +2167,8 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                 />
               </div>
 
-              {/* Photo d'identité -> Date d'enregistrement automatique par l'agent (aucune date manuelle) */}
+              {/* Photo d'identité -> déjà placée dans le bloc obligatoire en mode création simplifié */}
+              {!isSimplifiedCreate && (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg bg-slate-50/40 items-start">
                 <div className="space-y-2 min-w-0">
                   <FormField
@@ -1917,6 +2217,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                   </div>
                 </div>
               </div>
+              )}
 
               {/* Timbre Impôt -> Date d'émission */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 border rounded-lg bg-slate-50/40">
@@ -2082,6 +2383,8 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
             </div>
               );
             })()}
+            </>
+            )}
 
             {/* user association field removed */}
 

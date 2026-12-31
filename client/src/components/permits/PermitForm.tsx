@@ -24,6 +24,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
+import { isPlaceholderHunterId, ToCompleteBadge } from "@/components/hunters/ToCompleteBadge";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { Hunter } from "@shared/schema";
@@ -623,7 +624,11 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
                               filteredHunters.map((hunter) => (
                                 <SelectItem key={hunter.id} value={hunter.id.toString()}>
                                   {hunter.firstName} {hunter.lastName}
-                                  {hunter.idNumber ? ` - ${hunter.idNumber}` : ""}
+                                  {hunter.idNumber
+                                    ? isPlaceholderHunterId(hunter.idNumber)
+                                      ? " - À compléter"
+                                      : ` - ${hunter.idNumber}`
+                                    : ""}
                                 </SelectItem>
                               ))
                             ) : (
@@ -674,7 +679,7 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
                         {attachmentsStatus.items.filter(Boolean).map((it) => renderStatusBadge(it))}
                       </div>
                     ) : (
-                      <div className="text-xs text-slate-500">Aucun document trouvé.</div>
+                      <ToCompleteBadge compact />
                     )}
                   </div>
                 )}

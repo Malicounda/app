@@ -10,7 +10,7 @@ import { sql } from 'drizzle-orm/sql';
 import { eq, desc } from 'drizzle-orm';
 import { permitRequests } from '../../shared/schema.js';
 import { z } from 'zod';
-import { db } from '../db.js';
+import { db, pg } from '../db.js';
 import { storage } from '../storage.js';
 import { decodeStoredBinary } from '../lib/binaryData.js';
 import { sendCachedBinary } from '../lib/httpMediaCache.js';
@@ -725,9 +725,57 @@ router.get('/', isAuthenticated, async (req: Request, res: Response) => {
   }
 });
 
-// Récupérer les chasseurs éligibles pour création de permis (avec demandes approuvées)
+// Récupérer les chasseurs éligibles pour création de permis (demandes approuvées + chasseurs sans permis en mode simplifié actif)
 router.get('/eligible-for-permit', isAuthenticated, async (req: Request, res: Response) => {
   try {
+    const simplifiedEnabled = await getHunterSimplifiedCreationEnabled().catch(() => false);
+    const reqUser = (req as any).user || {};
+    const roleNorm = normalizeRole(reqUser?.role);
+    const isAdminOrSuper = Boolean(reqUser?.isSuperAdmin) || roleNorm === 'admin' || roleNorm === 'superadmin' || roleNorm === 'super_admin';
+
+    if (simplifiedEnabled) {
+      const regionFilter = !isAdminOrSuper && reqUser?.region ? String(reqUser.region).trim() : null;
+      const eligibleHunters = regionFilter
+        ? await pg.query(
+            `SELECT DISTINCT
+               h.id,
+               h.first_name AS "firstName",
+               h.last_name AS "lastName",
+               h.id_number AS "idNumber",
+               h.category,
+               h.phone,
+               h.region,
+               h.date_of_birth AS "dateOfBirth"
+             FROM hunters h
+             LEFT JOIN permit_requests pr ON h.id = pr.hunter_id AND pr.status = 'approved'
+             WHERE NOT EXISTS (SELECT 1 FROM permits p WHERE p.hunter_id = h.id)
+               AND (
+                 pr.id IS NOT NULL
+                 OR h.region IS NULL
+                 OR TRIM(h.region) = ''
+                 OR LOWER(TRIM(h.region)) = LOWER($1)
+                 OR h.id_number LIKE 'TEMP-%'
+               )
+             ORDER BY h.last_name, h.first_name`,
+            [regionFilter]
+          )
+        : await pg.query(
+            `SELECT DISTINCT
+               h.id,
+               h.first_name AS "firstName",
+               h.last_name AS "lastName",
+               h.id_number AS "idNumber",
+               h.category,
+               h.phone,
+               h.region,
+               h.date_of_birth AS "dateOfBirth"
+             FROM hunters h
+             WHERE NOT EXISTS (SELECT 1 FROM permits p WHERE p.hunter_id = h.id)
+             ORDER BY h.last_name, h.first_name`
+          );
+      return res.json(eligibleHunters.rows || []);
+    }
+
     const eligibleHunters = await db.execute(sql.raw(
       `SELECT DISTINCT
          h.id,
