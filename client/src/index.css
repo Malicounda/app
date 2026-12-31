@@ -792,16 +792,14 @@ html.scodi-apk-native [data-sonner-toaster].scodi-sonner-toaster [data-sonner-to
 }
 
 /* ============================================================================
-   Standard International Modales Adaptatives (Web, Desktop Electron, APK)
-   Garantit que 100 % des modales restent strictement calées au viewport et que
-   les barres d'actions (Enregistrer / Annuler) restent visibles en permanence,
-   quelle que soit la résolution ou le facteur DPI Windows / macOS.
+   Modales Adaptatives (Web, Desktop Electron, APK)
+   Préserve intégralement les largeurs/hauteurs propres à chaque modale
+   (max-w-md, max-w-lg, max-w-2xl, w-fit, etc.) tout en maintenant les boutons
+   d'action (DialogFooter) accessibles sur les modales défilantes.
    ============================================================================ */
 [data-scodi-dialog="true"],
 [data-scodi-alert-dialog="true"] {
   --scodi-dialog-pb: 1.5rem;
-  max-height: calc(100dvh - 1.5rem) !important;
-  max-width: calc(100vw - 1.5rem) !important;
   overscroll-behavior: contain;
 }
 
@@ -810,7 +808,7 @@ html.scodi-apk-native [data-sonner-toaster].scodi-sonner-toaster [data-sonner-to
 [data-scodi-dialog="true"].p-3 { --scodi-dialog-pb: 0.75rem; }
 [data-scodi-dialog="true"].p-0 { --scodi-dialog-pb: 0px; }
 
-/* Barre d'actions collante (sticky footer) sur toutes les modales défilantes */
+/* Barre d'actions collante (sticky footer) sur les modales défilantes */
 [data-scodi-dialog="true"]:not(.overflow-hidden) [data-scodi-dialog-footer="true"] {
   position: sticky;
   bottom: calc(-1 * var(--scodi-dialog-pb, 1.5rem));
@@ -818,28 +816,12 @@ html.scodi-apk-native [data-sonner-toaster].scodi-sonner-toaster [data-sonner-to
   margin-bottom: calc(-1 * var(--scodi-dialog-pb, 1.5rem));
   padding-top: 0.75rem;
   padding-bottom: var(--scodi-dialog-pb, 1.5rem);
-  background-color: rgba(255, 255, 255, 0.97);
-  backdrop-filter: blur(6px);
-  border-top: 1px solid rgba(226, 232, 240, 0.95);
-  box-shadow: 0 -8px 18px -12px rgba(15, 23, 42, 0.16);
+  background-color: rgba(255, 255, 255, 0.96);
+  backdrop-filter: blur(4px);
+  border-top: 1px solid rgba(226, 232, 240, 0.85);
 }
 
 html[data-ui-mode="dark"] [data-scodi-dialog="true"]:not(.overflow-hidden) [data-scodi-dialog-footer="true"] {
-  background-color: hsl(var(--background) / 0.97);
+  background-color: hsl(var(--background) / 0.96);
   border-top-color: hsl(var(--border));
-  box-shadow: 0 -8px 18px -12px rgba(0, 0, 0, 0.45);
-}
-
-/* Adaptation automatique sur écrans compacts / portables 1366x768 ou DPI 125-150 % */
-@media (max-height: 760px) {
-  [data-scodi-dialog="true"]:not(.p-0) {
-    --scodi-dialog-pb: 1rem;
-    padding-top: 1rem !important;
-    padding-bottom: 1rem !important;
-    gap: 0.75rem !important;
-  }
-
-  [data-scodi-dialog="true"]:not(.overflow-hidden) [data-scodi-dialog-footer="true"] {
-    padding-top: 0.625rem;
-  }
 }

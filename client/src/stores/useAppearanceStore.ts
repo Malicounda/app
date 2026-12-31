@@ -37,8 +37,6 @@ export function getAdaptiveDefaultAppearancePrefs(): UserAppearancePrefs {
   let scale: AppearanceScale = 90;
   if (h <= 700 || w <= 1220) {
     scale = 85;
-  } else if (w > 1600 && h > 920) {
-    scale = 95;
   }
   return {
     ...DEFAULT_APPEARANCE_PREFS,
