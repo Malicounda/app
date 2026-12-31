@@ -52,10 +52,15 @@ router.get('/', async (req, res) => {
     const sqlNormExpr = (col: any) =>
       sql`LOWER(TRIM(REGEXP_REPLACE(TRANSLATE(COALESCE(${col}, ''), 'àáâãäåçèéêëìíîïñòóôõöùúûüýÿÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝ''’-', 'aaaaaaceeeeiiiinooooouuuuyyAAAAAACEEEEIIIINOOOOOUUUUY   '), '\\s+', ' ', 'g')))`;
     
-    // Détection correcte des agents régionaux et secteur
+    // Détection correcte des agents régionaux et secteur (ignorer les placeholders '-' ou 'N/A')
     const isAgentGeneric = role === 'agent';
     const isSubAgent = role === 'sub-agent';
-    const hasSessionDept = Boolean(currentUser?.departement || currentUser?.zone);
+    const rawSessionDept = String(currentUser?.departement || currentUser?.zone || '').trim();
+    const hasSessionDept =
+      !isAgentGeneric &&
+      Boolean(rawSessionDept) &&
+      !/^[-—–_\s]+$/.test(rawSessionDept) &&
+      rawSessionDept.toLowerCase() !== 'n/a';
     const isRegional = role.includes('regional') || (isAgentGeneric && !hasSessionDept);
     const isSector = role.includes('sector') || role.includes('secteur') || isSubAgent || (isAgentGeneric && hasSessionDept);
     

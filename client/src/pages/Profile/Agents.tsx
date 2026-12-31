@@ -130,9 +130,12 @@ export default function AgentsPage() {
           genre: agent.genre ?? null,
           serviceLocation: agent.serviceLocation,
           assignmentPost: agent.assignmentPost,
-          region: agent.region || '-',
-          zone: agent.zone || '-',
-          departement: agent.departement || '-',
+          region: agent.region && String(agent.region).trim() !== '-' ? String(agent.region).trim() : '',
+          zone: agent.zone && String(agent.zone).trim() !== '-' ? String(agent.zone).trim() : '',
+          departement:
+            agent.role === 'agent'
+              ? ''
+              : (agent.departement && String(agent.departement).trim() !== '-' ? String(agent.departement).trim() : ''),
           role: agent.role,
           isSuspended: agent.isSuspended ?? false,
           isActive: agent.isActive ?? true,
@@ -322,8 +325,12 @@ export default function AgentsPage() {
     setDetailsFirstName(agent.firstName || "");
     setDetailsLastName(agent.lastName || "");
     setDetailsMatricule(agent.matricule || "");
-    setDetailsRegion(agent.region || "");
-    setDetailsDepartement(agent.departement || "");
+    setDetailsRegion(agent.region && agent.region !== '-' ? agent.region : "");
+    setDetailsDepartement(
+      agent.role === 'agent'
+        ? ""
+        : (agent.departement && agent.departement !== '-' ? agent.departement : "")
+    );
   };
 
   const updateDetailsMutation = useMutation({
@@ -758,6 +765,8 @@ export default function AgentsPage() {
                     <Button
                       onClick={() => {
                         if (!selectedAgent) return;
+                        const cleanRegion = detailsRegion.trim();
+                        const cleanDept = detailsDepartement.trim();
                         updateDetailsMutation.mutate({
                           id: selectedAgent.id,
                           data: {
@@ -767,8 +776,10 @@ export default function AgentsPage() {
                             firstName: detailsFirstName.trim(),
                             lastName: detailsLastName.trim(),
                             matricule: detailsMatricule.trim(),
-                            region: detailsRegion.trim(),
-                            departement: detailsDepartement.trim() || undefined,
+                            region: cleanRegion && cleanRegion !== '-' ? cleanRegion : undefined,
+                            ...(selectedAgent.role === 'sub-agent'
+                              ? { departement: cleanDept && cleanDept !== '-' ? cleanDept : null }
+                              : {}),
                           },
                         });
                       }}

@@ -12,8 +12,10 @@ import {
 import {
   resolveOfficialAgentGrade,
   resolveUserActiveDomains,
+  sanitizeZonePlaceholder,
   syncAgentChangesToAffectations,
 } from '../lib/agentSyncUtils.js';
+import { invalidateUserDomainsCache } from '../lib/userDomainsCache.js';
 import { ensureRolesMetierPilotageColumns } from './rolesMetier.controller.js';
 import { ensureNavMenuAndPasswordAuditSchema } from './navMenuRules.controller.js';
 import { validateEmailDomainDeliverable } from '../lib/emailDomainValidation.js';
@@ -159,11 +161,23 @@ async function syncPromotedSystemRoleAndDomain(
         .where(and(eq(userDomains.userId as any, opts.userId as any), eq(userDomains.domaineId as any, opts.adminDomainId as any)));
     }
   } else if (opts.userRole !== 'admin') {
+    const targetDomainRole =
+      opts.userRole === 'sub-agent'
+        ? 'sub-agent'
+        : opts.userRole === 'agent'
+          ? 'agent'
+          : 'agent';
     await tx
       .update(userDomains)
-      .set({ role: 'agent' as any } as any)
-      .where(and(eq(userDomains.userId as any, opts.userId as any), eq(userDomains.role as any, 'admin' as any)));
+      .set({ role: targetDomainRole as any } as any)
+      .where(
+        and(
+          eq(userDomains.userId as any, opts.userId as any),
+          inArray(userDomains.role as any, ['admin', 'agent', 'sub-agent', 'sub_agent'] as any)
+        )
+      );
   }
+  invalidateUserDomainsCache(opts.userId);
 }
 
 export async function deleteAgent(req: Request, res: Response) {
@@ -413,8 +427,8 @@ export async function upsertAgentByUser(req: Request, res: Response) {
     }
     if (parsed.phone !== undefined) userUpdateData.phone = parsed.phone;
     if (parsed.email !== undefined) userUpdateData.email = parsed.email;
-    if (parsed.region !== undefined) userUpdateData.region = parsed.region;
-    if (parsed.departement !== undefined) userUpdateData.departement = parsed.departement;
+    if (parsed.region !== undefined) userUpdateData.region = sanitizeZonePlaceholder(parsed.region);
+    if (parsed.departement !== undefined) userUpdateData.departement = sanitizeZonePlaceholder(parsed.departement);
     if (parsed.commune !== undefined) userUpdateData.commune = parsed.commune;
     if (parsed.arrondissement !== undefined) userUpdateData.arrondissement = parsed.arrondissement;
 
@@ -425,6 +439,12 @@ export async function upsertAgentByUser(req: Request, res: Response) {
         userUpdateData.role = 'admin';
       } else {
         userUpdateData.isSuperAdmin = false;
+        if (parsed.userRole === 'agent') {
+          userUpdateData.departement = null;
+          userUpdateData.serviceLocation = 'IREF';
+        } else if (parsed.userRole === 'sub-agent') {
+          userUpdateData.serviceLocation = 'Secteur';
+        }
       }
     }
 
@@ -632,6 +652,10 @@ export async function createAgent(req: Request, res: Response) {
           await tx.execute(sql`SET LOCAL scodi.allow_superadmin_role_change = 'on'`);
         }
 
+        const cleanCreateRegion = sanitizeZonePlaceholder(parsed.region);
+        const cleanCreateDept = effectiveRole === 'agent' ? null : sanitizeZonePlaceholder(parsed.departement);
+        const defaultServiceLoc = effectiveRole === 'agent' ? 'IREF' : effectiveRole === 'sub-agent' ? 'Secteur' : null;
+
         // Compte utilisateur orphelin (suppression agent seule) : réutiliser le compte
         await tx
           .update(users)
@@ -642,11 +666,12 @@ export async function createAgent(req: Request, res: Response) {
             phone: (parsed.phone ?? null) as any,
             matricule: userMatricule as any,
             role: effectiveRole as any,
+            ...(defaultServiceLoc ? { serviceLocation: defaultServiceLoc as any } : {}),
             ...(isCallerSuperAdmin && parsed.userRole
               ? { isSuperAdmin: requestedRole === 'super-admin' }
               : {}),
-            region: (parsed.region ?? null) as any,
-            departement: (parsed.departement ?? null) as any,
+            region: cleanCreateRegion as any,
+            departement: cleanCreateDept as any,
             commune: (parsed.commune ?? null) as any,
             arrondissement: (parsed.arrondissement ?? null) as any,
           } as any)
@@ -656,6 +681,9 @@ export async function createAgent(req: Request, res: Response) {
       } else {
         const defaultPassword = "0000";
         const hashedPassword = await hashPassword(defaultPassword, 10);
+        const cleanCreateRegion = sanitizeZonePlaceholder(parsed.region);
+        const cleanCreateDept = effectiveRole === 'agent' ? null : sanitizeZonePlaceholder(parsed.departement);
+        const defaultServiceLoc = effectiveRole === 'agent' ? 'IREF' : effectiveRole === 'sub-agent' ? 'Secteur' : null;
 
         const [createdUser] = await tx
           .insert(users)
@@ -668,11 +696,12 @@ export async function createAgent(req: Request, res: Response) {
             phone: (parsed.phone ?? null) as any,
             matricule: userMatricule as any,
             role: effectiveRole as any,
+            ...(defaultServiceLoc ? { serviceLocation: defaultServiceLoc as any } : {}),
             isSuperAdmin: (isCallerSuperAdmin && requestedRole === 'super-admin') as any,
             isActive: shouldPromoteActive as any,
             active: shouldPromoteActive as any,
-            region: (parsed.region ?? null) as any,
-            departement: (parsed.departement ?? null) as any,
+            region: cleanCreateRegion as any,
+            departement: cleanCreateDept as any,
             commune: (parsed.commune ?? null) as any,
             arrondissement: (parsed.arrondissement ?? null) as any,
           } as any)
@@ -834,8 +863,8 @@ export async function updateAgent(req: Request, res: Response) {
     }
     if (parsed.phone !== undefined) userUpdateData.phone = parsed.phone;
     if (parsed.email !== undefined) userUpdateData.email = parsed.email;
-    if (parsed.region !== undefined) userUpdateData.region = parsed.region;
-    if (parsed.departement !== undefined) userUpdateData.departement = parsed.departement;
+    if (parsed.region !== undefined) userUpdateData.region = sanitizeZonePlaceholder(parsed.region);
+    if (parsed.departement !== undefined) userUpdateData.departement = sanitizeZonePlaceholder(parsed.departement);
     if (parsed.commune !== undefined) userUpdateData.commune = parsed.commune;
     if (parsed.arrondissement !== undefined) userUpdateData.arrondissement = parsed.arrondissement;
 
@@ -846,6 +875,12 @@ export async function updateAgent(req: Request, res: Response) {
            userUpdateData.role = 'admin';
        } else {
            userUpdateData.isSuperAdmin = false;
+           if (parsed.userRole === 'agent') {
+             userUpdateData.departement = null;
+             userUpdateData.serviceLocation = 'IREF';
+           } else if (parsed.userRole === 'sub-agent') {
+             userUpdateData.serviceLocation = 'Secteur';
+           }
        }
     }
 

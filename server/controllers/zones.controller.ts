@@ -1053,13 +1053,16 @@ export const getZonesCounts = async (req: Request, res: Response) => {
     const region = (user?.region || '') as string;
     const departement = (user?.departement || user?.zone || '') as string;
 
-    const norm = (s?: string | null) => String(s || '')
-      .toLowerCase()
-      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-      .replace(/\s+/g, ' ')
-      .trim();
+    const norm = (s?: string | null) => {
+      const cleaned = String(s || '')
+        .toLowerCase()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      return !cleaned || /^[-—–_\s]+$/.test(cleaned) || cleaned === 'n/a' ? '' : cleaned;
+    };
     const userRegion = norm(region);
-    const userDep = norm(departement);
+    const userDep = role === 'agent' && !role.includes('sect') ? '' : norm(departement);
 
     // Filter by user scope only for agents
     let whereSql = sql``;

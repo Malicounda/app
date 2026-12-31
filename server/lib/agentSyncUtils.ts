@@ -1,7 +1,25 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray } from 'drizzle-orm';
 import { affectations, agentGrades, agents, domaines, userDomains, users } from '../../shared/schema.js';
+import { invalidateUserDomainsCache } from './userDomainsCache.js';
 
 export type NiveauHierarchique = 'NATIONAL' | 'REGIONAL' | 'SECTEUR';
+
+const PLACEHOLDER_ZONE_VALUES = new Set(['', '-', '—', '–', 'n/a', 'na', 'null', 'undefined', 'non defini', 'non défini']);
+
+/**
+ * Nettoie une valeur géographique (région ou département) en transformant
+ * tout placeholder visuel ('-', '—', 'N/A', '', etc.) en null.
+ */
+export function sanitizeZonePlaceholder(raw?: string | null): string | null {
+  if (raw === null || raw === undefined) return null;
+  const trimmed = String(raw).trim();
+  if (!trimmed) return null;
+  const lowered = trimmed.toLowerCase();
+  if (PLACEHOLDER_ZONE_VALUES.has(lowered) || /^[-—–_\s]+$/.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
 
 const REGIONS: Array<{ value: string; label: string }> = [
   { value: 'dakar', label: 'DAKAR' },
@@ -136,7 +154,8 @@ export async function resolveOfficialAgentGrade(
 }
 
 export function resolveRegionEntry(rawRegion?: string | null): { value: string; label: string } | null {
-  const norm = normalizeKey(rawRegion);
+  const cleaned = sanitizeZonePlaceholder(rawRegion);
+  const norm = normalizeKey(cleaned);
   if (!norm) return null;
   if (norm === 'national') return { value: 'national', label: 'NATIONAL' };
   const exact = REGIONS.find((r) => normalizeKey(r.value) === norm || normalizeKey(r.label) === norm);
@@ -152,7 +171,9 @@ export function resolveDepartmentEntry(
   rawDep?: string | null,
   hintRegionValue?: string | null
 ): { regionValue: string; regionLabel: string; value: string; label: string } | null {
-  const stripped = String(rawDep || '').replace(/^secteur\s+/i, '').trim();
+  const cleaned = sanitizeZonePlaceholder(rawDep);
+  if (!cleaned) return null;
+  const stripped = cleaned.replace(/^secteur\s+/i, '').trim();
   const norm = normalizeKey(stripped);
   if (!norm) return null;
 
@@ -182,31 +203,42 @@ export function inferLevelAndZoneFromAgent(opts: {
   departement?: string | null;
   userRole?: string | null;
 }): { niveauHierarchique: NiveauHierarchique; codeZone: string } | null {
-  const regionEntry = resolveRegionEntry(opts.region);
-  const depEntry = resolveDepartmentEntry(opts.departement, regionEntry?.value);
+  const roleLower = String(opts.userRole || '').trim().toLowerCase().replace(/_/g, '-');
+  const cleanRegion = sanitizeZonePlaceholder(opts.region);
+  const cleanDep = sanitizeZonePlaceholder(opts.departement);
+  const regionEntry = resolveRegionEntry(cleanRegion);
+  const depEntry = resolveDepartmentEntry(cleanDep, regionEntry?.value);
 
   if (regionEntry?.value === 'national') {
     return { niveauHierarchique: 'NATIONAL', codeZone: 'NATIONAL' };
   }
+  // Un Agent Régional ('agent') muni d'une région reste strictement REGIONAL
+  // même si un ancien département ou placeholder traîne encore en base.
+  if (roleLower === 'agent' && (regionEntry || cleanRegion)) {
+    return {
+      niveauHierarchique: 'REGIONAL',
+      codeZone: regionEntry ? regionEntry.label : String(cleanRegion).toUpperCase(),
+    };
+  }
   if (depEntry) {
     return { niveauHierarchique: 'SECTEUR', codeZone: depEntry.label };
   }
-  if (String(opts.departement || '').trim()) {
+  if (cleanDep) {
     return {
       niveauHierarchique: 'SECTEUR',
-      codeZone: String(opts.departement).replace(/^secteur\s+/i, '').trim().toUpperCase(),
+      codeZone: cleanDep.replace(/^secteur\s+/i, '').trim().toUpperCase(),
     };
   }
   if (regionEntry) {
     return { niveauHierarchique: 'REGIONAL', codeZone: regionEntry.label };
   }
-  if (String(opts.region || '').trim()) {
+  if (cleanRegion) {
     return {
       niveauHierarchique: 'REGIONAL',
-      codeZone: String(opts.region).trim().toUpperCase(),
+      codeZone: cleanRegion.toUpperCase(),
     };
   }
-  if (String(opts.userRole || '').toLowerCase() === 'admin') {
+  if (roleLower === 'admin') {
     return { niveauHierarchique: 'NATIONAL', codeZone: 'NATIONAL' };
   }
   return null;
@@ -290,7 +322,7 @@ export async function syncAffectationToAgentUser(
   });
 
   const [userRow] = await tx
-    .select({ id: users.id, role: users.role, isSuperAdmin: users.isSuperAdmin })
+    .select({ id: users.id, role: users.role, isSuperAdmin: users.isSuperAdmin, serviceLocation: users.serviceLocation })
     .from(users)
     .where(eq(users.id as any, opts.userId as any))
     .limit(1);
@@ -298,6 +330,15 @@ export async function syncAffectationToAgentUser(
   if (userRow && !userRow.isSuperAdmin) {
     const currentRole = String(userRow.role || '').toLowerCase();
     const nextUserRole = currentRole === 'admin' ? 'admin' : resolved.suggestedUserRole;
+    const currentLoc = String(userRow.serviceLocation || '').trim().toLowerCase();
+    const nextServiceLocation =
+      currentRole === 'admin'
+        ? undefined
+        : opts.niveauHierarchique === 'REGIONAL'
+          ? 'IREF'
+          : opts.niveauHierarchique === 'SECTEUR'
+            ? (!currentLoc || currentLoc === 'iref' ? 'Secteur' : undefined)
+            : undefined;
 
     if (opts.active) {
       await tx
@@ -306,6 +347,7 @@ export async function syncAffectationToAgentUser(
           region: resolved.region as any,
           departement: resolved.departement as any,
           ...(currentRole !== 'admin' ? { role: nextUserRole as any } : {}),
+          ...(nextServiceLocation !== undefined ? { serviceLocation: nextServiceLocation as any } : {}),
         } as any)
         .where(eq(users.id as any, opts.userId as any));
     }
@@ -346,6 +388,7 @@ export async function syncAffectationToAgentUser(
           active: true,
         } as any);
       }
+      invalidateUserDomainsCache(opts.userId);
     }
   }
 
@@ -424,6 +467,21 @@ export async function syncAgentChangesToAffectations(
   const domainIdsToEnsure = new Set<number>();
   if (opts.adminDomainId && Number.isFinite(Number(opts.adminDomainId))) {
     domainIdsToEnsure.add(Number(opts.adminDomainId));
+  }
+
+  const normalizedUserRole = String(opts.userRole || '').trim().toLowerCase().replace(/_/g, '-');
+  if (normalizedUserRole === 'agent' || normalizedUserRole === 'sub-agent') {
+    const oppositeRole = normalizedUserRole === 'agent' ? 'sub-agent' : 'agent';
+    await tx
+      .update(userDomains)
+      .set({ role: normalizedUserRole as any } as any)
+      .where(
+        and(
+          eq(userDomains.userId as any, opts.userId as any),
+          inArray(userDomains.role as any, [oppositeRole, 'sub_agent'] as any)
+        )
+      );
+    invalidateUserDomainsCache(opts.userId);
   }
 
   const activeUserDomains = await tx

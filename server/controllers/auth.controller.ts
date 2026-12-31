@@ -376,9 +376,16 @@ export const login = async (req: Request, res: Response) => {
                 return res.status(401).json({ message: "Connexion impossible" });
             }
 
-            // Si un rôle spécifique est défini pour ce domaine, on l'utilise
-            if ((match as any).role) {
-                (user as any).role = (match as any).role;
+            // Si un rôle spécifique est défini pour ce domaine, on l'utilise,
+            // SAUF si un user_domains.role périmé contredit le rang hiérarchique canonique
+            // agent (Régional) <-> sub-agent (Secteur) enregistré dans users.role.
+            const baseRoleNorm = String((user as any).role || '').trim().toLowerCase().replace(/_/g, '-');
+            const domainRoleNorm = String((match as any).role || '').trim().toLowerCase().replace(/_/g, '-');
+            const isAgentRankConflict =
+                (baseRoleNorm === 'agent' && domainRoleNorm === 'sub-agent') ||
+                (baseRoleNorm === 'sub-agent' && domainRoleNorm === 'agent');
+            if (domainRoleNorm && !isAgentRankConflict) {
+                (user as any).role = domainRoleNorm;
             }
         }
 
@@ -462,8 +469,11 @@ export const login = async (req: Request, res: Response) => {
             serviceLocation: user.serviceLocation,
             role: normalizedRole as 'admin' | 'hunter' | 'agent' | 'sub-agent' | 'hunting-guide',
             region: user.region,
-            // Exposer uniquement le champ canonique de la base pour éviter toute ambiguïté côté client
-            departement: (user as any).departement ?? null,
+            // Exposer uniquement le champ canonique de la base (et jamais un placeholder '-' pour un Agent Régional)
+            departement:
+                normalizedRole === 'agent'
+                    ? null
+                    : (String((user as any).departement || '').trim() === '-' ? null : ((user as any).departement ?? null)),
             // Inclure hunterId pour les utilisateurs avec le rôle hunter
             hunterId: (user as any).hunterId ?? null,
             guideId: resolvedGuideId,
@@ -1093,6 +1103,12 @@ export const getMe = async (req: Request, res: Response) => {
             (req.session?.user as any)?.sid ??
             (typeof sessionUser?.sid === 'string' ? sessionUser.sid : null);
 
+        const normalizedMeRole = String(u.role || '').trim().toLowerCase().replace(/_/g, '-');
+        const cleanedMeDepartement =
+            normalizedMeRole === 'agent'
+                ? null
+                : (String(u.departement || '').trim() === '-' ? null : (u.departement ?? null));
+
         // Mettre à jour la session avec les dernières valeurs de la DB (en préservant isSuperAdmin et sid)
         req.session.user = {
             ...(req.session.user as any),
@@ -1106,9 +1122,9 @@ export const getMe = async (req: Request, res: Response) => {
             matricule: u.matricule,
             serviceLocation: u.serviceLocation,
             isSuperAdmin: isSuperAdminFlag,
-            role: u.role,
+            role: normalizedMeRole,
             region: u.region,
-            departement: u.departement,
+            departement: cleanedMeDepartement,
             hunterId: u.hunterId,
             guideId: resolvedGuideId,
             ...(preservedSid ? { sid: preservedSid } : {}),
@@ -1152,9 +1168,9 @@ export const getMe = async (req: Request, res: Response) => {
             matricule: u.matricule ?? null,
             serviceLocation: u.serviceLocation ?? null,
             isSuperAdmin: isSuperAdminFlag,
-            role: u.role,
+            role: normalizedMeRole,
             region: u.region ?? null,
-            departement: u.departement ?? null,
+            departement: cleanedMeDepartement,
             commune: u.commune ?? null,
             arrondissement: u.arrondissement ?? null,
             hunterId: u.hunterId ?? null,

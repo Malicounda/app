@@ -5,7 +5,13 @@ import { z } from 'zod';
 import { agents, insertUserSchema as baseInsertUserSchema, domaines, userDomains, userRoleEnum, users as usersTableSchema } from '../../shared/schema.js';
 import { db } from '../db.js';
 import { getDepartementCentroid, getRegionCentroid } from '../lib/geoAgentLookup.js';
-import { resolveUserActiveDomains, syncUserDomainToAffectation } from '../lib/agentSyncUtils.js';
+import {
+  resolveUserActiveDomains,
+  sanitizeZonePlaceholder,
+  syncAgentChangesToAffectations,
+  syncUserDomainToAffectation,
+} from '../lib/agentSyncUtils.js';
+import { invalidateUserDomainsCache } from '../lib/userDomainsCache.js';
 import { buildParticipantMap } from '../lib/messagingParticipants.js';
 import { checkDistributedRateLimit } from '../lib/redisClient.js';
 import { validateEmailDomainDeliverable } from '../lib/emailDomainValidation.js';
@@ -289,8 +295,18 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
         ? (list as any[]).find((d) => String(d?.domain || '').toUpperCase() === normalized)
         : undefined;
       if (match) {
-        if ((match as any).active === false) {
-          await storage.updateUserDomain(Number((match as any).id), { active: true } as any);
+        const matchRoleLower = String((match as any).role || '').trim().toLowerCase().replace(/_/g, '-');
+        const nextRoleLower = String(roleForDomain || '').trim().toLowerCase().replace(/_/g, '-');
+        const shouldUpdateRole =
+          Boolean(nextRoleLower) &&
+          matchRoleLower !== 'admin' &&
+          matchRoleLower !== nextRoleLower;
+        if ((match as any).active === false || shouldUpdateRole) {
+          await storage.updateUserDomain(Number((match as any).id), {
+            active: true,
+            ...(shouldUpdateRole ? { role: nextRoleLower } : {}),
+          } as any);
+          invalidateUserDomainsCache(userId);
         }
         try {
           await syncUserDomainToAffectation(db, {
@@ -839,11 +855,16 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
             email: validatedData.email ?? (existingByMatricule as any).email,
             phone: validatedData.phone ?? (existingByMatricule as any).phone ?? null,
             role: roleToAssignExisting as any,
-            serviceLocation: roleToAssignExisting === 'sub-agent' ? (validatedData.serviceLocation || 'Secteur') : (validatedData.serviceLocation ?? (existingByMatricule as any).serviceLocation ?? null),
+            serviceLocation:
+              roleToAssignExisting === 'agent'
+                ? 'IREF'
+                : roleToAssignExisting === 'sub-agent'
+                  ? (validatedData.serviceLocation || 'Secteur')
+                  : (validatedData.serviceLocation ?? (existingByMatricule as any).serviceLocation ?? null),
             region: roleToAssignExisting === 'sub-agent'
-              ? ((validatedData.region ?? currentUser?.region) as any)
-              : ((validatedData.region ?? (existingByMatricule as any).region) as any),
-            departement: roleToAssignExisting === 'sub-agent' ? (validatedData.departement as any) : null,
+              ? (sanitizeZonePlaceholder(validatedData.region ?? currentUser?.region) as any)
+              : (sanitizeZonePlaceholder(validatedData.region ?? (existingByMatricule as any).region) as any),
+            departement: roleToAssignExisting === 'sub-agent' ? (sanitizeZonePlaceholder(validatedData.departement) as any) : null,
             isActive: true as any,
           } as any)
           .where(eq(usersTableSchema.id as any, existingUserId as any));
@@ -881,7 +902,7 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
           console.warn('[create-agent] upsert agents failed (non-blocking):', e);
         }
 
-        const roleForDomain = String(((existingByMatricule as any).role || validatedData.role || 'agent') as any);
+        const roleForDomain = String(roleToAssignExisting || validatedData.role || 'agent');
         for (const dom of domainsToAssign) {
           await ensureDomainAssignment(existingUserId, dom, roleForDomain);
         }
@@ -951,8 +972,8 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
       matricule: validatedData.matricule,
       // Lieu de service: 'IREF' pour agent régional, ou type spécifique si fourni
       serviceLocation: roleToAssign === 'agent' ? 'IREF' : (roleToAssign === 'sub-agent' ? (validatedData.serviceLocation || 'Secteur') : validatedData.serviceLocation),
-      region: validatedData.region || (roleToAssign === 'sub-agent' ? currentUser?.region : undefined),
-      departement: validatedData.departement,
+      region: sanitizeZonePlaceholder(validatedData.region || (roleToAssign === 'sub-agent' ? currentUser?.region : undefined)),
+      departement: roleToAssign === 'agent' ? null : sanitizeZonePlaceholder(validatedData.departement),
       createdByUserId: Number(currentUser.id),
       role: roleToAssign as User['role'],
       isActive: true,
@@ -1692,14 +1713,31 @@ router.put('/:id', isAuthenticated, async (req, res) => {
       if (validatedData[typedKey] !== undefined && typedKey !== 'password') {
         // Map 'zone' -> 'departement' pour compatibilité API
         if (key === 'zone') {
-          (updateValues as any)['departement'] = (validatedData as any)[key] || null;
+          (updateValues as any)['departement'] = sanitizeZonePlaceholder((validatedData as any)[key]);
           return;
         }
-        (updateValues as any)[typedKey] = (validatedData as any)[typedKey] === '' && ['phone', 'matricule', 'serviceLocation', 'region', 'departement'].includes(key)
+        if (key === 'region' || key === 'departement') {
+          (updateValues as any)[typedKey] = sanitizeZonePlaceholder((validatedData as any)[typedKey]);
+          return;
+        }
+        (updateValues as any)[typedKey] = (validatedData as any)[typedKey] === '' && ['phone', 'matricule', 'serviceLocation'].includes(key)
           ? null
           : (validatedData as any)[typedKey];
       }
     });
+
+    // Un Agent Régional ('agent') ne doit jamais recevoir de département factice ou de secteur
+    const effectiveUpdatedRole = String(
+      (updateValues as any).role ?? (targetUser as any)?.role ?? ''
+    )
+      .trim()
+      .toLowerCase()
+      .replace(/_/g, '-');
+    if (effectiveUpdatedRole === 'agent') {
+      if ('departement' in updateValues) {
+        (updateValues as any).departement = null;
+      }
+    }
 
     if (validatedData.password) {
       updateValues.password = await hashPassword(validatedData.password, 10);
@@ -1776,10 +1814,26 @@ router.put('/:id', isAuthenticated, async (req, res) => {
 
     // Relire grade/genre depuis la table agents pour la réponse
     const [agentRow] = await db
-      .select({ grade: agents.grade, genre: agents.genre })
+      .select({ idAgent: agents.idAgent, grade: agents.grade, genre: agents.genre })
       .from(agents)
       .where(eq(agents.userId as any, userIdToUpdate as any))
       .limit(1);
+
+    // Maintenir la cohérence affectations + user_domains si région / département / rôle ont changé
+    if (
+      agentRow?.idAgent &&
+      ('region' in updateValues || 'departement' in updateValues || 'role' in updateValues)
+    ) {
+      await syncAgentChangesToAffectations(db, {
+        agentId: Number(agentRow.idAgent),
+        userId: userIdToUpdate,
+        region: updatedDbUser.region,
+        departement: updatedDbUser.departement,
+        userRole: updatedDbUser.role,
+      }).catch((syncErr) => {
+        console.warn('[PUT /api/users/:id] syncAgentChangesToAffectations warning:', syncErr);
+      });
+    }
 
     const responsePayload = {
       ...updatedDbUser,

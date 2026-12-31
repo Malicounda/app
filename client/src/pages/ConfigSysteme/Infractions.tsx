@@ -2378,8 +2378,16 @@ const getAgentCreatorDetails = useCallback((agent: any) => {
 
   const rawRole = String(agent?.created_by_role || '').toLowerCase();
   const rawType = String(agent?.created_by_type || '').toLowerCase();
-  const departement = String(agent?.created_by_departement || '').trim();
-  const region = String(agent?.created_by_region || '').trim();
+  const rawDepVal = String(agent?.created_by_departement || '').trim();
+  const rawRegVal = String(agent?.created_by_region || '').trim();
+  const departement =
+    rawRole === 'agent' || /^[-—–_\s]+$/.test(rawDepVal) || rawDepVal.toLowerCase() === 'n/a'
+      ? ''
+      : rawDepVal;
+  const region =
+    /^[-—–_\s]+$/.test(rawRegVal) || rawRegVal.toLowerCase() === 'n/a'
+      ? ''
+      : rawRegVal;
 
   const normalize = (value: string) => value.trim().toUpperCase();
   const depLabel = departement ? normalize(departement) : '';
