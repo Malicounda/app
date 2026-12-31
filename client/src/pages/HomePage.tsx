@@ -1,12 +1,22 @@
 import { resolveDomainLoginTarget, usePortalDomains, type PortalDomaine } from "@/hooks/usePortalDomains";
 import { DOMAIN_CONFIGS, resolveDomainConfig } from "@/lib/domainConfig";
-import { ICONS } from "@/lib/domainIcons";
+import { ICONS, useAppBranding } from "@/lib/domainIcons";
 import { usePageSeo } from "@/hooks/usePageSeo";
 import { useCallback, useEffect, useState } from "react";
 import { useLocation } from "wouter";
 
 type ThemeConfig = {
-  domains?: Record<string, { from?: string; to?: string; icon?: string; logoUrl?: string }>;
+  domains?: Record<
+    string,
+    {
+      from?: string;
+      to?: string;
+      icon?: string;
+      logoUrl?: string;
+      headerDescription?: string;
+      headerBrandTitle?: string;
+    }
+  >;
 };
 
 const fallbackModules = DOMAIN_CONFIGS.map((d) => ({
@@ -50,6 +60,7 @@ type Domaine = PortalDomaine;
 export default function HomePage() {
   usePageSeo("/");
   const [, setLocation] = useLocation();
+  const branding = useAppBranding();
   const [themeCfg, setThemeCfg] = useState<ThemeConfig | null>(null);
 
   useEffect(() => {
@@ -157,6 +168,7 @@ export default function HomePage() {
       themedStyle = { backgroundImage: `linear-gradient(135deg, ${from}, ${to})` };
     }
 
+    const customDescription = String(t?.headerDescription || "").trim();
     const cfg = resolveDomainConfig(d.nomDomaine, d.codeSlug);
     const target = resolveDomainLoginTarget(d);
 
@@ -171,6 +183,7 @@ export default function HomePage() {
       return {
         title: d.nomDomaine,
         description:
+          customDescription ||
           d.description ||
           (cfg.key === "chasse"
             ? "Demande de permis et zones de chasse"
@@ -193,7 +206,7 @@ export default function HomePage() {
 
     return {
       title: d.nomDomaine,
-      description: d.description || "",
+      description: customDescription || d.description || "",
       icon: icon || DOMAIN_CONFIGS[0].icon,
       color: "from-slate-600 to-slate-700",
       hoverColor: "hover:from-slate-700 hover:to-slate-800",
@@ -226,7 +239,7 @@ export default function HomePage() {
           Choisissez votre espace de connexion
         </h1>
         <p className="mt-2 text-emerald-100/90 text-sm sm:text-base">
-          Sélectionnez le domaine opérationnel auquel votre compte SYSCoDi est rattaché.
+          Sélectionnez le domaine opérationnel auquel votre compte {branding.appName} est rattaché.
         </p>
 
         <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6 items-stretch text-left">

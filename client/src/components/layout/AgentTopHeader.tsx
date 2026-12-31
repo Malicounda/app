@@ -211,9 +211,12 @@ export default function AgentTopHeader() {
   const isChromelessHome =
     location === "/supervisor" || location === "/default-home" || location === "/profile" || location.startsWith("/hunter") || location.startsWith("/guide") || location.includes("/hunting-declarations") || location.includes("/permit-request") || location.includes("/alerts") || location.includes("/sms");
 
-  /** Accueil plein écran (fixed) : décalage sous barre République. Profil : le parent MainLayout compense déjà - pas de double marge. */
+  /**
+   * Accueil plein écran (fixed) : utilise la hauteur réelle mesurée de #app-header (--scodi-chromeless-header-h)
+   * afin de ne jamais couper la photo ou le nom quel que soit l'appareil Android/iOS, la taille d'encoche ou la police système.
+   */
   const headerPaddingTop = isChromelessHome
-    ? "calc(4rem + env(safe-area-inset-top, 24px))"
+    ? "calc(var(--scodi-chromeless-header-h, calc(58px + var(--app-safe-top, env(safe-area-inset-top, 0px)))) + 10px)"
     : "1.25rem";
 
   const { data: profileCompletion } = useQuery({

@@ -7,6 +7,7 @@ import React, { Suspense } from 'react';
 import { Link, useLocation } from 'wouter';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
 import { useNavMenuPolicy } from '@/hooks/useNavMenuPolicy';
+import { useDomainBranding } from '@/lib/domainIcons';
 import { isUserSuperAdmin } from '@/utils/navigation';
 import { useAppearanceStore } from '@/stores/useAppearanceStore';
 
@@ -17,6 +18,7 @@ export default function ReforestLayout({ children }: { children: React.ReactNode
   const { toast } = useToast();
   const isSuperAdmin = isUserSuperAdmin(user);
   const { isMenuPageVisible } = useNavMenuPolicy();
+  const branding = useDomainBranding('REBOISEMENT');
   const openAppearancePanel = useAppearanceStore((s) => s.openPanel);
   const canShowAppearance = isSuperAdmin || isMenuPageVisible('appearance');
 
@@ -90,27 +92,31 @@ export default function ReforestLayout({ children }: { children: React.ReactNode
           <div className="flex items-center justify-between mb-2 sm:mb-3 relative gap-2">
             <div className="flex items-center gap-2 sm:gap-3">
               <img
-                src="/assets/Flag_of_Senegal.svg"
-                alt="Drapeau du Sénégal"
+                src={branding.headerFlagUrl}
+                alt={branding.republicTitle}
                 width="32"
                 height="24"
-                className="shadow-sm rounded-sm"
+                className="w-8 h-6 object-cover shadow-sm rounded-sm shrink-0"
               />
               <div className="leading-tight border-l border-white/20 pl-3">
-                <h1 className="uppercase text-[9px] sm:text-[11px] font-bold tracking-wider">République du Sénégal</h1>
-                <p className="uppercase text-[8px] sm:text-[9px] opacity-95 font-medium">Ministère de l'Environnement et de la Transition Écologique</p>
-                <p className="uppercase text-[8px] sm:text-[9px] opacity-85 hidden sm:block">Direction des Eaux et Forêts, Chasse et Conservation des Sols</p>
+                <h1 className="uppercase text-[9px] sm:text-[11px] font-bold tracking-wider">{branding.republicTitle}</h1>
+                <p className="uppercase text-[8px] sm:text-[9px] opacity-95 font-medium">Ministère de l&apos;Environnement et de la Transition Écologique</p>
+                <p className="uppercase text-[8px] sm:text-[9px] opacity-85 hidden sm:block">{branding.institutionSubtitle}</p>
               </div>
             </div>
 
             <div id="layout-header-title" className="absolute left-1/2 -translate-x-1/2 hidden md:flex items-center justify-center">
               <div className="flex items-center gap-2 bg-black/10 px-4 py-1.5 rounded-full border border-white/10 backdrop-blur-sm">
-                <div className="w-7 h-7 rounded-full bg-white/20 flex items-center justify-center">
-                  <Sprout className="w-4 h-4" />
+                <div className="w-7 h-7 rounded-full bg-white/20 flex items-center justify-center overflow-hidden">
+                  {branding.logoUrl ? (
+                    <img src={branding.logoUrl} alt="" className="w-5 h-5 object-contain" />
+                  ) : (
+                    <Sprout className="w-4 h-4" />
+                  )}
                 </div>
                 <div className="leading-tight">
-                  <div className="font-bold text-sm tracking-wide uppercase">Reboisement</div>
-                  <div className="text-[9px] text-green-100 opacity-80 font-medium">Division REBOISEMENT</div>
+                  <div className="font-bold text-sm tracking-wide uppercase">{branding.brandTitle}</div>
+                  <div className="text-[9px] text-green-100 opacity-80 font-medium">{branding.headerSubtitle}</div>
                 </div>
               </div>
             </div>

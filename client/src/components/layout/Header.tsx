@@ -2,6 +2,7 @@ import AccountMenuDropdown from "@/components/layout/AccountMenuDropdown";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
+import { useDomainBranding } from "@/lib/domainIcons";
 import { isElectronDesktop } from "@/utils/environment";
 import { useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Menu, RefreshCw, User } from "lucide-react";
@@ -75,18 +76,6 @@ function resolvePageTitle(pathname: string, isPilotage: boolean): string {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-function resolveBrandTitle(): string {
-  try {
-    const dom = (localStorage.getItem("domain") || "").trim().toUpperCase();
-    if (dom === "ALERTE") return "EF Alerte";
-    if (dom === "CITES") return "SN e-CITES";
-    if (dom === "REBOISEMENT") return "Reboisement";
-  } catch {
-    /* ignore */
-  }
-  return "SN Chasse";
-}
-
 export default function Header({ hideMenuToggle = false, isPilotage = false, showShortcuts = false }: HeaderProps) {
   const { logout, user } = useAuth();
   const queryClient = useQueryClient();
@@ -96,11 +85,12 @@ export default function Header({ hideMenuToggle = false, isPilotage = false, sho
   const [showLogout, setShowLogout] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const isOnline = useOnlineStatus();
+  const branding = useDomainBranding();
 
   const isSuperAdmin = (user as any)?.isSuperAdmin === true;
   const isDesktopApp = isElectronDesktop();
   const pageTitle = useMemo(() => resolvePageTitle(location, isPilotage), [location, isPilotage]);
-  const brandTitle = useMemo(() => resolveBrandTitle(), []);
+  const brandTitle = branding.brandTitle;
 
   useEffect(() => {
     const hide = () => setShowRefresh(false);
@@ -212,12 +202,12 @@ export default function Header({ hideMenuToggle = false, isPilotage = false, sho
 
         <div className="flex items-center gap-2 shrink-0">
           <img
-            src="/assets/Flag_of_Senegal.svg"
-            alt="Drapeau du Sénégal"
+            src={branding.headerFlagUrl}
+            alt={branding.republicTitle}
             width="24"
             height="16"
             className="h-4 w-6 rounded-[2px] object-cover shadow-2xs shrink-0"
-            title="République du Sénégal - Direction des Eaux et Forêts, Chasse et Conservation des Sols"
+            title={`${branding.republicTitle} - ${branding.institutionSubtitle}`}
             draggable={false}
           />
           <span className="font-bold text-sm sm:text-[15px] tracking-tight text-slate-900 whitespace-nowrap">

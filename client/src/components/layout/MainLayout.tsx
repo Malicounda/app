@@ -21,6 +21,7 @@ import UpdateRecommendedBanner from "./UpdateRecommendedBanner";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { useAppearanceStore } from "@/stores/useAppearanceStore";
 import { useNavMenuPolicy } from "@/hooks/useNavMenuPolicy";
+import { useDomainBranding } from "@/lib/domainIcons";
 
 interface MainLayoutProps {
   children: React.ReactNode;
@@ -32,6 +33,8 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
   const [location, setLocation] = useLocation();
   const { user, isAuthenticated, logout, authInitialized, serverUnavailable } = useAuth();
   const { isMenuPageVisible, isMenuPageLocked } = useNavMenuPolicy();
+  const isHunterOrGuideEarly = user?.role === 'hunter' || user?.role === 'hunting-guide';
+  const branding = useDomainBranding(isHunterOrGuideEarly ? "CHASSE" : "ALERTE");
   const queryClient = useQueryClient();
   const [isManualRefreshing, setIsManualRefreshing] = useState(false);
   const handleChasseManualRefresh = async () => {
@@ -264,17 +267,22 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
   const navHeight = '0px';
   const totalTopSpace = `calc(${headerHeight} + ${navHeight})`;
 
-  // Expose fixed top offset as a CSS variable for pages using fixed overlays
+  // Expose fixed top offset as CSS variables for pages & chromeless mobile headers (zero overlap on any device/font-scale)
   useEffect(() => {
     const compute = () => {
       const headerEl = document.getElementById('app-header');
-      const measured = headerEl?.offsetHeight || 0;
+      const rectHeight = headerEl ? Math.ceil(headerEl.getBoundingClientRect().height) : 0;
+      const measured = Math.max(rectHeight, headerEl?.offsetHeight || 0);
       const h = measured > 0 ? `${measured}px` : headerHeight;
       const fixedTop = hideMinistryHeader ? navHeight : h;
       document.documentElement.style.setProperty('--fixed-top', fixedTop);
+      if (chromeless && measured > 0) {
+        document.documentElement.style.setProperty('--scodi-chromeless-header-h', `${measured}px`);
+      }
     };
     compute();
     const rafId = requestAnimationFrame(compute);
+    const tId = window.setTimeout(compute, 150);
     const headerEl = document.getElementById('app-header');
     let ro: ResizeObserver | null = null;
     if (headerEl && typeof ResizeObserver !== 'undefined') {
@@ -282,9 +290,15 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
       ro.observe(headerEl);
     }
     window.addEventListener('resize', compute);
+    window.addEventListener('orientationchange', compute);
+    if (typeof document !== 'undefined' && (document as any).fonts?.ready) {
+      (document as any).fonts.ready.then(() => compute()).catch(() => {});
+    }
     return () => {
       cancelAnimationFrame(rafId);
+      window.clearTimeout(tId);
       window.removeEventListener('resize', compute);
+      window.removeEventListener('orientationchange', compute);
       ro?.disconnect();
     };
   }, [hideMinistryHeader, navHeight, chromeless, user?.role]);
@@ -340,20 +354,21 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
       {chromeless && (
         <nav 
           id="app-header"
-          className="fixed top-0 left-0 right-0 flex items-center justify-between px-4 py-0 bg-green-900 text-white z-[100]"
+          className="fixed top-0 left-0 right-0 flex items-center justify-between px-4 bg-green-900 text-white z-[100]"
           style={{
-            paddingTop: 'var(--app-safe-top, env(safe-area-inset-top, 0px))',
-            height: 'calc(52px + var(--app-safe-top, env(safe-area-inset-top, 0px)))',
+            paddingTop: 'calc(var(--app-safe-top, env(safe-area-inset-top, 0px)) + 6px)',
+            paddingBottom: '6px',
+            minHeight: 'calc(52px + var(--app-safe-top, env(safe-area-inset-top, 0px)))',
           }}
         >
           {/* Gauche : Drapeau + descriptions */}
           <div className="flex items-center gap-2 min-w-0 shrink">
-            <img src="/assets/Flag_of_Senegal.svg" alt="Drapeau du Sénégal" width="28" height="19" className="shrink-0" draggable={false} />
+            <img src={branding.headerFlagUrl} alt={branding.republicTitle} width="28" height="19" className="w-7 h-[19px] object-cover rounded-[2px] shrink-0" draggable={false} />
             <div className="leading-tight min-w-0">
-              <p className="text-[9px] sm:text-[11px] font-semibold uppercase truncate">République du Sénégal</p>
-              <p className="text-[7px] sm:text-[9px] text-green-200 uppercase truncate hidden sm:block">Direction des Eaux et Forêts</p>
+              <p className="text-[9px] sm:text-[11px] font-semibold uppercase truncate">{branding.republicTitle}</p>
+              <p className="text-[7px] sm:text-[9px] text-green-200 uppercase truncate hidden sm:block">{branding.institutionSubtitle}</p>
               <p className="text-[8px] sm:text-[10px] text-green-300 uppercase truncate">
-                {isHunterOrGuide ? "Activité de Chasse Réglementaire" : "Système d'Alerte"}
+                {branding.headerSubtitle}
               </p>
             </div>
           </div>

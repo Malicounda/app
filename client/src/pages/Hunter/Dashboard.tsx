@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
 import { useCarnetDesignConfig, useResolvedCarnetDesign } from '@/hooks/useCarnetDesign';
+import { useAppBranding } from '@/lib/domainIcons';
 import { CARNET_SECTION_COLORS, sanitizeNoPermitNotice } from '@shared/carnetDesign';
 import { useNavMenuPolicy } from '@/hooks/useNavMenuPolicy';
 import { apiRequest, apiRequestBlob } from '@/lib/api';
@@ -654,6 +655,7 @@ export default function HunterDashboard() {
   });
 
   const { config: carnetDesignConfig } = useCarnetDesignConfig(Boolean(user?.id));
+  const branding = useAppBranding();
   const noPermitNotice = sanitizeNoPermitNotice(carnetDesignConfig?.noPermitNotice);
   const isWaitingInitialPermits =
     permitsLoading || (!permitsFetched && !hasPermitsSnapshot && permitsFetching);
@@ -1085,12 +1087,12 @@ export default function HunterDashboard() {
             {/* Logo and Title */}
             <div className="flex flex-col items-center gap-1 pb-0.5 pt-0.5">
               <img
-                src="/assets/logoprojets/Sans fond_Scodi/android-chrome-512x512.png"
-                alt="ScoDi"
+                src={branding.appLogoUrl}
+                alt={branding.appName}
                 className="h-11 sm:h-14 object-contain"
               />
               <p className="max-w-xs text-center text-[11px] font-bold leading-tight text-gray-700">
-                Système de Contrôle et de Digitalisation
+                {branding.appSubtitle}
               </p>
             </div>
 
@@ -1334,10 +1336,10 @@ export default function HunterDashboard() {
 
           {/* Footer Blasons calé en bas sans déborder */}
           <div className="mt-1 flex items-center justify-center gap-6 py-1.5 border-t border-slate-200 shrink-0">
-            <img src="/icon-blason.svg" alt="Blason" className="h-10 sm:h-14 object-contain opacity-70" />
+            <img src={branding.emblemLeftUrl} alt="Blason" className="h-10 sm:h-14 object-contain opacity-70" />
             <img
-              src={getAppLogo()}
-              alt="Eaux et Forets"
+              src={branding.emblemRightUrl || getAppLogo()}
+              alt="Eaux et Forêts"
               className="h-10 sm:h-14 object-contain mix-blend-multiply opacity-70"
             />
           </div>

@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { CheckCircle2, Headphones, Loader2, Mail, Menu, Send, X } from "lucide-react";
 import { resolveApiUrl } from "@/utils/environment";
+import { DEFAULT_APP_BRANDING, useAppBranding } from "@/lib/domainIcons";
 
 interface PublicSiteLayoutProps {
   children: React.ReactNode;
@@ -167,6 +168,11 @@ export function SupportContactCard() {
 export default function PublicSiteLayout({ children, heroLeft, onLoginClick }: PublicSiteLayoutProps) {
   const [location, setLocation] = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const branding = useAppBranding();
+  const publicLogoSrc =
+    branding.appLogoUrl && branding.appLogoUrl !== DEFAULT_APP_BRANDING.appLogoUrl
+      ? branding.appLogoUrl
+      : "/syscodi-logo-flat.webp";
 
   const handleLogin = () => {
     setMobileMenuOpen(false);
@@ -187,17 +193,17 @@ export default function PublicSiteLayout({ children, heroLeft, onLoginClick }: P
           <div className="flex items-center justify-between h-14">
             <Link href="/" className="flex items-center gap-3 focus:outline-none">
               <img
-                src="/syscodi-logo-flat.webp"
-                alt="Logo SYSCoDi"
+                src={publicLogoSrc}
+                alt={`Logo ${branding.appName}`}
                 width={44}
                 height={44}
                 decoding="async"
                 className="w-11 h-11 object-contain shrink-0"
               />
               <div className="leading-tight">
-                <span className="block text-lg font-bold tracking-tight text-emerald-900">SYSCoDi</span>
+                <span className="block text-lg font-bold tracking-tight text-emerald-900">{branding.appName}</span>
                 <span className="hidden sm:block text-xs text-slate-500">
-                  Système de Contrôle et de Digitalisation
+                  {branding.appSubtitle}
                 </span>
               </div>
             </Link>
@@ -311,9 +317,13 @@ export default function PublicSiteLayout({ children, heroLeft, onLoginClick }: P
           </div>
           <div className="pt-2.5 text-xs text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-2">
             <p>
-              © 2024 SYSCoDi - Système de Contrôle et de Digitalisation - Soutenu activement par Lieutenant-Colonel
-              Elhadji Malick JOHN et Lieutenant-Colonel Daniel MANGA.
+              {branding.appCopyright && branding.appCopyright !== DEFAULT_APP_BRANDING.appCopyright
+                ? branding.appCopyright
+                : "© 2024 SYSCoDi - Système de Contrôle et de Digitalisation - Soutenu activement par Lieutenant-Colonel Elhadji Malick JOHN et Lieutenant-Colonel Daniel MANGA."}
             </p>
+            {branding.appContactInfo ? (
+              <p className="text-slate-300">{branding.appContactInfo}</p>
+            ) : null}
           </div>
         </div>
       </footer>

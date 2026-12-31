@@ -24,6 +24,7 @@ import {
 import React, { useState } from 'react';
 import { Link } from 'wouter';
 import { getHomePage, isUserSuperAdmin } from '@/utils/navigation';
+import { useDomainBranding } from '@/lib/domainIcons';
 import { toast } from 'sonner';
 
 interface CitesLayoutProps {
@@ -62,6 +63,7 @@ export default function CitesLayout({
   onProfileUpdated,
 }: CitesLayoutProps) {
   const { user, logout } = useAuth();
+  const branding = useDomainBranding('CITES');
   const queryClient = useQueryClient();
   const isSA = isUserSuperAdmin(user);
   const storedDomain = (typeof window !== 'undefined' ? localStorage.getItem('domain') || '' : '').toUpperCase();
@@ -126,27 +128,27 @@ export default function CitesLayout({
           <div className="w-full max-w-[1440px] mx-auto px-3 sm:px-6 py-2 flex items-center justify-between gap-2 min-w-0">
             <div className="flex items-center gap-2 min-w-0 flex-1">
               <img
-                src="/assets/Flag_of_Senegal.svg"
-                alt="Drapeau du Sénégal"
+                src={branding.headerFlagUrl}
+                alt={branding.republicTitle}
                 className="w-7 h-5 sm:w-8 sm:h-6 rounded-sm shadow-sm shrink-0 object-cover"
               />
               <div className="border-l border-white/20 pl-2 sm:pl-2.5 min-w-0">
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span className="hidden sm:inline text-[11px] uppercase tracking-wider font-semibold text-teal-200 truncate">
-                    République du Sénégal - DEFCCS
+                    {branding.republicTitle} - DEFCCS
                   </span>
                   <Badge className="bg-teal-700/90 text-white border-teal-500/50 text-[10px] px-1.5 py-0 whitespace-nowrap shrink-0">
-                    {portalLogoData ? (
-                      <img src={portalLogoData} alt="" className="w-3.5 h-3.5 mr-1 object-contain rounded-xs" />
+                    {(portalLogoData || branding.logoUrl) ? (
+                      <img src={portalLogoData || branding.logoUrl} alt="" className="w-3.5 h-3.5 mr-1 object-contain rounded-xs" />
                     ) : (
                       <Globe className="w-3 h-3 mr-1" />
                     )}
-                    e-CITES
+                    {branding.brandTitle === 'SN e-CITES' ? 'e-CITES' : branding.brandTitle}
                   </Badge>
                 </div>
                 <h1 className="text-[11px] sm:text-sm font-bold text-white truncate">
                   <span className="sm:hidden">Permis CITES - Sénégal</span>
-                  <span className="hidden sm:inline">Système de Délivrance Informatisée des Permis CITES</span>
+                  <span className="hidden sm:inline">{branding.headerSubtitle}</span>
                 </h1>
               </div>
             </div>

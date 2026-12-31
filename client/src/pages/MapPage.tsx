@@ -3,6 +3,7 @@ import { AbattageIcon, FeuxBrousseIcon } from '@/components/icons/CustomIcons';
 import AmodiataireMapView from '@/components/map/AmodiataireMapView';
 import { MapMenuIcon } from '@/components/map/MapMenuIcon';
 import { SigWorkbenchBar, type SigDrawSession, type SigWorkLayer } from '@/components/map/SigWorkbenchBar';
+import { GpsScaleControl } from '@/components/map/GpsScaleControl';
 import MapComponent from '@/components/MapComponent';
 import { useAuth } from '@/contexts/AuthContext';
 import { useNavMenuPolicy } from '@/hooks/useNavMenuPolicy';
@@ -3391,6 +3392,13 @@ const FullMapPage: React.FC = () => {
           loadProgress={loadProgress}
           initialCenter={initialCenter}
           initialZoom={initialZoom}
+        />
+
+        {/* Contrôle GPS (DD / DMS / UTM) indépendant des outils SIG, rattaché en permanence à l'échelle */}
+        <GpsScaleControl
+          onFocusLocation={(lat, lon, label, zoom) => {
+            (mapRef.current as any)?.focusLocation?.(lat, lon, label, zoom);
+          }}
         />
 
         {canUseSigWorkbench && (

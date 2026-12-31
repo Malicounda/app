@@ -428,12 +428,6 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
       if (alertsPane) alertsPane.style.zIndex = ALERTS_PANE_Z_INDEX;
     };
 
-    const computeProgressText = (value?: number): string => {
-      if (typeof value !== 'number' || Number.isNaN(value)) return '';
-      const clamped = Math.max(0, Math.min(100, Math.round(value)));
-      if (clamped >= 100) return '';
-      return `Chargement de la carte… ${clamped}%`;
-    };
     const drawnItemsRef = useRef<L.FeatureGroup>(new L.FeatureGroup());
     const markersRef = useRef<L.FeatureGroup>(new L.FeatureGroup());
     const layersRef = useRef<LayersRef>({});
@@ -1857,11 +1851,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
           div.style.display = 'flex';
           div.style.alignItems = 'center';
           div.style.gap = '12px';
-          const progressText = computeProgressText(loadProgress);
           div.innerHTML = `
-            <span class="map-total-alerts-progress" style="color:#0f766e;font-weight:600;white-space:nowrap;${progressText ? '' : 'display:none;'}">
-              ${progressText}
-            </span>
             <span class="map-total-alerts-count" style="white-space:nowrap;">
               <strong>SCoDi_00491/</strong>
             </span>
@@ -3381,11 +3371,7 @@ const MapComponent = forwardRef<MapComponentHandles, MapComponentProps>(
 
     const updateTotalAlertsControl = () => {
       if (!totalAlertsElRef.current) return;
-      const progressText = computeProgressText(loadProgress);
       totalAlertsElRef.current.innerHTML = `
-        <span class="map-total-alerts-progress" style="color:#0f766e;font-weight:600;white-space:nowrap;${progressText ? '' : 'display:none;'}">
-          ${progressText}
-        </span>
         <span class="map-total-alerts-count" style="white-space:nowrap;">
           <strong>SCoDi_00491/</strong>
         </span>

@@ -157,6 +157,8 @@ export interface PrelevementCorrectionLogInput {
   correctedByUserId?: number | null;
   correctedByName?: string | null;
   correctedByRole?: string | null;
+  /** Si vrai, fusionne avec une éventuelle entrée "photo-only" récente (<15 min) du même utilisateur sur ce prélèvement. */
+  mergeRecentPhotoOnly?: boolean;
 }
 
 interface CatalogSpeciesEntry {
@@ -2053,7 +2055,7 @@ export async function recordPrelevementCorrectionLog(
     let aiSci = input.aiSuggestedScientificName ?? null;
     let aiConf = input.aiConfidencePct ?? null;
     let aiStatus = input.aiMatchStatus ?? null;
-    if (!aiFr) {
+    if (!aiFr && !aiStatus) {
       const aiRes = await pg.query(
         `SELECT primary_species_fr, primary_scientific_name, confidence_pct, match_status
          FROM prelevement_ai_analyses
@@ -2067,6 +2069,76 @@ export async function recordPrelevementCorrectionLog(
         aiSci = aiRow.primary_scientific_name ?? null;
         aiConf = aiRow.confidence_pct != null ? Number(aiRow.confidence_pct) : null;
         aiStatus = aiRow.match_status ?? null;
+      }
+    }
+
+    // Si une photo vient d'être remplacée via le sablier (< 15 min) par le même utilisateur, enrichir cette entrée au lieu de dupliquer
+    if (input.mergeRecentPhotoOnly && input.correctedByUserId != null) {
+      const recentRes = await pg.query(
+        `
+          SELECT id, original_photo_data, original_photo_mime, original_ai_flag_status,
+                 original_species_name, original_scientific_name, original_quantity, original_sex, original_hunting_date
+          FROM prelevement_correction_logs
+          WHERE record_source = $1
+            AND record_id = $2
+            AND corrected_by_user_id = $3
+            AND correction_note = 'Remplacement de la photo du prélèvement'
+            AND created_at >= NOW() - INTERVAL '15 minutes'
+          ORDER BY created_at DESC
+          LIMIT 1
+        `,
+        [input.recordSource, input.recordId, input.correctedByUserId]
+      );
+      const recentRow = recentRes.rows?.[0];
+      if (recentRow) {
+        await pg.query(
+          `
+            UPDATE prelevement_correction_logs
+            SET
+              region = COALESCE($2, region),
+              photo_name = COALESCE($3, photo_name),
+              original_photo_data = COALESCE(original_photo_data, $4),
+              original_photo_mime = COALESCE(original_photo_mime, $5),
+              corrected_photo_data = COALESCE($6, corrected_photo_data),
+              corrected_photo_mime = COALESCE($7, corrected_photo_mime),
+              original_ai_flag_status = COALESCE(original_ai_flag_status, $8),
+              corrected_species_name = $9,
+              corrected_scientific_name = $10,
+              corrected_quantity = $11,
+              corrected_sex = $12,
+              corrected_hunting_date = $13,
+              ai_suggested_species_fr = COALESCE($14, ai_suggested_species_fr),
+              ai_suggested_scientific_name = COALESCE($15, ai_suggested_scientific_name),
+              ai_confidence_pct = COALESCE($16, ai_confidence_pct),
+              ai_match_status = COALESCE($17, ai_match_status),
+              applied_ai_suggestion = $18,
+              correction_note = $19,
+              created_at = NOW()
+            WHERE id = $1
+          `,
+          [
+            Number(recentRow.id),
+            input.region ?? null,
+            input.photoName ?? null,
+            input.originalPhotoData ?? null,
+            input.originalPhotoMime ?? null,
+            input.correctedPhotoData ?? null,
+            input.correctedPhotoMime ?? null,
+            input.originalAiFlagStatus ?? null,
+            input.correctedSpeciesName ?? null,
+            input.correctedScientificName ?? null,
+            input.correctedQuantity ?? null,
+            input.correctedSex ?? null,
+            input.correctedHuntingDate ?? null,
+            aiFr,
+            aiSci,
+            aiConf,
+            aiStatus,
+            Boolean(input.appliedAiSuggestion),
+            input.correctionNote ?? null,
+          ]
+        );
+        return Number(recentRow.id);
       }
     }
 
@@ -2131,9 +2203,34 @@ export async function recordPrelevementCorrectionLog(
     );
     return res.rows?.[0]?.id != null ? Number(res.rows[0].id) : null;
   } catch (err: any) {
-    console.warn('[speciesAiService] Journalisation correction ignorée:', err?.message || err);
+    console.error('[speciesAiService] Erreur journalisation correction:', err?.message || err);
     return null;
   }
+}
+
+export async function getPrelevementCorrectionLogMeta(
+  logId: number
+): Promise<{ id: number; correctedByUserId: number | null } | null> {
+  await ensureAiSpeciesTables();
+  const res = await pg.query(
+    `SELECT id, corrected_by_user_id FROM prelevement_correction_logs WHERE id = $1 LIMIT 1`,
+    [logId]
+  );
+  const row = res.rows?.[0];
+  if (!row) return null;
+  return {
+    id: Number(row.id),
+    correctedByUserId: row.corrected_by_user_id != null ? Number(row.corrected_by_user_id) : null,
+  };
+}
+
+export async function deletePrelevementCorrectionLog(logId: number): Promise<boolean> {
+  await ensureAiSpeciesTables();
+  const res = await pg.query(
+    `DELETE FROM prelevement_correction_logs WHERE id = $1 RETURNING id`,
+    [logId]
+  );
+  return Boolean(res.rows?.[0]?.id);
 }
 
 export async function listPrelevementCorrectionLogs(filters?: {
@@ -2144,12 +2241,17 @@ export async function listPrelevementCorrectionLogs(filters?: {
   region?: string;
   minConfidence?: number;
   maxConfidence?: number;
+  correctedByUserId?: number | null;
 }) {
   await ensureAiSpeciesTables();
   const safeLimit = Math.max(1, Math.min(500, Number(filters?.limit) || 200));
   const clauses: string[] = [];
   const params: any[] = [];
 
+  if (filters?.correctedByUserId != null && Number.isFinite(Number(filters.correctedByUserId))) {
+    params.push(Number(filters.correctedByUserId));
+    clauses.push(`l.corrected_by_user_id = $${params.length}`);
+  }
   if (filters?.onlyAiAssisted) {
     clauses.push('l.applied_ai_suggestion = true');
   }

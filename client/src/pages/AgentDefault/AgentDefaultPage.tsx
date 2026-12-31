@@ -11,6 +11,7 @@ import { apiRequest } from "@/lib/api";
 import { getMessagingDomaineQueryParam } from "@/utils/messagingDomain";
 import { useUnreadNotificationsCount } from "@/lib/hooks/useUnreadNotifications";
 import { buildSupervisorTickerParts } from "@/utils/alertZoneScope";
+import { useAppBranding } from "@/lib/domainIcons";
 import { toast } from "sonner";
 
 function renderTickerItem(n: any) {
@@ -43,6 +44,7 @@ function renderTickerItem(n: any) {
 export default function AgentDefaultPage() {
   const [, setLocation] = useLocation();
   const { user } = useAuth();
+  const branding = useAppBranding();
   const queryClient = useQueryClient();
   const [showLicense, setShowLicense] = useState(false);
   const [outOfZone, setOutOfZone] = useState(false);
@@ -125,18 +127,18 @@ export default function AgentDefaultPage() {
           <div className="flex flex-col items-center gap-3 mb-8">
             <div className="h-[72px] w-[72px] bg-slate-50/50 rounded-2xl flex items-center justify-center shadow-sm border border-slate-100 mb-1">
               <img
-                src="/assets/logoprojets/Sans fond_Scodi/android-chrome-512x512.png"
-                alt="ScoDi"
+                src={branding.appLogoUrl}
+                alt={branding.appName}
                 className="h-12 object-contain"
               />
             </div>
 
             <h2 className="text-[17px] font-extrabold text-slate-800 tracking-tight">
-              SCoDi Mobile
+              {branding.appShortName}
             </h2>
 
             <p className="text-center text-[10px] font-bold leading-relaxed text-slate-500 uppercase tracking-widest max-w-[200px]">
-              Système de Contrôle et de Digitalisation
+              {branding.appSubtitle}
             </p>
           </div>
 

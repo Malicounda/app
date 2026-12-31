@@ -21,10 +21,12 @@ import {
   analyzePhotoBufferWithAi,
   analyzePrelevementById,
   clearPrelevementAiQuarantine,
+  deletePrelevementCorrectionLog,
   ensureAiSpeciesTables,
   enqueuePrelevementAiAnalysis,
   getAiSpeciesConfigPublic,
   getCorrectionLogPhotoBinary,
+  getPrelevementCorrectionLogMeta,
   listPrelevementCorrectionLogs,
   loadAiAnalysesMapForRecords,
   recordPrelevementCorrectionLog,
@@ -727,6 +729,13 @@ router.get('/admin/prelevements/summary-count', async (req, res) => {
   }
 });
 
+const isAdminOrSuperAdminUser = (user: any): boolean => {
+  if (!user) return false;
+  if (Boolean(user.isSuperAdmin)) return true;
+  const r = String(user.role || '').toLowerCase();
+  return r === 'admin' || r === 'super-admin' || r === 'superadmin';
+};
+
 // GET /api/hunting-activities/admin/prelevements/correction-logs - Journal explicite des corrections (avant routes dynamiques)
 router.get('/admin/prelevements/correction-logs', async (req, res) => {
   try {
@@ -734,10 +743,17 @@ router.get('/admin/prelevements/correction-logs', async (req, res) => {
     if (!canManagePrelevements(currentUser)) {
       return res.status(403).json({ message: 'Accès réservé aux administrateurs et agents.' });
     }
+    const isAdminOrSuper = isAdminOrSuperAdminUser(currentUser);
     const limit = Math.max(1, Math.min(500, Number(req.query.limit) || 200));
     const search = typeof req.query.search === 'string' ? req.query.search : undefined;
     const onlyAiAssisted = String(req.query.onlyAiAssisted || '').toLowerCase() === 'true';
-    const items = await listPrelevementCorrectionLogs({ limit, search, onlyAiAssisted });
+    const items = await listPrelevementCorrectionLogs({
+      limit,
+      search,
+      onlyAiAssisted,
+      // Hors SuperAdmin et Admin, chaque agent ne voit que ses propres modifications
+      correctedByUserId: isAdminOrSuper ? undefined : Number(currentUser?.id || 0),
+    });
     return res.json({
       items: items.map((it) => ({
         ...it,
@@ -748,6 +764,32 @@ router.get('/admin/prelevements/correction-logs', async (req, res) => {
   } catch (error: any) {
     console.error('❌ [GET /hunting-activities/admin/prelevements/correction-logs]', error);
     return res.status(500).json({ message: 'Impossible de charger le journal des corrections.' });
+  }
+});
+
+// DELETE /api/hunting-activities/admin/prelevements/correction-logs/:id - Suppression d'une entrée du journal (SuperAdmin et Admin uniquement)
+router.delete('/admin/prelevements/correction-logs/:id', async (req, res) => {
+  try {
+    const currentUser = req.user as any;
+    if (!isAdminOrSuperAdminUser(currentUser)) {
+      return res.status(403).json({ message: 'Suppression réservée aux administrateurs et au SuperAdmin.' });
+    }
+    const logId = Number(req.params.id);
+    if (!Number.isInteger(logId) || logId <= 0) {
+      return res.status(400).json({ message: 'Identifiant de journal invalide.' });
+    }
+    const deleted = await deletePrelevementCorrectionLog(logId);
+    if (!deleted) {
+      return res.status(404).json({ message: 'Entrée du journal introuvable.' });
+    }
+    return res.json({
+      success: true,
+      id: logId,
+      message: 'Entrée supprimée définitivement du journal des corrections.',
+    });
+  } catch (error: any) {
+    console.error('❌ [DELETE /hunting-activities/admin/prelevements/correction-logs/:id]', error);
+    return res.status(500).json({ message: 'Impossible de supprimer cette entrée du journal.' });
   }
 });
 
@@ -762,6 +804,15 @@ router.get('/admin/prelevements/correction-logs/:id/photo/:side', async (req, re
     const side = String(req.params.side || '').toLowerCase();
     if (!Number.isInteger(logId) || logId <= 0 || (side !== 'before' && side !== 'after')) {
       return res.status(400).json({ message: 'Paramètres photo invalides.' });
+    }
+    if (!isAdminOrSuperAdminUser(currentUser)) {
+      const meta = await getPrelevementCorrectionLogMeta(logId);
+      if (!meta) {
+        return res.status(404).json({ message: 'Entrée du journal introuvable.' });
+      }
+      if (meta.correctedByUserId !== Number(currentUser?.id || 0)) {
+        return res.status(403).json({ message: 'Accès non autorisé à cette correction.' });
+      }
     }
     const result = await getCorrectionLogPhotoBinary(logId, side as 'before' | 'after');
     if (!result) {
@@ -1048,15 +1099,31 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
 
     const isPhotoOnlyUpdate = Boolean(req.body?.photoOnly) && Boolean(uploadedStoredPhotoData);
 
-    // Capturer le verdict IA actuel AVANT toute suppression d'analyse obsolète
+    // Capturer le verdict IA actuel complet AVANT toute suppression d'analyse obsolète
+    let currentAiSnapshot: {
+      primarySpeciesFr: string | null;
+      primaryScientificName: string | null;
+      confidencePct: number | null;
+      matchStatus: string | null;
+    } | null = null;
     let currentAiMatchStatus: string | null = null;
     try {
       const aiCheckRows: any[] = (await db.execute(sql`
-        SELECT match_status FROM prelevement_ai_analyses
+        SELECT primary_species_fr, primary_scientific_name, confidence_pct, match_status
+        FROM prelevement_ai_analyses
         WHERE record_source = ${recordSource} AND record_id = ${recordId}
         LIMIT 1
       `)) as any[];
-      currentAiMatchStatus = aiCheckRows?.[0]?.match_status ? String(aiCheckRows[0].match_status) : null;
+      const aiRow = aiCheckRows?.[0];
+      if (aiRow) {
+        currentAiMatchStatus = aiRow.match_status ? String(aiRow.match_status) : null;
+        currentAiSnapshot = {
+          primarySpeciesFr: aiRow.primary_species_fr ? String(aiRow.primary_species_fr) : null,
+          primaryScientificName: aiRow.primary_scientific_name ? String(aiRow.primary_scientific_name) : null,
+          confidencePct: aiRow.confidence_pct != null ? Number(aiRow.confidence_pct) : null,
+          matchStatus: currentAiMatchStatus,
+        };
+      }
     } catch {}
 
     if (recordSource === 'activity') {
@@ -1447,7 +1514,7 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
       `).catch(() => {});
     }
 
-    if (correctionAuditPayload && !isPhotoOnlyUpdate) {
+    if (correctionAuditPayload) {
       const correctorName =
         `${currentUser?.firstName || ''} ${currentUser?.lastName || ''}`.trim() ||
         currentUser?.username ||
@@ -1463,7 +1530,12 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
           }
         } catch {}
       }
-      void recordPrelevementCorrectionLog({
+      const noteValue = isPhotoOnlyUpdate
+        ? 'Remplacement de la photo du prélèvement'
+        : typeof req.body?.correctionNote === 'string' && req.body.correctionNote.trim()
+          ? req.body.correctionNote.trim().slice(0, 500)
+          : null;
+      await recordPrelevementCorrectionLog({
         recordSource: recordSource as 'activity' | 'declaration',
         recordId,
         hunterId: affectedHunterId,
@@ -1487,14 +1559,16 @@ router.patch('/admin/prelevements/:recordSource/:id', async (req, res) => {
         correctedQuantity: correctionAuditPayload.correctedQuantity,
         correctedSex: correctionAuditPayload.correctedSex,
         correctedHuntingDate: correctionAuditPayload.correctedHuntingDate,
+        aiSuggestedSpeciesFr: currentAiSnapshot?.primarySpeciesFr ?? null,
+        aiSuggestedScientificName: currentAiSnapshot?.primaryScientificName ?? null,
+        aiConfidencePct: currentAiSnapshot?.confidencePct ?? null,
+        aiMatchStatus: currentAiSnapshot?.matchStatus ?? null,
         appliedAiSuggestion: Boolean(req.body?.appliedAiSuggestion),
-        correctionNote:
-          typeof req.body?.correctionNote === 'string' && req.body.correctionNote.trim()
-            ? req.body.correctionNote.trim().slice(0, 500)
-            : null,
+        correctionNote: noteValue,
         correctedByUserId: currentUser?.id != null ? Number(currentUser.id) : null,
         correctedByName: correctorName,
         correctedByRole: String(currentUser?.role || 'agent'),
+        mergeRecentPhotoOnly: !isPhotoOnlyUpdate,
       });
     }
 

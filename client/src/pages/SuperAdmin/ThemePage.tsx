@@ -16,10 +16,21 @@ import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { compressImageFileToDataUrlWebp, readFileAsDataUrl } from "@/lib/imageCompression";
-import { ICONS, PAGE_ICON_CHOICES } from "@/lib/domainIcons";
+import {
+  ICONS,
+  PAGE_ICON_CHOICES,
+  DEFAULT_APP_BRANDING,
+  applyAppBrandingToDocument,
+  getDefaultDomainBrandingMeta,
+  resolveAppBranding,
+  resolveDomainBranding,
+  type AppBrandingConfig,
+  type ThemeDomainEntry,
+} from "@/lib/domainIcons";
+import { getAppLogo } from "@/utils/environment";
 import { NAV_MENU_CATALOG } from "@shared/navMenuCatalog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pencil, Loader2, RotateCcw } from "lucide-react";
+import { Pencil, Loader2, RotateCcw, Upload } from "lucide-react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useEffect, useMemo, useState } from "react";
 
@@ -49,11 +60,7 @@ type SuperAdminTheme = {
   loginPrimaryColor?: string;
 };
 
-type DomainTheme = {
-  from?: string;
-  to?: string;
-  icon?: string;
-  logoUrl?: string;
+type DomainTheme = ThemeDomainEntry & {
   bgImage?: string;
   bg?: string;
   text?: string;
@@ -73,6 +80,7 @@ type ThemeConfig = {
   superAdmin: SuperAdminTheme;
   domains: Record<string, DomainTheme>;
   pageIcons?: Record<string, string>;
+  branding?: AppBrandingConfig;
 };
 
 const DEFAULT_CFG: ThemeConfig = {
@@ -200,6 +208,20 @@ const SUPERADMIN_PALETTES: Array<{ name: string; values: Omit<SuperAdminTheme, '
 
 const DOMAIN_ICON_CHOICES = PAGE_ICON_CHOICES;
 
+const ACCEPT_LOGO_FORMATS =
+  ".svg,.ico,.png,.webp,.jpg,.jpeg,image/svg+xml,image/x-icon,image/vnd.microsoft.icon,image/png,image/webp,image/jpeg";
+const ACCEPT_FAVICON_FORMATS =
+  ".svg,.ico,.png,image/svg+xml,image/x-icon,image/vnd.microsoft.icon,image/png";
+const NON_DOMAIN_TABS = new Set(["superadmin", "page-icons", "branding", "app-identity"]);
+
+function unwrapDomainesPayload(raw: unknown): Domaine[] {
+  if (Array.isArray(raw)) return raw as Domaine[];
+  if (raw && typeof raw === "object" && Array.isArray((raw as { data?: unknown }).data)) {
+    return (raw as { data: Domaine[] }).data;
+  }
+  return [];
+}
+
 function safeParse(raw: string | null): ThemeConfig | null {
   if (!raw) return null;
   try {
@@ -223,6 +245,7 @@ function normalizeCfg(cfg: ThemeConfig): ThemeConfig {
       ...(cfg.domains || {}),
     },
     pageIcons: cfg.pageIcons && typeof cfg.pageIcons === 'object' ? { ...cfg.pageIcons } : {},
+    branding: resolveAppBranding(cfg.branding),
   };
 }
 
@@ -230,24 +253,58 @@ export default function ThemePage() {
   const { toast } = useToast();
   const qc = useQueryClient();
 
-  const { data: domaines } = useQuery({
+  const { data: domainesRaw, isError: domainesError } = useQuery({
     queryKey: ["/api/domaines"],
     queryFn: () => apiRequest<Domaine[]>({ url: "/api/domaines", method: "GET" }),
-    retry: false,
+    retry: 1,
+    refetchOnWindowFocus: true,
+  });
+
+  const primaryDomaines = useMemo(() => unwrapDomainesPayload(domainesRaw), [domainesRaw]);
+
+  const { data: publicDomainesRaw } = useQuery({
+    queryKey: ["/api/domaines/public/active"],
+    queryFn: () => apiRequest<Domaine[]>({ url: "/api/domaines/public/active", method: "GET" }),
+    enabled: domainesError || primaryDomaines.length === 0,
+    retry: 1,
   });
 
   // Charger le thème actif depuis l'API
   const { data: activeThemeFromApi } = useQuery({
     queryKey: ["/api/themes/active"],
     queryFn: () => apiRequest<{ id: number; nom: string; config: ThemeConfig; isActive: boolean } | null>({ url: "/api/themes/active", method: "GET" }),
-    retry: false,
+    retry: 1,
   });
-
-  const domainesList = useMemo(() => (Array.isArray(domaines) ? domaines : []), [domaines]);
 
   const [appliedCfg, setAppliedCfg] = useState<ThemeConfig>(() => normalizeCfg(safeParse(localStorage.getItem("theme:superadmin")) || DEFAULT_CFG));
   const [draftCfg, setDraftCfg] = useState<ThemeConfig>(() => normalizeCfg(safeParse(localStorage.getItem("theme:superadmin")) || DEFAULT_CFG));
   const [initialized, setInitialized] = useState(false);
+
+  const domainesList = useMemo(() => {
+    const fromApi =
+      primaryDomaines.length > 0 ? primaryDomaines : unwrapDomainesPayload(publicDomainesRaw);
+    if (fromApi.length > 0) {
+      return [...fromApi].sort((a, b) =>
+        String(a.nomDomaine || "").localeCompare(String(b.nomDomaine || ""), "fr", {
+          sensitivity: "base",
+        })
+      );
+    }
+    // Repli de secours si la base locale est vide ou hors ligne : expose les domaines connus + configurés
+    const keys = Array.from(
+      new Set([
+        ...Object.keys(DEFAULT_CFG.domains || {}),
+        ...Object.keys(draftCfg.domains || {}),
+      ])
+    ).sort((a, b) => a.localeCompare(b, "fr", { sensitivity: "base" }));
+    return keys.map((nomDomaine, idx) => ({
+      id: -(idx + 1),
+      nomDomaine,
+      codeSlug: nomDomaine.toLowerCase().replace(/\s+/g, "_"),
+      isActive: true,
+      createdAt: "",
+    }));
+  }, [primaryDomaines, publicDomainesRaw, draftCfg.domains]);
 
   // Quand le thème API arrive, l'utiliser comme source de vérité
   useEffect(() => {
@@ -340,11 +397,78 @@ export default function ThemePage() {
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
     setDraftCfg(next);
     setAppliedCfg(next);
+    applyAppBrandingToDocument(next.branding);
     try {
       window.dispatchEvent(new Event('theme:superadmin:updated'));
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
     // Persister en base de données
     saveMutation.mutate(next);
+  };
+
+  const currentBranding = resolveAppBranding(draftCfg.branding);
+  const updateBranding = (patch: Partial<AppBrandingConfig>) => {
+    setDraftCfg((prev) => ({
+      ...prev,
+      branding: {
+        ...resolveAppBranding(prev.branding),
+        ...patch,
+      },
+    }));
+  };
+
+  const processLogoFile = async (
+    file: File | null | undefined,
+    opts: { maxDimension?: number; preservePng?: boolean } = {}
+  ): Promise<string | null> => {
+    if (!file) return null;
+    if (file.size > 3 * 1024 * 1024) {
+      toast({
+        title: "Fichier trop volumineux",
+        description: "La taille maximale autorisée pour un logo ou un favicon est de 3 Mo.",
+        variant: "destructive",
+      });
+      return null;
+    }
+    const lowerName = (file.name || "").toLowerCase();
+    const isSvg = file.type === "image/svg+xml" || lowerName.endsWith(".svg");
+    const isIco =
+      file.type === "image/x-icon" ||
+      file.type === "image/vnd.microsoft.icon" ||
+      lowerName.endsWith(".ico");
+    const isSmallPng =
+      Boolean(opts.preservePng) &&
+      (file.type === "image/png" || lowerName.endsWith(".png")) &&
+      file.size <= 250 * 1024;
+    try {
+      if (isSvg || isIco || isSmallPng) {
+        return await readFileAsDataUrl(file);
+      }
+      const { dataUrl } = await compressImageFileToDataUrlWebp(file, {
+        maxDimension: opts.maxDimension ?? 256,
+        quality: 0.88,
+      });
+      return dataUrl;
+    } catch {
+      try {
+        return await readFileAsDataUrl(file);
+      } catch {
+        return null;
+      }
+    }
+  };
+
+  const onUploadBrandingImage = async (
+    file: File | null | undefined,
+    field: "headerFlagUrl" | "emblemLeftUrl" | "emblemRightUrl" | "browserFaviconUrl" | "appLogoUrl",
+    maxDimension = 256
+  ) => {
+    const dataUrl = await processLogoFile(file, {
+      maxDimension,
+      preservePng: field === "browserFaviconUrl" || field === "appLogoUrl",
+    });
+    if (dataUrl) {
+      updateBranding({ [field]: dataUrl });
+    }
   };
 
   const [editingField, setEditingField] = useState<string | null>(null);
@@ -395,10 +519,19 @@ export default function ThemePage() {
   };
 
   const [activeTab, setActiveTab] = useState<string>("superadmin");
-  const selectedDomain = activeTab === "superadmin" ? "" : activeTab;
+  const isDomainTab = !NON_DOMAIN_TABS.has(activeTab);
+  const selectedDomain = isDomainTab ? activeTab : "";
 
   const domainKey = String(selectedDomain || "").toUpperCase();
   const domainTheme: DomainTheme = draftCfg.domains[domainKey] || {};
+  const domainDefaultMeta = useMemo(
+    () => (domainKey ? getDefaultDomainBrandingMeta(domainKey, currentBranding) : null),
+    [domainKey, currentBranding]
+  );
+  const resolvedActiveDomainBranding = useMemo(
+    () => (domainKey ? resolveDomainBranding(domainKey, draftCfg) : null),
+    [domainKey, draftCfg]
+  );
 
   const updateSuperAdmin = (patch: Partial<SuperAdminTheme>) => {
     setDraftCfg((prev) => ({
@@ -475,11 +608,19 @@ export default function ThemePage() {
 
   const onUploadDomainImage = async (
     file: File | null | undefined,
-    field: 'logoUrl' | 'bgImage' | 'loginBgImage',
+    field: 'logoUrl' | 'headerFlagUrl' | 'bgImage' | 'loginBgImage',
     maxDimension: number,
     quality: number
   ) => {
     if (!file) return;
+    if (field === 'logoUrl' || field === 'headerFlagUrl') {
+      const dataUrl = await processLogoFile(file, {
+        maxDimension,
+        preservePng: field === 'logoUrl',
+      });
+      if (dataUrl) updateDomain({ [field]: dataUrl });
+      return;
+    }
     try {
       const { dataUrl } = await compressImageFileToDataUrlWebp(file, { maxDimension, quality });
       updateDomain({ [field]: dataUrl });
@@ -492,7 +633,8 @@ export default function ThemePage() {
     }
   };
 
-  const onUploadDomainLogo = (file: File | null) => onUploadDomainImage(file, 'logoUrl', 512, 0.85);
+  const onUploadDomainLogo = (file: File | null) => onUploadDomainImage(file, 'logoUrl', 512, 0.88);
+  const onUploadDomainFlag = (file: File | null) => onUploadDomainImage(file, 'headerFlagUrl', 256, 0.88);
 
   return (
     <div className="space-y-4 w-full min-w-0 max-w-6xl mx-auto py-3 sm:py-4">
@@ -529,12 +671,14 @@ export default function ThemePage() {
         </div>
 
         <Tabs value={activeTab} onValueChange={setActiveTab}>
-          <TabsList className="mb-4 flex flex-wrap h-auto justify-start">
+          <TabsList className="mb-4 flex flex-wrap h-auto justify-start gap-1">
             <TabsTrigger value="superadmin">SuperAdmin</TabsTrigger>
             {domainesList.map((d) => (
-              <TabsTrigger key={d.id} value={d.nomDomaine}>{d.nomDomaine}</TabsTrigger>
+              <TabsTrigger key={`${d.id}-${d.nomDomaine}`} value={d.nomDomaine}>{d.nomDomaine}</TabsTrigger>
             ))}
             <TabsTrigger value="page-icons">Icônes des pages</TabsTrigger>
+            <TabsTrigger value="branding">En-têtes et Logos</TabsTrigger>
+            <TabsTrigger value="app-identity">Identité et Configuration</TabsTrigger>
           </TabsList>
 
           <TabsContent value="superadmin" className="mt-0">
@@ -714,16 +858,710 @@ export default function ThemePage() {
             </Card>
           </TabsContent>
 
-          {activeTab !== "superadmin" && activeTab !== "page-icons" && (
+          <TabsContent value="branding" className="mt-0 space-y-4">
+            <Card className="min-w-0 overflow-hidden">
+              <CardHeader className="p-4 sm:p-6 flex flex-row flex-wrap items-start justify-between gap-2">
+                <div>
+                  <CardTitle className="text-base sm:text-lg">En-têtes et Logos institutionnels (Eaux et Forêts)</CardTitle>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Configuration globale par défaut (drapeau, armoiries, logo Eaux et Forêts et écritures officielles) héritée par tous les domaines. Chaque domaine peut la personnaliser dans son propre onglet, et l&apos;identité SCODI est gérée dans « Identité et Configuration ».
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    updateBranding({
+                      headerFlagUrl: DEFAULT_APP_BRANDING.headerFlagUrl,
+                      emblemLeftUrl: DEFAULT_APP_BRANDING.emblemLeftUrl,
+                      emblemRightUrl: DEFAULT_APP_BRANDING.emblemRightUrl,
+                      republicTitle: DEFAULT_APP_BRANDING.republicTitle,
+                      institutionSubtitle: DEFAULT_APP_BRANDING.institutionSubtitle,
+                      chasseHeaderSubtitle: DEFAULT_APP_BRANDING.chasseHeaderSubtitle,
+                      alerteHeaderSubtitle: DEFAULT_APP_BRANDING.alerteHeaderSubtitle,
+                      desktopBrandTitle: DEFAULT_APP_BRANDING.desktopBrandTitle,
+                    })
+                  }
+                  className="whitespace-nowrap shrink-0"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
+                  Réinitialiser
+                </Button>
+              </CardHeader>
+              <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0 space-y-6">
+                {/* 1. Logos institutionnels (Drapeau, Blason, Eaux et Forêts) */}
+                <div className="space-y-3">
+                  <h3 className="text-sm font-semibold text-foreground border-b pb-1.5">
+                    Logos d&apos;en-tête et écran de chargement (SVG, ICO, PNG, WebP)
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                    {(
+                      [
+                        {
+                          field: "headerFlagUrl" as const,
+                          title: "Drapeau / Emblème d'en-tête",
+                          desc: "Affiché à gauche de la barre d'en-tête sur Web, Desktop et APK mobiles (hérité par chaque domaine sauf surcharge).",
+                          preview: currentBranding.headerFlagUrl,
+                          defaultVal: DEFAULT_APP_BRANDING.headerFlagUrl,
+                          maxDim: 256,
+                        },
+                        {
+                          field: "emblemLeftUrl" as const,
+                          title: "Blason / Emblème pays (gauche)",
+                          desc: "Affiché sur les écrans d'actualisation / chargement et le pied d'accueil mobile (Armoiries du Sénégal).",
+                          preview: currentBranding.emblemLeftUrl,
+                          defaultVal: DEFAULT_APP_BRANDING.emblemLeftUrl,
+                          maxDim: 256,
+                        },
+                        {
+                          field: "emblemRightUrl" as const,
+                          title: "Logo Eaux et Forêts / Service (droite)",
+                          desc: "Affiché à côté du blason sur l'écran d'actualisation / chargement et le pied d'accueil mobile.",
+                          preview: currentBranding.emblemRightUrl || getAppLogo(),
+                          defaultVal: "",
+                          maxDim: 256,
+                        },
+                      ]
+                    ).map((slot) => (
+                      <div
+                        key={slot.field}
+                        className="rounded-xl border border-border bg-card p-3.5 flex items-start gap-3 min-w-0"
+                      >
+                        <div className="h-14 w-14 rounded-lg border bg-slate-50 flex items-center justify-center overflow-hidden shrink-0 p-1.5">
+                          <img
+                            src={slot.preview}
+                            alt={slot.title}
+                            className="max-h-full max-w-full object-contain"
+                          />
+                        </div>
+                        <div className="flex-1 min-w-0 space-y-2">
+                          <div>
+                            <div className="text-xs font-semibold text-foreground">{slot.title}</div>
+                            <p className="text-[11px] text-muted-foreground leading-snug mt-0.5">
+                              {slot.desc}
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-input bg-background hover:bg-muted text-xs font-medium cursor-pointer whitespace-nowrap">
+                              <Upload className="h-3.5 w-3.5" />
+                              <span>Changer</span>
+                              <input
+                                type="file"
+                                accept={ACCEPT_LOGO_FORMATS}
+                                className="hidden"
+                                onChange={(e) => {
+                                  void onUploadBrandingImage(e.target.files?.[0], slot.field, slot.maxDim);
+                                  e.target.value = "";
+                                }}
+                              />
+                            </label>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground whitespace-nowrap"
+                              onClick={() => updateBranding({ [slot.field]: slot.defaultVal })}
+                            >
+                              <RotateCcw className="h-3 w-3 mr-1" />
+                              Défaut
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* 2. Textes et écritures institutionnelles par défaut (Web, Desktop et APK) */}
+                <div className="space-y-3">
+                  <h3 className="text-sm font-semibold text-foreground border-b pb-1.5">
+                    Écritures officielles par défaut (Web, Desktop et Mobile APK)
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="brand-republic-title" className="text-xs font-medium">
+                        Ligne 1 officielle (En-têtes)
+                      </Label>
+                      <Input
+                        id="brand-republic-title"
+                        value={currentBranding.republicTitle}
+                        onChange={(e) => updateBranding({ republicTitle: e.target.value })}
+                        placeholder={DEFAULT_APP_BRANDING.republicTitle}
+                        maxLength={80}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="brand-institution-subtitle" className="text-xs font-medium">
+                        Ligne 2 institutionnelle (Direction / Ministère)
+                      </Label>
+                      <Input
+                        id="brand-institution-subtitle"
+                        value={currentBranding.institutionSubtitle}
+                        onChange={(e) => updateBranding({ institutionSubtitle: e.target.value })}
+                        placeholder={DEFAULT_APP_BRANDING.institutionSubtitle}
+                        maxLength={100}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="brand-chasse-subtitle" className="text-xs font-medium">
+                        Sous-titre activité Chasse par défaut (Mobile / APK)
+                      </Label>
+                      <Input
+                        id="brand-chasse-subtitle"
+                        value={currentBranding.chasseHeaderSubtitle}
+                        onChange={(e) => updateBranding({ chasseHeaderSubtitle: e.target.value })}
+                        placeholder={DEFAULT_APP_BRANDING.chasseHeaderSubtitle}
+                        maxLength={80}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="brand-alerte-subtitle" className="text-xs font-medium">
+                        Sous-titre activité Alerte par défaut (Mobile / APK)
+                      </Label>
+                      <Input
+                        id="brand-alerte-subtitle"
+                        value={currentBranding.alerteHeaderSubtitle}
+                        onChange={(e) => updateBranding({ alerteHeaderSubtitle: e.target.value })}
+                        placeholder={DEFAULT_APP_BRANDING.alerteHeaderSubtitle}
+                        maxLength={80}
+                      />
+                    </div>
+                    <div className="space-y-1.5 md:col-span-2">
+                      <Label htmlFor="brand-desktop-title" className="text-xs font-medium">
+                        Libellé d&apos;en-tête global Web / Desktop (facultatif)
+                      </Label>
+                      <Input
+                        id="brand-desktop-title"
+                        value={currentBranding.desktopBrandTitle}
+                        onChange={(e) => updateBranding({ desktopBrandTitle: e.target.value })}
+                        placeholder="Automatique par domaine (ex. SN Chasse, EF Alerte, SN e-CITES)"
+                        maxLength={60}
+                      />
+                      <p className="text-[11px] text-muted-foreground">
+                        Laissez vide pour utiliser le titre propre défini dans chaque onglet de domaine.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3. Aperçu en direct */}
+                <div className="space-y-2">
+                  <Label className="text-xs font-semibold text-muted-foreground">
+                    Aperçu en direct (En-tête institutionnel et pied d&apos;accueil mobile)
+                  </Label>
+                  <div className="rounded-xl border overflow-hidden max-w-md bg-white shadow-xs">
+                    <div className="bg-green-900 text-white px-3.5 py-2.5 flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <img
+                          src={currentBranding.headerFlagUrl}
+                          alt=""
+                          className="w-7 h-[19px] object-cover rounded-[2px] shrink-0"
+                        />
+                        <div className="leading-tight min-w-0">
+                          <div className="text-[10px] font-semibold uppercase truncate">
+                            {currentBranding.republicTitle}
+                          </div>
+                          <div className="text-[8px] text-green-200 uppercase truncate">
+                            {currentBranding.institutionSubtitle}
+                          </div>
+                          <div className="text-[9px] text-green-300 uppercase truncate">
+                            {currentBranding.chasseHeaderSubtitle}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="text-[10px] px-2 py-1 rounded-md bg-white/15 border border-white/25 whitespace-nowrap shrink-0">
+                        Actualiser
+                      </span>
+                    </div>
+                    <div className="py-2 px-4 flex items-center justify-center gap-5 bg-slate-50 border-t">
+                      <img
+                        src={currentBranding.emblemLeftUrl}
+                        alt=""
+                        className="h-8 object-contain opacity-80"
+                      />
+                      <img
+                        src={currentBranding.emblemRightUrl || getAppLogo()}
+                        alt=""
+                        className="h-8 object-contain opacity-80"
+                      />
+                    </div>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="app-identity" className="mt-0 space-y-4">
+            <Card className="min-w-0 overflow-hidden">
+              <CardHeader className="p-4 sm:p-6 flex flex-row flex-wrap items-start justify-between gap-2">
+                <div>
+                  <CardTitle className="text-base sm:text-lg">Identité et Configuration de l&apos;application</CardTitle>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Gérez le nom de l&apos;application, le logo SCODI, le favicon navigateur (formats SVG, ICO et PNG pris en charge) et les informations associées. Cliquez sur « Appliquer » pour diffuser partout.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    updateBranding({
+                      appName: DEFAULT_APP_BRANDING.appName,
+                      appShortName: DEFAULT_APP_BRANDING.appShortName,
+                      appSubtitle: DEFAULT_APP_BRANDING.appSubtitle,
+                      appLogoUrl: DEFAULT_APP_BRANDING.appLogoUrl,
+                      appCopyright: DEFAULT_APP_BRANDING.appCopyright,
+                      appContactInfo: DEFAULT_APP_BRANDING.appContactInfo,
+                      browserFaviconUrl: DEFAULT_APP_BRANDING.browserFaviconUrl,
+                      browserTitle: DEFAULT_APP_BRANDING.browserTitle,
+                    })
+                  }
+                  className="whitespace-nowrap shrink-0"
+                >
+                  <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
+                  Réinitialiser l&apos;identité
+                </Button>
+              </CardHeader>
+              <CardContent className="p-4 pt-0 sm:p-6 sm:pt-0 space-y-6">
+                {/* 1. Logo principal SCODI et Favicon navigateur */}
+                <div className="space-y-3">
+                  <h3 className="text-sm font-semibold text-foreground border-b pb-1.5">
+                    Logo principal et Favicon (SVG, ICO, PNG, WebP)
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                    <div className="rounded-xl border border-border bg-card p-3.5 flex items-start gap-3 min-w-0">
+                      <div className="h-16 w-16 rounded-lg border bg-slate-50 flex items-center justify-center overflow-hidden shrink-0 p-1.5">
+                        <img
+                          src={currentBranding.appLogoUrl}
+                          alt={currentBranding.appName}
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      </div>
+                      <div className="flex-1 min-w-0 space-y-2">
+                        <div>
+                          <div className="text-xs font-semibold text-foreground">Logo principal de l&apos;application</div>
+                          <p className="text-[11px] text-muted-foreground leading-snug mt-0.5">
+                            Affiché sur les écrans d&apos;accueil, le chargement et le portail. Formats acceptés : .svg, .ico, .png, .webp, .jpg.
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-input bg-background hover:bg-muted text-xs font-medium cursor-pointer whitespace-nowrap">
+                            <Upload className="h-3.5 w-3.5" />
+                            <span>Changer</span>
+                            <input
+                              type="file"
+                              accept={ACCEPT_LOGO_FORMATS}
+                              className="hidden"
+                              onChange={(e) => {
+                                void onUploadBrandingImage(e.target.files?.[0], "appLogoUrl", 512);
+                                e.target.value = "";
+                              }}
+                            />
+                          </label>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground whitespace-nowrap"
+                            onClick={() => updateBranding({ appLogoUrl: DEFAULT_APP_BRANDING.appLogoUrl })}
+                          >
+                            <RotateCcw className="h-3 w-3 mr-1" />
+                            Défaut
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-border bg-card p-3.5 flex items-start gap-3 min-w-0">
+                      <div className="h-16 w-16 rounded-lg border bg-slate-50 flex items-center justify-center overflow-hidden shrink-0 p-2">
+                        <img
+                          src={currentBranding.browserFaviconUrl}
+                          alt="Favicon"
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      </div>
+                      <div className="flex-1 min-w-0 space-y-2">
+                        <div>
+                          <div className="text-xs font-semibold text-foreground">Favicon d&apos;onglet navigateur</div>
+                          <p className="text-[11px] text-muted-foreground leading-snug mt-0.5">
+                            Icône de l&apos;onglet navigateur Web. Formats natifs recommandés : .svg, .ico ou .png.
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-input bg-background hover:bg-muted text-xs font-medium cursor-pointer whitespace-nowrap">
+                            <Upload className="h-3.5 w-3.5" />
+                            <span>Changer</span>
+                            <input
+                              type="file"
+                              accept={ACCEPT_FAVICON_FORMATS}
+                              className="hidden"
+                              onChange={(e) => {
+                                void onUploadBrandingImage(e.target.files?.[0], "browserFaviconUrl", 192);
+                                e.target.value = "";
+                              }}
+                            />
+                          </label>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground whitespace-nowrap"
+                            onClick={() => updateBranding({ browserFaviconUrl: DEFAULT_APP_BRANDING.browserFaviconUrl })}
+                          >
+                            <RotateCcw className="h-3 w-3 mr-1" />
+                            Défaut
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 2. Nom, slogan, titre navigateur et informations associées */}
+                <div className="space-y-3">
+                  <h3 className="text-sm font-semibold text-foreground border-b pb-1.5">
+                    Nom de l&apos;application et informations associées
+                  </h3>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="identity-app-name" className="text-xs font-medium">
+                        Nom de l&apos;application
+                      </Label>
+                      <Input
+                        id="identity-app-name"
+                        value={currentBranding.appName}
+                        onChange={(e) => updateBranding({ appName: e.target.value })}
+                        placeholder={DEFAULT_APP_BRANDING.appName}
+                        maxLength={60}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="identity-app-short-name" className="text-xs font-medium">
+                        Nom court / Mobile (APK)
+                      </Label>
+                      <Input
+                        id="identity-app-short-name"
+                        value={currentBranding.appShortName}
+                        onChange={(e) => updateBranding({ appShortName: e.target.value })}
+                        placeholder={DEFAULT_APP_BRANDING.appShortName}
+                        maxLength={60}
+                      />
+                    </div>
+                    <div className="space-y-1.5 md:col-span-2">
+                      <Label htmlFor="identity-app-subtitle" className="text-xs font-medium">
+                        Slogan / Sous-titre de l&apos;application
+                      </Label>
+                      <Input
+                        id="identity-app-subtitle"
+                        value={currentBranding.appSubtitle}
+                        onChange={(e) => updateBranding({ appSubtitle: e.target.value })}
+                        placeholder={DEFAULT_APP_BRANDING.appSubtitle}
+                        maxLength={140}
+                      />
+                    </div>
+                    <div className="space-y-1.5 md:col-span-2">
+                      <Label htmlFor="identity-browser-title" className="text-xs font-medium">
+                        Titre de l&apos;onglet navigateur / fenêtre Desktop
+                      </Label>
+                      <Input
+                        id="identity-browser-title"
+                        value={currentBranding.browserTitle}
+                        onChange={(e) => updateBranding({ browserTitle: e.target.value })}
+                        placeholder={DEFAULT_APP_BRANDING.browserTitle}
+                        maxLength={140}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="identity-copyright" className="text-xs font-medium">
+                        Mention de pied de page / Copyright
+                      </Label>
+                      <Input
+                        id="identity-copyright"
+                        value={currentBranding.appCopyright}
+                        onChange={(e) => updateBranding({ appCopyright: e.target.value })}
+                        placeholder={DEFAULT_APP_BRANDING.appCopyright}
+                        maxLength={180}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="identity-contact" className="text-xs font-medium">
+                        Contact / Support associé (facultatif)
+                      </Label>
+                      <Input
+                        id="identity-contact"
+                        value={currentBranding.appContactInfo}
+                        onChange={(e) => updateBranding({ appContactInfo: e.target.value })}
+                        placeholder="Ex. support@syscodi.org"
+                        maxLength={140}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3. Aperçu en direct */}
+                <div className="space-y-2">
+                  <Label className="text-xs font-semibold text-muted-foreground">
+                    Aperçu en direct (Onglet navigateur et carte d&apos;identité applicative)
+                  </Label>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 max-w-3xl">
+                    <div className="rounded-xl border bg-slate-100 p-3 flex flex-col justify-center gap-2 min-w-0">
+                      <div className="text-[11px] font-medium text-muted-foreground">Onglet navigateur</div>
+                      <div className="inline-flex items-center gap-2 rounded-t-lg rounded-b-md border bg-white px-3 py-1.5 shadow-2xs max-w-full min-w-0">
+                        <img
+                          src={currentBranding.browserFaviconUrl}
+                          alt=""
+                          className="h-4 w-4 object-contain shrink-0"
+                        />
+                        <span className="text-xs font-medium text-slate-800 truncate">
+                          {currentBranding.browserTitle}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border bg-white p-3.5 flex items-center gap-3 shadow-2xs min-w-0">
+                      <div className="h-12 w-12 rounded-xl border bg-slate-50 flex items-center justify-center p-1.5 shrink-0">
+                        <img
+                          src={currentBranding.appLogoUrl}
+                          alt=""
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-sm font-bold text-slate-900 truncate">{currentBranding.appName}</div>
+                        <div className="text-[11px] text-slate-600 truncate">{currentBranding.appSubtitle}</div>
+                        <div className="text-[10px] text-slate-400 truncate mt-0.5">
+                          {currentBranding.appContactInfo || currentBranding.appCopyright}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          {isDomainTab && (
             <TabsContent value={activeTab} className="mt-0">
               <Card className="min-w-0 overflow-hidden">
                 <CardHeader className="p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <CardTitle>Configuration: {activeTab}</CardTitle>
-                  <Button variant="ghost" size="sm" onClick={() => resetDomainDraft(activeTab)} className="text-red-600 hover:text-red-700 hover:bg-red-50">
+                  <div>
+                    <CardTitle>Configuration : {activeTab}</CardTitle>
+                    <p className="text-xs text-muted-foreground mt-1">
+                      Personnalisez le logo, les textes d&apos;en-tête et les couleurs propres au domaine {activeTab}. Les champs laissés vides héritent automatiquement de « En-têtes et Logos ».
+                    </p>
+                  </div>
+                  <Button variant="ghost" size="sm" onClick={() => resetDomainDraft(activeTab)} className="text-red-600 hover:text-red-700 hover:bg-red-50 whitespace-nowrap shrink-0">
                     Réinitialiser ce domaine
                   </Button>
                 </CardHeader>
                 <CardContent className="space-y-8">
+                  {/* --- SECTION: LOGO, EN-TETE ET TEXTES SPECIFIQUES AU DOMAINE --- */}
+                  <div className="space-y-4">
+                    <h3 className="text-lg font-semibold border-b pb-2 text-primary">
+                      Logo, En-tête et Textes spécifiques au domaine
+                    </h3>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                      {/* Logo spécifique du domaine */}
+                      <div className="rounded-xl border border-border bg-card p-3.5 flex items-start gap-3 min-w-0">
+                        <div className="h-14 w-14 rounded-lg border bg-slate-50 flex items-center justify-center overflow-hidden shrink-0 p-1.5">
+                          {(domainTheme.logoUrl || domainDefaultMeta?.logoUrl) ? (
+                            <img
+                              src={domainTheme.logoUrl || domainDefaultMeta?.logoUrl}
+                              alt={`Logo ${activeTab}`}
+                              className="max-h-full max-w-full object-contain"
+                            />
+                          ) : (
+                            <span className="text-[10px] text-muted-foreground font-medium">Auto</span>
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0 space-y-2">
+                          <div>
+                            <div className="text-xs font-semibold text-foreground">Logo spécifique du domaine</div>
+                            <p className="text-[11px] text-muted-foreground leading-snug mt-0.5">
+                              Formats .svg, .ico, .png, .webp, .jpg (affiché sur le portail, la connexion et l&apos;en-tête du domaine).
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-input bg-background hover:bg-muted text-xs font-medium cursor-pointer whitespace-nowrap">
+                              <Upload className="h-3.5 w-3.5" />
+                              <span>Changer</span>
+                              <input
+                                type="file"
+                                accept={ACCEPT_LOGO_FORMATS}
+                                className="hidden"
+                                onChange={(e) => {
+                                  void onUploadDomainLogo(e.target.files?.[0] || null);
+                                  e.target.value = "";
+                                }}
+                              />
+                            </label>
+                            {domainTheme.logoUrl ? (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground whitespace-nowrap"
+                                onClick={() => updateDomain({ logoUrl: "" })}
+                              >
+                                <RotateCcw className="h-3 w-3 mr-1" />
+                                Défaut
+                              </Button>
+                            ) : null}
+                          </div>
+                          <Input
+                            value={domainTheme.logoUrl || ""}
+                            onChange={(e) => updateDomain({ logoUrl: e.target.value })}
+                            placeholder={domainDefaultMeta?.logoUrl || "URL ou téléversement ci-dessus"}
+                            className="h-8 text-xs"
+                          />
+                        </div>
+                      </div>
+
+                      {/* Drapeau / Emblème d'en-tête spécifique au domaine */}
+                      <div className="rounded-xl border border-border bg-card p-3.5 flex items-start gap-3 min-w-0">
+                        <div className="h-14 w-14 rounded-lg border bg-slate-50 flex items-center justify-center overflow-hidden shrink-0 p-1.5">
+                          <img
+                            src={domainTheme.headerFlagUrl || currentBranding.headerFlagUrl}
+                            alt={`Emblème ${activeTab}`}
+                            className="max-h-full max-w-full object-contain"
+                          />
+                        </div>
+                        <div className="flex-1 min-w-0 space-y-2">
+                          <div>
+                            <div className="text-xs font-semibold text-foreground">
+                              Drapeau / Emblème d&apos;en-tête (optionnel)
+                            </div>
+                            <p className="text-[11px] text-muted-foreground leading-snug mt-0.5">
+                              Surcharge l&apos;emblème d&apos;en-tête uniquement pour {activeTab}. Laissez par défaut pour hériter du drapeau global.
+                            </p>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <label className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-input bg-background hover:bg-muted text-xs font-medium cursor-pointer whitespace-nowrap">
+                              <Upload className="h-3.5 w-3.5" />
+                              <span>Changer</span>
+                              <input
+                                type="file"
+                                accept={ACCEPT_LOGO_FORMATS}
+                                className="hidden"
+                                onChange={(e) => {
+                                  void onUploadDomainFlag(e.target.files?.[0] || null);
+                                  e.target.value = "";
+                                }}
+                              />
+                            </label>
+                            {domainTheme.headerFlagUrl ? (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground whitespace-nowrap"
+                                onClick={() => updateDomain({ headerFlagUrl: "" })}
+                              >
+                                <RotateCcw className="h-3 w-3 mr-1" />
+                                Hériter du global
+                              </Button>
+                            ) : (
+                              <span className="text-[11px] text-muted-foreground italic">Hérité du global</span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid gap-4 md:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-medium">Nom court d&apos;en-tête (Web / Desktop)</Label>
+                        <Input
+                          value={domainTheme.headerBrandTitle || ""}
+                          onChange={(e) => updateDomain({ headerBrandTitle: e.target.value })}
+                          placeholder={domainDefaultMeta?.brandTitle || activeTab}
+                          maxLength={60}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-medium">Sous-titre d&apos;activité (Mobile / APK / En-tête)</Label>
+                        <Input
+                          value={domainTheme.headerSubtitle || ""}
+                          onChange={(e) => updateDomain({ headerSubtitle: e.target.value })}
+                          placeholder={domainDefaultMeta?.headerSubtitle || `Espace ${activeTab}`}
+                          maxLength={100}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-medium">Ligne 1 officielle spécifique (optionnel)</Label>
+                        <Input
+                          value={domainTheme.headerRepublicTitle || ""}
+                          onChange={(e) => updateDomain({ headerRepublicTitle: e.target.value })}
+                          placeholder={`Hérité : ${currentBranding.republicTitle}`}
+                          maxLength={80}
+                        />
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-medium">Ligne 2 institutionnelle spécifique (optionnel)</Label>
+                        <Input
+                          value={domainTheme.headerInstitutionSubtitle || ""}
+                          onChange={(e) => updateDomain({ headerInstitutionSubtitle: e.target.value })}
+                          placeholder={`Hérité : ${currentBranding.institutionSubtitle}`}
+                          maxLength={100}
+                        />
+                      </div>
+                      <div className="space-y-1.5 md:col-span-2">
+                        <Label className="text-xs font-medium">Texte descriptif du domaine sur le portail (optionnel)</Label>
+                        <Input
+                          value={domainTheme.headerDescription || ""}
+                          onChange={(e) => updateDomain({ headerDescription: e.target.value })}
+                          placeholder="Laissez vide pour conserver la description standard du domaine."
+                          maxLength={180}
+                        />
+                      </div>
+                    </div>
+
+                    {resolvedActiveDomainBranding && (
+                      <div className="space-y-1.5">
+                        <Label className="text-xs font-semibold text-muted-foreground">
+                          Aperçu en direct de l&apos;en-tête pour {activeTab}
+                        </Label>
+                        <div className="rounded-xl border overflow-hidden max-w-lg bg-white shadow-xs">
+                          <div
+                            className="text-white px-3.5 py-2.5 flex items-center justify-between gap-2"
+                            style={{
+                              background: domainTheme.headerBg
+                                ? domainTheme.headerBg
+                                : domainTheme.from && domainTheme.to
+                                  ? `linear-gradient(135deg, ${domainTheme.from}, ${domainTheme.to})`
+                                  : "#065f46",
+                            }}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <img
+                                src={resolvedActiveDomainBranding.headerFlagUrl}
+                                alt=""
+                                className="w-7 h-[19px] object-cover rounded-[2px] shrink-0"
+                              />
+                              {resolvedActiveDomainBranding.logoUrl ? (
+                                <img
+                                  src={resolvedActiveDomainBranding.logoUrl}
+                                  alt=""
+                                  className="h-6 w-6 rounded bg-white/90 p-0.5 object-contain shrink-0"
+                                />
+                              ) : null}
+                              <div className="leading-tight min-w-0">
+                                <div className="text-[10px] font-semibold uppercase truncate">
+                                  {resolvedActiveDomainBranding.republicTitle}
+                                </div>
+                                <div className="text-[9px] text-white/85 truncate">
+                                  {resolvedActiveDomainBranding.brandTitle} - {resolvedActiveDomainBranding.headerSubtitle}
+                                </div>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
                   {/* --- SECTION: THEME RAPIDE --- */}
                   <div className="space-y-4">
                     <h3 className="text-lg font-semibold border-b pb-2 text-primary">Thème Rapide</h3>
@@ -793,8 +1631,8 @@ export default function ThemePage() {
                   onChange={(next) => updateDomain({ to: next })}
                 />
               </div>
-              <div className="space-y-2">
-                <Label>Icône</Label>
+              <div className="space-y-2 md:col-span-2">
+                <Label>Icône de secours (si aucun logo personnalisé)</Label>
                 <select
                   className="h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-sm"
                   value={domainTheme.icon || ''}
@@ -807,10 +1645,6 @@ export default function ThemePage() {
                     </option>
                   ))}
                 </select>
-              </div>
-              <div className="space-y-2">
-                <Label>Logo (URL)</Label>
-                <Input value={domainTheme.logoUrl || ""} onChange={(e) => updateDomain({ logoUrl: e.target.value })} placeholder="/logo.png" />
               </div>
 
               <div className="space-y-2 md:col-span-2 mt-4">
@@ -891,29 +1725,9 @@ export default function ThemePage() {
                 </div>
               </div>
 
-              <div className="grid gap-4 md:grid-cols-2 md:col-span-2 mt-4">
-                <div className="space-y-2">
-                  <div className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-4">Médias et Fond (Logo)</div>
-                  <Label>Téléverser un logo / icône</Label>
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-md file:border file:border-input file:bg-background file:px-3 file:py-2 file:text-sm"
-                  onChange={(e) => onUploadDomainLogo(e.target.files?.[0] || null)}
-                />
-                {domainTheme.logoUrl ? (
-                  <div className="mt-2 flex items-center gap-3">
-                    <img src={domainTheme.logoUrl} alt="preview" className="h-10 w-10 rounded bg-white object-contain" />
-                    <Button type="button" variant="outline" onClick={() => updateDomain({ logoUrl: '' })}>
-                      Enlever le logo
-                    </Button>
-                  </div>
-                ) : null}
-              </div>
-
-              <div className="space-y-2">
-                <div className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-4">Image de fond</div>
-                <Label>Image de fond personnalisée (Remplace les couleurs)</Label>
+              <div className="space-y-2 md:col-span-2 mt-4">
+                <div className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-2">Image de fond</div>
+                <Label>Image de fond personnalisée (Remplace les couleurs de la carte)</Label>
                 <input
                   type="file"
                   accept="image/*"
@@ -924,7 +1738,7 @@ export default function ThemePage() {
                   <div className="mt-2 flex items-center gap-3">
                     <img src={domainTheme.bgImage} alt="preview bg" className="h-20 w-32 rounded bg-white object-cover shadow-sm" />
                     <Button type="button" variant="outline" onClick={() => updateDomain({ bgImage: '' })}>
-                      Enlever l'image de fond
+                      Enlever l&apos;image de fond
                     </Button>
                   </div>
                 ) : null}
@@ -968,7 +1782,7 @@ export default function ThemePage() {
                       <img src={domainTheme.loginBgImage || (activeTab === 'CHASSE' ? '/login_bg_chasse.webp' : '')} alt="preview login bg" className="h-20 w-32 rounded bg-white object-cover shadow-sm" />
                       {domainTheme.loginBgImage ? (
                         <Button type="button" variant="outline" onClick={() => updateDomain({ loginBgImage: '' })}>
-                          Enlever l'image de fond
+                          Enlever l&apos;image de fond
                         </Button>
                       ) : (
                         <span className="text-xs text-muted-foreground italic">Image par défaut du domaine</span>
@@ -977,10 +1791,9 @@ export default function ThemePage() {
                   ) : null}
                 </div>
               </div>
-            </div>
 
             <div className="text-sm text-muted-foreground mt-6">
-              Les changements s'appliquent automatiquement sur la page d'accueil.
+              Les changements s&apos;appliquent automatiquement sur le portail et dans l&apos;espace du domaine {activeTab}.
             </div>
               </CardContent>
             </Card>

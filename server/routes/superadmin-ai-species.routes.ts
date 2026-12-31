@@ -6,6 +6,7 @@ import { pg } from '../db.js';
 import {
   analyzePhotoBufferWithAi,
   deleteAiTaxonomyEntry,
+  deletePrelevementCorrectionLog,
   discoverAvailableAiModels,
   ensureAiSpeciesTables,
   getAiSpeciesConfigPublic,
@@ -261,6 +262,23 @@ router.get('/correction-logs/:id/photo/:side', async (req: Request, res: Respons
   } catch (err: any) {
     console.error('[GET /superadmin/ai-species/correction-logs/:id/photo/:side]', err);
     return res.status(500).json({ message: 'Impossible de charger cette photo.' });
+  }
+});
+
+router.delete('/correction-logs/:id', async (req: Request, res: Response) => {
+  try {
+    const logId = Number(req.params.id);
+    if (!Number.isInteger(logId) || logId <= 0) {
+      return res.status(400).json({ message: 'Identifiant de journal invalide.' });
+    }
+    const deleted = await deletePrelevementCorrectionLog(logId);
+    if (!deleted) {
+      return res.status(404).json({ message: 'Entrée du journal introuvable.' });
+    }
+    return res.json({ success: true, id: logId, message: 'Entrée supprimée du journal des corrections.' });
+  } catch (err: any) {
+    console.error('[DELETE /superadmin/ai-species/correction-logs/:id]', err);
+    return res.status(500).json({ message: 'Impossible de supprimer cette entrée du journal.' });
   }
 });
 

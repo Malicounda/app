@@ -37,6 +37,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
+import { useAuth } from "@/contexts/AuthContext";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import AuthenticatedImage from "@/components/hunters/AuthenticatedImage";
 import { compressImageFileToWebp } from "@/lib/imageCompression";
@@ -205,7 +206,11 @@ export default function HuntersPrelevementsModal({
   onOpenChange,
 }: HuntersPrelevementsModalProps) {
   const { toast } = useToast();
+  const { user } = useAuth();
   const queryClient = useQueryClient();
+  const canDeleteCorrectionLog =
+    Boolean((user as any)?.isSuperAdmin) ||
+    ["admin", "super-admin", "superadmin"].includes(String(user?.role || "").toLowerCase());
 
   const [searchTerm, setSearchTerm] = useState("");
   const [declaredByFilter, setDeclaredByFilter] = useState<"all" | "hunter" | "guide">("all");
@@ -242,6 +247,7 @@ export default function HuntersPrelevementsModal({
   const [journalOpen, setJournalOpen] = useState(false);
   const [journalSearch, setJournalSearch] = useState("");
   const [previewCorrectionLog, setPreviewCorrectionLog] = useState<any | null>(null);
+  const [deletingCorrectionLog, setDeletingCorrectionLog] = useState<any | null>(null);
   const [locationDetailItem, setLocationDetailItem] = useState<PrelevementRecord | null>(null);
   const [verifyingKey, setVerifyingKey] = useState<string | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -554,6 +560,36 @@ export default function HuntersPrelevementsModal({
       });
     },
     enabled: open && journalOpen,
+    staleTime: 0,
+    refetchOnMount: "always",
+  });
+
+  const deleteCorrectionLogMutation = useMutation({
+    mutationFn: async (logId: number) =>
+      apiRequest({
+        url: `/api/hunting-activities/admin/prelevements/correction-logs/${logId}`,
+        method: "DELETE",
+      }),
+    onSuccess: (_data, deletedId) => {
+      if (previewCorrectionLog?.id === deletedId) {
+        setPreviewCorrectionLog(null);
+      }
+      setDeletingCorrectionLog(null);
+      queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements/correction-logs"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/superadmin/ai-species/correction-logs"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/superadmin/ai-species/stats"] });
+      toast({
+        title: "Entrée supprimée",
+        description: "La correction a été supprimée définitivement du journal partout dans le système.",
+      });
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Suppression impossible",
+        description: err?.message || "Impossible de supprimer cette entrée du journal.",
+        variant: "destructive",
+      });
+    },
   });
 
   const handleRunAiVerify = async (item: PrelevementRecord) => {
@@ -635,7 +671,12 @@ export default function HuntersPrelevementsModal({
           : prev
       );
       setFailedThumbKeys({});
-      await queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements"] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements"] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements/correction-logs"] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/superadmin/ai-species/correction-logs"] }),
+        queryClient.invalidateQueries({ queryKey: ["/api/superadmin/ai-species/stats"] }),
+      ]);
     } catch (err: any) {
       toast({
         title: "Erreur d'enregistrement",
@@ -805,6 +846,8 @@ export default function HuntersPrelevementsModal({
       setFailedThumbKeys({});
       queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements"] });
       queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements/correction-logs"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/superadmin/ai-species/correction-logs"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/superadmin/ai-species/stats"] });
       queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
       if (hId) {
@@ -930,6 +973,8 @@ export default function HuntersPrelevementsModal({
       setDeletingItem(null);
       queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements"] });
       queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements/correction-logs"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/superadmin/ai-species/correction-logs"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/superadmin/ai-species/stats"] });
       queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities"] });
       queryClient.invalidateQueries({ queryKey: ["/api/taxes"] });
       queryClient.invalidateQueries({ queryKey: ["/api/taxes/by-permit"] });
@@ -2677,7 +2722,9 @@ export default function HuntersPrelevementsModal({
               <span>Journal explicite des corrections de prélèvements</span>
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Historique complet : espèce déclarée initialement par le chasseur/guide, proposition IA avec certitude et correction retenue par l&apos;agent.
+              {canDeleteCorrectionLog
+                ? "Historique complet : espèce déclarée initialement par le chasseur/guide, proposition IA avec certitude et correction retenue."
+                : "Historique de vos propres modifications : seules les corrections que vous avez effectuées sont affichées ici."}
             </DialogDescription>
           </DialogHeader>
 
@@ -2701,7 +2748,7 @@ export default function HuntersPrelevementsModal({
                   <th className="text-left px-2.5 py-2 font-semibold">Proposition IA</th>
                   <th className="text-left px-2.5 py-2 font-semibold">Correction retenue</th>
                   <th className="text-left px-2.5 py-2 font-semibold">Agent</th>
-                  <th className="text-right px-2.5 py-2 font-semibold">Aperçu</th>
+                  <th className="text-right px-2.5 py-2 font-semibold">Détails</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200">
@@ -2776,17 +2823,41 @@ export default function HuntersPrelevementsModal({
                         <div className="text-[10.5px] text-slate-500">{log.correctedByRole || "-"}</div>
                       </td>
                       <td className="px-2.5 py-2 text-right">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="icon"
-                          onClick={() => setPreviewCorrectionLog(log)}
-                          className="h-7 w-7 border-emerald-200 text-emerald-700 hover:bg-emerald-50"
-                          title="Prévisualiser Avant / Après"
-                          aria-label="Prévisualiser Avant / Après"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                        </Button>
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7 text-slate-600 hover:text-slate-900"
+                              title="Détails et actions"
+                              aria-label="Détails et actions"
+                            >
+                              <MoreVertical className="h-4 w-4" />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end" className="w-40">
+                            <DropdownMenuItem
+                              onClick={() => setPreviewCorrectionLog(log)}
+                              className="text-xs cursor-pointer gap-2"
+                            >
+                              <Eye className="h-3.5 w-3.5 text-emerald-700" />
+                              <span>Voir</span>
+                            </DropdownMenuItem>
+                            {canDeleteCorrectionLog && (
+                              <>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  onClick={() => setDeletingCorrectionLog(log)}
+                                  className="text-xs cursor-pointer gap-2 text-red-600 focus:text-red-700 focus:bg-red-50"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                  <span>Supprimer</span>
+                                </DropdownMenuItem>
+                              </>
+                            )}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
                       </td>
                     </tr>
                   ))
@@ -3089,6 +3160,42 @@ export default function HuntersPrelevementsModal({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Confirmation SCODI de suppression d'une entrée du journal des corrections (Admin / SuperAdmin uniquement) */}
+      <AlertDialog
+        open={Boolean(deletingCorrectionLog)}
+        onOpenChange={(o) => !o && setDeletingCorrectionLog(null)}
+      >
+        <AlertDialogContent className="w-[calc(100%-2rem)] max-w-md rounded-2xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Supprimer cette entrée du journal ?</AlertDialogTitle>
+            <AlertDialogDescription>
+              La correction de{" "}
+              <span className="font-semibold text-slate-900">
+                {deletingCorrectionLog?.originalSpeciesName || "Inconnue"}
+              </span>{" "}
+              vers{" "}
+              <span className="font-semibold text-slate-900">
+                {deletingCorrectionLog?.correctedSpeciesName || "-"}
+              </span>{" "}
+              ({deletingCorrectionLog?.hunterName || "-"}) sera supprimée définitivement partout dans le système.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="whitespace-nowrap">Annuler</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() =>
+                deletingCorrectionLog?.id &&
+                deleteCorrectionLogMutation.mutate(Number(deletingCorrectionLog.id))
+              }
+              disabled={deleteCorrectionLogMutation.isPending}
+              className="bg-red-600 hover:bg-red-700 text-white whitespace-nowrap"
+            >
+              {deleteCorrectionLogMutation.isPending ? "Suppression..." : "Supprimer"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Confirmation SCODI de suppression définitive */}
       <AlertDialog open={Boolean(deletingItem)} onOpenChange={(o) => !o && setDeletingItem(null)}>

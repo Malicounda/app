@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
+import { useAppBranding } from '@/lib/domainIcons';
 
 interface SplashScreenProps {
   onLoadingComplete: () => void;
 }
 
 const SplashScreen: React.FC<SplashScreenProps> = ({ onLoadingComplete }) => {
+  const branding = useAppBranding();
   const [progress, setProgress] = useState(0);
   const [statusIndex, setStatusIndex] = useState(0);
 
@@ -67,14 +69,14 @@ const SplashScreen: React.FC<SplashScreenProps> = ({ onLoadingComplete }) => {
       <div className="splash-container">
         <div className="splash-logo-container">
           <div className="splash-logo">
-            <img src="/assets/logoprojets/Sans fond_Scodi/android-chrome-512x512.png" alt="Logo" className="w-full h-full object-contain p-4" />
+            <img src={branding.appLogoUrl} alt={branding.appName} className="w-full h-full object-contain p-4" />
           </div>
           <div className="splash-logo-ring"></div>
         </div>
 
-        <h1 className="splash-title">ScoDi</h1>
+        <h1 className="splash-title">{branding.appName}</h1>
         <p className="splash-subtitle">
-          Système de Contrôle et de Digitalisation
+          {branding.appSubtitle}
         </p>
 
         <div className="splash-loading-container">

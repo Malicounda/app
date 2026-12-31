@@ -74,6 +74,54 @@ html, body, #root {
   overflow: hidden; /* Pas de scroll local */
 }
 
+/* Superposition absolue du bandeau de chargement initial : 0 px de flux,
+   ne décale jamais la carte ni les contrôles bas-droite (SCoDi_00491/, échelle, attribution). */
+.map-initial-loader-overlay {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 950;
+  pointer-events: none;
+  max-width: calc(100% - 24px);
+}
+
+.map-initial-loader {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 210px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(203, 213, 225, 0.9);
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.14);
+  backdrop-filter: blur(6px);
+}
+
+.map-progress {
+  width: 100%;
+  height: 5px;
+  border-radius: 9999px;
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.map-progress-bar {
+  height: 100%;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, #059669, #10b981);
+  transition: width 180ms ease;
+}
+
+.map-progress-text {
+  font-size: 11px;
+  font-weight: 600;
+  color: #0f172a;
+  text-align: center;
+  white-space: nowrap;
+}
+
 /* Header des contrôles */
 .map-controls-header {
   position: absolute;

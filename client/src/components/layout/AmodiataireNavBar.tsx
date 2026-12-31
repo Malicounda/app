@@ -1,6 +1,7 @@
 import AccountMenuDropdown from "@/components/layout/AccountMenuDropdown";
 import { useAuth } from "@/contexts/AuthContext";
 import { useNavMenuPolicy } from "@/hooks/useNavMenuPolicy";
+import { useDomainBranding } from "@/lib/domainIcons";
 import { useToast } from "@/hooks/use-toast";
 import { useUnreadMessagesCount } from "@/lib/hooks/useUnreadMessages";
 import { useUnreadNotificationsCount } from "@/lib/hooks/useUnreadNotifications";
@@ -27,6 +28,7 @@ export default function AmodiataireNavBar({ smsChatOpen = false }: AmodiataireNa
   const [location, setLocation] = useLocation();
   const { user, logout } = useAuth();
   const { isPathVisible, isPathLocked } = useNavMenuPolicy();
+  const branding = useDomainBranding("CHASSE");
   const queryClient = useQueryClient();
   const { toast } = useToast();
   const [refreshing, setRefreshing] = useState(false);
@@ -117,8 +119,8 @@ export default function AmodiataireNavBar({ smsChatOpen = false }: AmodiataireNa
         {/* Gauche : Drapeau du Sénégal + Identité Espace Amodiataire */}
         <div className="flex items-center gap-2.5 shrink-0">
           <img
-            src="/assets/Flag_of_Senegal.svg"
-            alt="Drapeau du Sénégal"
+            src={branding.headerFlagUrl}
+            alt={branding.republicTitle}
             width={28}
             height={19}
             className="w-7 h-[19px] object-cover rounded-[2px] shadow-xs shrink-0"

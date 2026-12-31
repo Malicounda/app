@@ -17,6 +17,7 @@ import {
   Loader2,
   MapPin,
   MoreHorizontal,
+  MoreVertical,
   Pencil,
   Plus,
   RefreshCw,
@@ -42,6 +43,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -349,6 +357,8 @@ export default function AiSpeciesPage() {
   const [confidenceFilter, setConfidenceFilter] = useState<string>('all');
   const [regionFilter, setRegionFilter] = useState<string>('all');
   const [previewLog, setPreviewLog] = useState<CorrectionLogItem | null>(null);
+  const [deletingLog, setDeletingLog] = useState<CorrectionLogItem | null>(null);
+  const [deletingLogPending, setDeletingLogPending] = useState(false);
   const [exportingPdf, setExportingPdf] = useState(false);
 
   const toggleFieldUnlock = (field: string) =>
@@ -364,6 +374,8 @@ export default function AiSpeciesPage() {
     queryKey: ['/api/superadmin/ai-species/stats'],
     queryFn: () =>
       apiRequest({ url: '/api/superadmin/ai-species/stats', method: 'GET' }),
+    staleTime: 0,
+    refetchOnMount: 'always',
   });
 
   const { data: logsRes, isLoading: logsLoading } = useQuery<{ items: CorrectionLogItem[] }>({
@@ -374,7 +386,41 @@ export default function AiSpeciesPage() {
         method: 'GET',
       }),
     enabled: activeTab === 'journal',
+    staleTime: 0,
+    refetchOnMount: 'always',
   });
+
+  const handleConfirmDeleteLog = async () => {
+    if (!deletingLog || deletingLogPending) return;
+    setDeletingLogPending(true);
+    try {
+      await apiRequest({
+        url: `/api/superadmin/ai-species/correction-logs/${deletingLog.id}`,
+        method: 'DELETE',
+      });
+      if (previewLog?.id === deletingLog.id) {
+        setPreviewLog(null);
+      }
+      setDeletingLog(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['/api/superadmin/ai-species/correction-logs'] }),
+        queryClient.invalidateQueries({ queryKey: ['/api/superadmin/ai-species/stats'] }),
+        queryClient.invalidateQueries({ queryKey: ['/api/hunting-activities/admin/prelevements/correction-logs'] }),
+      ]);
+      toast({
+        title: 'Entrée supprimée',
+        description: 'La ligne a été supprimée définitivement du journal partout dans le système.',
+      });
+    } catch (err: any) {
+      toast({
+        title: 'Suppression impossible',
+        description: err?.message || "Impossible de supprimer cette entrée du journal.",
+        variant: 'destructive',
+      });
+    } finally {
+      setDeletingLogPending(false);
+    }
+  };
 
   const cfg = configRes?.config;
   const stats = statsRes?.stats;
@@ -1955,7 +2001,7 @@ export default function AiSpeciesPage() {
                     <th className="text-left px-2.5 py-2 font-semibold">Proposition IA</th>
                     <th className="text-left px-2.5 py-2 font-semibold">Correction retenue</th>
                     <th className="text-left px-2.5 py-2 font-semibold">Corrigé par</th>
-                    <th className="text-right px-2.5 py-2 font-semibold">Avant / Après</th>
+                    <th className="text-right px-2.5 py-2 font-semibold">Détails</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2042,17 +2088,37 @@ export default function AiSpeciesPage() {
                             </div>
                           </td>
                           <td className="px-2.5 py-1.5 text-right">
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setPreviewLog(log)}
-                              className="h-7 px-2 text-[11px] gap-1 whitespace-nowrap"
-                              title="Voir l'aperçu photo Avant / Après"
-                            >
-                              <Eye className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
-                              <span>Voir</span>
-                            </Button>
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button
+                                  type="button"
+                                  size="icon"
+                                  variant="ghost"
+                                  className="h-7 w-7 text-muted-foreground hover:text-foreground"
+                                  title="Détails et actions"
+                                  aria-label="Détails et actions"
+                                >
+                                  <MoreVertical className="w-4 h-4" />
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end" className="w-40">
+                                <DropdownMenuItem
+                                  onClick={() => setPreviewLog(log)}
+                                  className="text-xs cursor-pointer gap-2"
+                                >
+                                  <Eye className="w-3.5 h-3.5 text-emerald-700" />
+                                  <span>Voir</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  onClick={() => setDeletingLog(log)}
+                                  className="text-xs cursor-pointer gap-2 text-red-600 focus:text-red-700 focus:bg-red-50"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>Supprimer</span>
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
                           </td>
                         </tr>
                       ))}
@@ -2745,6 +2811,36 @@ export default function AiSpeciesPage() {
               className="bg-red-600 hover:bg-red-700 text-white"
             >
               Supprimer
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Confirmation SCODI : Supprimer une entrée du journal des corrections */}
+      <AlertDialog open={Boolean(deletingLog)} onOpenChange={(o) => !o && setDeletingLog(null)}>
+        <AlertDialogContent className="w-[calc(100%-2rem)] max-w-md rounded-xl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Supprimer cette entrée du journal ?</AlertDialogTitle>
+            <AlertDialogDescription>
+              La correction de{' '}
+              <span className="font-semibold text-foreground">
+                {deletingLog?.originalSpeciesName || 'Inconnue'}
+              </span>{' '}
+              vers{' '}
+              <span className="font-semibold text-foreground">
+                {deletingLog?.correctedSpeciesName || '-'}
+              </span>{' '}
+              ({deletingLog?.hunterName || '-'}) sera supprimée définitivement partout (SuperAdmin, Administrateurs et Agents).
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deletingLogPending}>Annuler</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deletingLogPending}
+              onClick={() => void handleConfirmDeleteLog()}
+              className="bg-red-600 hover:bg-red-700 text-white"
+            >
+              {deletingLogPending ? 'Suppression...' : 'Supprimer'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
