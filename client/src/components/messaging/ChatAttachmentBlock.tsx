@@ -1,4 +1,4 @@
-import { guessAttachmentMime, isImageMime, repairAttachmentFileName } from '@/lib/attachmentMime';
+import { guessAttachmentMime, isAudioMime, isImageMime, repairAttachmentFileName } from '@/lib/attachmentMime';
 import {
   fetchAndCacheMessageAttachmentUrl,
   getCachedMessageAttachmentUrl,
@@ -10,7 +10,7 @@ import {
   consumeLongPressClick,
   createLongPressState,
 } from '@/lib/longPress';
-import { ArrowDown, Check, FileText, Image as ImageIcon, RotateCcw } from 'lucide-react';
+import { ArrowDown, Check, FileText, Image as ImageIcon, Mic, RotateCcw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 const formatFileSize = (bytes?: number | null) => {
@@ -116,6 +116,7 @@ export default function ChatAttachmentBlock({
   const displayName = repairAttachmentFileName(name);
   const resolvedMime = guessAttachmentMime(displayName, mime);
   const isImage = isImageMime(resolvedMime);
+  const isAudio = isAudioMime(resolvedMime, displayName);
   const sizeLabel = formatFileSize(size);
 
   // Vérification synchrone immédiate du cache mémoire (évite tout flash au re-rendu)
@@ -190,12 +191,14 @@ export default function ChatAttachmentBlock({
   const handlePrimaryClick = () => {
     if (downloading) return;
     if (cachedSrc) {
-      // Déjà en cache local : ouverture instantanée en plein écran
-      onOpen();
+      // Déjà en cache local : ouverture instantanée en plein écran (sauf audio déjà lisible inline)
+      if (!isAudio) {
+        onOpen();
+      }
       return;
     }
-    // Pas encore téléchargé : téléchargement à la demande style WhatsApp (image affichée dans la bulle, fichier ouvert)
-    void handleStartDownload(!isImage);
+    // Pas encore téléchargé : téléchargement à la demande style WhatsApp (image/audio affiché dans la bulle, fichier ouvert)
+    void handleStartDownload(!isImage && !isAudio);
   };
 
   const cardClass =
@@ -207,6 +210,91 @@ export default function ChatAttachmentBlock({
     stopPropagation: true,
     enableContextMenu: true,
   });
+
+  if (isAudio && url) {
+    return (
+      <div
+        {...longPressHandlers}
+        onClick={(e) => {
+          e.stopPropagation();
+          if (consumeLongPressClick(lpRef.current)) return;
+          if (!cachedSrc) {
+            void handleStartDownload(false);
+          }
+        }}
+        className={cardClass}
+      >
+        <div className="flex items-center gap-2 p-2 min-w-[215px] max-w-full">
+          <div
+            className={`h-8 w-8 rounded-full flex items-center justify-center shrink-0 ${
+              variant === 'sent'
+                ? 'bg-white/20 text-white'
+                : 'bg-emerald-100 text-emerald-800'
+            }`}
+          >
+            <Mic className="w-4 h-4" />
+          </div>
+
+          {cachedSrc ? (
+            <audio
+              controls
+              preload="metadata"
+              src={cachedSrc}
+              onClick={(e) => e.stopPropagation()}
+              className="h-8 w-44 sm:w-52 max-w-full"
+            />
+          ) : (
+            <div className="flex items-center justify-between gap-2 flex-1 min-w-0">
+              <div className="flex flex-col min-w-0">
+                <span
+                  className={`text-xs font-medium truncate ${
+                    variant === 'sent' ? 'text-white' : 'text-slate-800'
+                  }`}
+                >
+                  Note vocale
+                </span>
+                <span
+                  className={`text-[10px] truncate ${
+                    error
+                      ? variant === 'sent'
+                        ? 'text-red-200'
+                        : 'text-red-600'
+                      : variant === 'sent'
+                        ? 'text-green-200'
+                        : 'text-slate-500'
+                  }`}
+                >
+                  {error || (downloading ? 'Chargement...' : sizeLabel || 'Appuyez pour écouter')}
+                </span>
+              </div>
+
+              <div className="shrink-0">
+                {downloading || checkingCache ? (
+                  <WhatsAppProgressRing
+                    progress={downloadProgress}
+                    size={30}
+                    strokeWidth={2.5}
+                    light={variant === 'sent'}
+                  />
+                ) : (
+                  <span
+                    title="Télécharger la note vocale"
+                    className={`h-7 w-7 rounded-full flex items-center justify-center ${
+                      variant === 'sent'
+                        ? 'bg-black/25 text-white border border-white/25'
+                        : 'bg-white text-emerald-700 border border-slate-300 shadow-2xs'
+                    }`}
+                  >
+                    {error ? <RotateCcw className="w-3.5 h-3.5" /> : <ArrowDown className="w-3.5 h-3.5" />}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div

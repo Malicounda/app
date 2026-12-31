@@ -903,13 +903,25 @@ router.post('/', isAuthenticated, handleAttachmentUpload, async (req: Request, r
     if (await isUserFeatureBlocked((req as any).user, 'func-sms-send')) {
       return res.status(403).json({ message: "L'envoi de messages est désactivé ou verrouillé pour votre compte." });
     }
-    if ((req.file?.buffer?.length || req.body?.offlineAttachment) && (await isUserFeatureBlocked((req as any).user, 'func-sms-attachments'))) {
+    const uploadedMime = String(req.file?.mimetype || '').toLowerCase();
+    const uploadedName = String(req.file?.originalname || '').toLowerCase();
+    const isAudioUpload =
+      Boolean(req.file?.buffer?.length) &&
+      (uploadedMime.startsWith('audio/') || /\.(webm|ogg|opus|mp3|m4a|wav|aac)$/i.test(uploadedName));
+    if (isAudioUpload) {
+      if (await isUserFeatureBlocked((req as any).user, 'func-sms-audio')) {
+        return res.status(403).json({ message: "L'envoi de notes vocales est désactivé ou verrouillé pour votre compte." });
+      }
+    } else if ((req.file?.buffer?.length || req.body?.offlineAttachment) && (await isUserFeatureBlocked((req as any).user, 'func-sms-attachments'))) {
       return res.status(403).json({ message: "L'envoi de pièces jointes est désactivé ou verrouillé pour votre compte." });
     }
 
     const subject = req.body?.subject ?? undefined;
     const content = req.body?.content ?? req.body?.body ?? req.body?.message;
-    const normalizedContent = typeof content === 'string' ? content.trim() : '';
+    const rawNormalizedContent = typeof content === 'string' ? content.trim() : '';
+    const normalizedContent =
+      rawNormalizedContent ||
+      (isAudioUpload ? 'Note vocale' : req.file?.buffer?.length ? '[Pièce jointe]' : '');
     if (!normalizedContent) {
       return res.status(400).json({ message: 'Le contenu du message est requis.' });
     }

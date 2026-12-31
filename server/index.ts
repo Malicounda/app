@@ -109,8 +109,8 @@ app.use(
   })
 );
 
-// CSP progressive en mode Report-Only (observation sans blocage des tuiles SIG, Web, Desktop et APK Capacitor)
-const SCODI_CSP_REPORT_ONLY = [
+// CSP active en mode bloquant (Enforcing) après validation 0 faux positif (Web, Desktop, APK Capacitor, SIG, audio blob:)
+const SCODI_CSP_POLICY = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://fonts.googleapis.com",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
@@ -128,7 +128,7 @@ const SCODI_CSP_REPORT_ONLY = [
 ].join('; ');
 
 app.use((_req, res, next) => {
-  res.setHeader('Content-Security-Policy-Report-Only', SCODI_CSP_REPORT_ONLY);
+  res.setHeader('Content-Security-Policy', SCODI_CSP_POLICY);
   next();
 });
 

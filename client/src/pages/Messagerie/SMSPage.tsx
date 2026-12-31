@@ -13,7 +13,7 @@ import ChatAttachmentBlock from "@/components/messaging/ChatAttachmentBlock";
 import { AgentNotFoundAvatar, ContactAvatar } from "@/components/messaging/ContactAvatar";
 import MessageAttachmentViewer from "@/components/messaging/MessageAttachmentViewer";
 import CameraCaptureModal from "@/components/messaging/CameraCaptureModal";
-import { guessAttachmentMime, repairAttachmentFileName } from "@/lib/attachmentMime";
+import { guessAttachmentMime, isAudioMime, repairAttachmentFileName } from "@/lib/attachmentMime";
 import { buildMessageAttachmentUrl, downloadMessageAttachment } from "@/lib/messageAttachments";
 import {
   buildLongPressProps,
@@ -31,7 +31,7 @@ import { useInternalMessaging } from "@/hooks/useInternalMessaging";
 import { useNavMenuPolicy } from "@/hooks/useNavMenuPolicy";
 import { compressImageFileToWebp, isImageUploadFile } from "@/lib/imageCompression";
 import { getMessagingDomaineIdForHook } from "@/utils/messagingDomain";
-import { ArrowLeft, Download, Lock, Maximize2, MoreVertical, Pencil, Phone, Plus, Search, Send, Trash2, User, Users, X, Paperclip, Check, CheckCheck, Clock, Camera, Image as ImageIcon, Loader2 } from "lucide-react";
+import { ArrowLeft, Download, Lock, Maximize2, Mic, MoreVertical, Pencil, Phone, Plus, Search, Send, Trash2, User, Users, X, Paperclip, Check, CheckCheck, Clock, Camera, Image as ImageIcon, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "wouter";
 
@@ -95,6 +95,16 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
   const smsAttachmentsLocked = isFeatureLocked("func-sms-attachments");
   const smsCameraVisible = isFeatureVisible("func-sms-camera");
   const smsCameraLocked = isFeatureLocked("func-sms-camera");
+  const smsAudioVisible = isFeatureVisible("func-sms-audio");
+  const smsAudioLocked = isFeatureLocked("func-sms-audio");
+  const [isRecordingVoice, setIsRecordingVoice] = useState(false);
+  const [voiceSeconds, setVoiceSeconds] = useState(0);
+  const voiceRecorderRef = useRef<MediaRecorder | null>(null);
+  const voiceChunksRef = useRef<Blob[]>([]);
+  const voiceStreamRef = useRef<MediaStream | null>(null);
+  const voiceTimerRef = useRef<number | null>(null);
+  const voiceTargetContactRef = useRef<string | null>(null);
+  const voiceKeepRef = useRef<boolean>(false);
   const role = (user?.role || '').toLowerCase();
   const isSupervisorRole = !!(user as any)?.isSupervisorRole;
   const _smsDomain = (typeof window !== 'undefined' ? localStorage.getItem('domain') || '' : '').toUpperCase();
@@ -803,6 +813,138 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
     if (phoneView === 'chat') chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [phoneView, selectedConversation?.messages?.length]);
 
+  const cleanupVoiceResources = () => {
+    if (voiceTimerRef.current !== null) {
+      window.clearInterval(voiceTimerRef.current);
+      voiceTimerRef.current = null;
+    }
+    if (voiceStreamRef.current) {
+      voiceStreamRef.current.getTracks().forEach((t) => {
+        try { t.stop(); } catch {}
+      });
+      voiceStreamRef.current = null;
+    }
+    setIsRecordingVoice(false);
+    setVoiceSeconds(0);
+  };
+
+  useEffect(() => {
+    return () => {
+      voiceKeepRef.current = false;
+      try {
+        if (voiceRecorderRef.current && voiceRecorderRef.current.state !== "inactive") {
+          voiceRecorderRef.current.stop();
+        }
+      } catch {}
+      cleanupVoiceResources();
+    };
+  }, []);
+
+  const startVoiceRecording = async (contactIdentifier: string) => {
+    if (!smsSendAllowed) {
+      toast({
+        title: "Fonction verrouillée",
+        description: "L'envoi de messages est verrouillé par l'administrateur.",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (smsAudioLocked) {
+      toast({
+        title: "Fonction verrouillée",
+        description: "L'envoi de notes vocales est verrouillé par l'administrateur.",
+        variant: "destructive",
+      });
+      return;
+    }
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      toast({
+        title: "Micro indisponible",
+        description: "L'enregistrement vocal n'est pas supporté sur cet appareil.",
+        variant: "destructive",
+      });
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      voiceStreamRef.current = stream;
+      const preferred = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"];
+      const mimeType = preferred.find((t) => MediaRecorder.isTypeSupported(t)) || "";
+      const recorder = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+      voiceRecorderRef.current = recorder;
+      voiceChunksRef.current = [];
+      voiceTargetContactRef.current = contactIdentifier;
+      voiceKeepRef.current = true;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) voiceChunksRef.current.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        const shouldSend = voiceKeepRef.current;
+        const target = voiceTargetContactRef.current;
+        const finalMime = recorder.mimeType || mimeType || "audio/webm";
+        const chunks = voiceChunksRef.current;
+        voiceChunksRef.current = [];
+        cleanupVoiceResources();
+        if (!shouldSend || !target || chunks.length === 0) return;
+        const blob = new Blob(chunks, { type: finalMime });
+        if (blob.size <= 0) return;
+        if (blob.size > 5 * 1024 * 1024) {
+          toast({ title: "Note vocale trop volumineuse", description: "Limite maximale de 5 Mo.", variant: "destructive" });
+          return;
+        }
+        const ext = finalMime.includes("ogg") ? "ogg" : finalMime.includes("mp4") ? "m4a" : "webm";
+        const audioFile = new File([blob], `note-vocale-${Date.now()}.${ext}`, { type: finalMime });
+        setDefaultSending(true);
+        try {
+          await sendIndividual({ recipientIdentifier: target, content: "Note vocale", attachment: audioFile });
+          toast({ title: "Note vocale envoyée" });
+          refreshSent();
+        } catch (e: any) {
+          toast({ title: "Erreur", description: e?.message || "Impossible d'envoyer la note vocale.", variant: "destructive" });
+        } finally {
+          setDefaultSending(false);
+        }
+      };
+
+      recorder.start();
+      setVoiceSeconds(0);
+      setIsRecordingVoice(true);
+      voiceTimerRef.current = window.setInterval(() => {
+        setVoiceSeconds((prev) => {
+          const next = prev + 1;
+          if (next >= 120) {
+            try { recorder.stop(); } catch {}
+          }
+          return next;
+        });
+      }, 1000);
+    } catch {
+      cleanupVoiceResources();
+      toast({
+        title: "Accès micro refusé",
+        description: "Autorisez le microphone pour enregistrer une note vocale.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const stopVoiceRecording = (shouldSend: boolean) => {
+    voiceKeepRef.current = shouldSend;
+    try {
+      if (voiceRecorderRef.current && voiceRecorderRef.current.state !== "inactive") {
+        voiceRecorderRef.current.stop();
+      } else {
+        cleanupVoiceResources();
+      }
+    } catch {
+      cleanupVoiceResources();
+    }
+  };
+
+  const formatVoiceTimer = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+
   const handleSendToContact = async (contactIdentifier: string) => {
     if (!defaultMsg.trim() && !defaultAttachment) return;
     setDefaultSending(true);
@@ -852,7 +994,14 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
     selectedTargets?: string[];
     attachment?: File | null;
   }) => {
-    if (!content.trim()) {
+    const effectiveContent =
+      content.trim() ||
+      (attachment
+        ? isAudioMime(attachment.type, attachment.name)
+          ? "Note vocale"
+          : "[Pièce jointe]"
+        : "");
+    if (!effectiveContent) {
       toast({ title: "Message vide", description: "Veuillez saisir un message.", variant: "destructive" });
       return false;
     }
@@ -865,7 +1014,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
           toast({ title: "Destinataire manquant", description: "Veuillez saisir un matricule, un e-mail ou un identifiant.", variant: "destructive" });
           return false;
         }
-        await sendIndividual({ recipientIdentifier: ident, content, attachment });
+        await sendIndividual({ recipientIdentifier: ident, content: effectiveContent, attachment });
       } else {
         if (!selectedTargets.length) {
           toast({ title: "Groupes manquants", description: "Choisissez au moins un groupe cible.", variant: "destructive" });
@@ -878,7 +1027,7 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
           toast({ title: "Cibles invalides", description: "Groupes non reconnus.", variant: "destructive" });
           return false;
         }
-        await sendGroup({ targets: resolvedTargets, content, attachment });
+        await sendGroup({ targets: resolvedTargets, content: effectiveContent, attachment });
       }
 
       if (isOffline) {
@@ -1431,26 +1580,69 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                           <button onClick={() => { setEditingMessage(null); setDefaultMsg(''); }} className="text-yellow-900 hover:text-yellow-700">Annuler</button>
                         </div>
                       )}
-                      <textarea value={defaultMsg} disabled={!smsSendAllowed} onChange={e => {
-                        setDefaultMsg(e.target.value);
-                        e.target.style.height = 'auto';
-                        e.target.style.height = Math.min(e.target.scrollHeight, 120) + 'px';
-                      }} placeholder={!smsSendAllowed ? "Envoi de messages verrouillé..." : "Message..."} maxLength={160} rows={1} style={{ maxHeight: '120px' }} className={`w-full resize-none no-scrollbar ${editingMessage ? 'rounded-b-2xl rounded-t-none border-t-0' : 'rounded-2xl'} border border-gray-200 bg-gray-50 px-4 py-2 pr-12 text-sm focus:outline-none focus:border-green-400 disabled:opacity-60`} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && smsSendAllowed) { e.preventDefault(); handleSendToContact(selectedConversation.contactIdentifier); } }} />
-                      <span className="absolute right-3 bottom-2 text-[9px] text-gray-400 pointer-events-none">{defaultMsg.length}/160</span>
+                      {isRecordingVoice ? (
+                        <div className="h-9 rounded-2xl border border-red-200 bg-red-50 px-3 flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-xs font-semibold text-red-700">
+                            <span className="h-2.5 w-2.5 rounded-full bg-red-600 animate-pulse" />
+                            <span>{formatVoiceTimer(voiceSeconds)} / 2:00</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => stopVoiceRecording(false)}
+                            className="text-xs font-medium text-red-700 hover:underline"
+                          >
+                            Annuler
+                          </button>
+                        </div>
+                      ) : (
+                        <>
+                          <textarea value={defaultMsg} disabled={!smsSendAllowed} onChange={e => {
+                            setDefaultMsg(e.target.value);
+                            e.target.style.height = 'auto';
+                            e.target.style.height = Math.min(e.target.scrollHeight, 120) + 'px';
+                          }} placeholder={!smsSendAllowed ? "Envoi de messages verrouillé..." : "Message..."} maxLength={160} rows={1} style={{ maxHeight: '120px' }} className={`w-full resize-none no-scrollbar ${editingMessage ? 'rounded-b-2xl rounded-t-none border-t-0' : 'rounded-2xl'} border border-gray-200 bg-gray-50 px-4 py-2 pr-12 text-sm focus:outline-none focus:border-green-400 disabled:opacity-60`} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && smsSendAllowed) { e.preventDefault(); handleSendToContact(selectedConversation.contactIdentifier); } }} />
+                          <span className="absolute right-3 bottom-2 text-[9px] text-gray-400 pointer-events-none">{defaultMsg.length}/160</span>
+                        </>
+                      )}
                     </div>
-                    <button type="button" onClick={() => {
-                      if (!smsSendAllowed) {
-                        toast({
-                          title: "Fonction verrouillée",
-                          description: "L'envoi de messages est verrouillé par l'administrateur.",
-                          variant: "destructive",
-                        });
-                        return;
-                      }
-                      handleSendToContact(selectedConversation.contactIdentifier);
-                    }} disabled={defaultSending || (smsSendAllowed && !defaultMsg.trim() && !defaultAttachment)} className={`shrink-0 h-9 w-9 rounded-full flex items-center justify-center disabled:opacity-40 transition-colors ${!smsSendAllowed ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-green-600 hover:bg-green-700'}`}>
-                      {!smsSendAllowed ? <Lock className="h-4 w-4" /> : defaultSending ? <Loader2 className="h-4 w-4 text-white animate-spin" /> : editingMessage ? <Check className="h-4 w-4 text-white" /> : <Send className="h-4 w-4 text-white" />}
-                    </button>
+                    {isRecordingVoice ? (
+                      <button
+                        type="button"
+                        onClick={() => stopVoiceRecording(true)}
+                        title="Envoyer la note vocale"
+                        className="shrink-0 h-9 w-9 rounded-full bg-green-600 hover:bg-green-700 text-white flex items-center justify-center transition-colors"
+                      >
+                        <Send className="h-4 w-4" />
+                      </button>
+                    ) : smsAudioVisible && !editingMessage && !defaultMsg.trim() && !defaultAttachment ? (
+                      <button
+                        type="button"
+                        onClick={() => void startVoiceRecording(selectedConversation.contactIdentifier)}
+                        disabled={defaultSending}
+                        title={smsAudioLocked ? "Notes vocales verrouillées" : "Enregistrer une note vocale"}
+                        className={`shrink-0 h-9 w-9 rounded-full flex items-center justify-center disabled:opacity-40 transition-colors ${
+                          !smsSendAllowed || smsAudioLocked
+                            ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                            : 'bg-green-600 hover:bg-green-700 text-white'
+                        }`}
+                      >
+                        {!smsSendAllowed || smsAudioLocked ? <Lock className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                      </button>
+                    ) : (
+                      <button type="button" onClick={() => {
+                        if (!smsSendAllowed) {
+                          toast({
+                            title: "Fonction verrouillée",
+                            description: "L'envoi de messages est verrouillé par l'administrateur.",
+                            variant: "destructive",
+                          });
+                          return;
+                        }
+                        handleSendToContact(selectedConversation.contactIdentifier);
+                      }} disabled={defaultSending || (smsSendAllowed && !defaultMsg.trim() && !defaultAttachment)} className={`shrink-0 h-9 w-9 rounded-full flex items-center justify-center disabled:opacity-40 transition-colors ${!smsSendAllowed ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-green-600 hover:bg-green-700'}`}>
+                        {!smsSendAllowed ? <Lock className="h-4 w-4" /> : defaultSending ? <Loader2 className="h-4 w-4 text-white animate-spin" /> : editingMessage ? <Check className="h-4 w-4 text-white" /> : <Send className="h-4 w-4 text-white" />}
+                      </button>
+                    )}
                   </div>
                 </div>
               </>
@@ -2302,31 +2494,74 @@ function LegacySMSPage({ topBanner }: { topBanner?: React.ReactNode } = {}) {
                         )}
 
                         <div className="flex-1 relative">
-                          <textarea value={defaultMsg} disabled={!smsSendAllowed} onChange={e => {
-                            setDefaultMsg(e.target.value);
-                            e.target.style.height = 'auto';
-                            e.target.style.height = Math.min(e.target.scrollHeight, 120) + 'px';
-                          }} placeholder={!smsSendAllowed ? "Envoi de messages verrouillé..." : "Message..."} maxLength={160} rows={1} style={{ maxHeight: '120px' }} className="w-full resize-none no-scrollbar rounded-2xl border border-gray-200 bg-gray-50 px-4 py-2 pr-12 text-sm focus:outline-none focus:border-green-400 disabled:opacity-60" onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && smsSendAllowed) { e.preventDefault(); handleSendToContact(selectedConversation.contactIdentifier); } }} />
-                          <span className="absolute right-3 bottom-2 text-[9px] text-gray-400 pointer-events-none">{defaultMsg.length}/160</span>
+                          {isRecordingVoice ? (
+                            <div className="h-9 rounded-2xl border border-red-200 bg-red-50 px-3 flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2 text-xs font-semibold text-red-700">
+                                <span className="h-2.5 w-2.5 rounded-full bg-red-600 animate-pulse" />
+                                <span>Enregistrement... {formatVoiceTimer(voiceSeconds)} / 2:00</span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => stopVoiceRecording(false)}
+                                className="text-xs font-medium text-red-700 hover:underline"
+                              >
+                                Annuler
+                              </button>
+                            </div>
+                          ) : (
+                            <>
+                              <textarea value={defaultMsg} disabled={!smsSendAllowed} onChange={e => {
+                                setDefaultMsg(e.target.value);
+                                e.target.style.height = 'auto';
+                                e.target.style.height = Math.min(e.target.scrollHeight, 120) + 'px';
+                              }} placeholder={!smsSendAllowed ? "Envoi de messages verrouillé..." : "Message..."} maxLength={160} rows={1} style={{ maxHeight: '120px' }} className="w-full resize-none no-scrollbar rounded-2xl border border-gray-200 bg-gray-50 px-4 py-2 pr-12 text-sm focus:outline-none focus:border-green-400 disabled:opacity-60" onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey && smsSendAllowed) { e.preventDefault(); handleSendToContact(selectedConversation.contactIdentifier); } }} />
+                              <span className="absolute right-3 bottom-2 text-[9px] text-gray-400 pointer-events-none">{defaultMsg.length}/160</span>
+                            </>
+                          )}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!smsSendAllowed) {
-                              toast({
-                                title: "Fonction verrouillée",
-                                description: "L'envoi de messages est verrouillé par l'administrateur.",
-                                variant: "destructive",
-                              });
-                              return;
-                            }
-                            handleSendToContact(selectedConversation.contactIdentifier);
-                          }}
-                          disabled={defaultSending || (smsSendAllowed && !defaultMsg.trim() && !defaultAttachment)}
-                          className={`shrink-0 h-9 w-9 rounded-full flex items-center justify-center disabled:opacity-40 transition-colors ${!smsSendAllowed ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-green-600 hover:bg-green-700'}`}
-                        >
-                          {!smsSendAllowed ? <Lock className="h-4 w-4" /> : defaultSending ? <Loader2 className="h-4 w-4 text-white animate-spin" /> : <Send className="h-4 w-4 text-white" />}
-                        </button>
+                        {isRecordingVoice ? (
+                          <button
+                            type="button"
+                            onClick={() => stopVoiceRecording(true)}
+                            title="Envoyer la note vocale"
+                            className="shrink-0 h-9 w-9 rounded-full bg-green-600 hover:bg-green-700 text-white flex items-center justify-center transition-colors"
+                          >
+                            <Send className="h-4 w-4" />
+                          </button>
+                        ) : smsAudioVisible && !defaultMsg.trim() && !defaultAttachment ? (
+                          <button
+                            type="button"
+                            onClick={() => void startVoiceRecording(selectedConversation.contactIdentifier)}
+                            disabled={defaultSending}
+                            title={smsAudioLocked ? "Notes vocales verrouillées" : "Enregistrer une note vocale"}
+                            className={`shrink-0 h-9 w-9 rounded-full flex items-center justify-center disabled:opacity-40 transition-colors ${
+                              !smsSendAllowed || smsAudioLocked
+                                ? 'bg-amber-100 text-amber-800 border border-amber-300'
+                                : 'bg-green-600 hover:bg-green-700 text-white'
+                            }`}
+                          >
+                            {!smsSendAllowed || smsAudioLocked ? <Lock className="h-4 w-4" /> : <Mic className="h-4 w-4" />}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!smsSendAllowed) {
+                                toast({
+                                  title: "Fonction verrouillée",
+                                  description: "L'envoi de messages est verrouillé par l'administrateur.",
+                                  variant: "destructive",
+                                });
+                                return;
+                              }
+                              handleSendToContact(selectedConversation.contactIdentifier);
+                            }}
+                            disabled={defaultSending || (smsSendAllowed && !defaultMsg.trim() && !defaultAttachment)}
+                            className={`shrink-0 h-9 w-9 rounded-full flex items-center justify-center disabled:opacity-40 transition-colors ${!smsSendAllowed ? 'bg-amber-100 text-amber-800 border border-amber-300' : 'bg-green-600 hover:bg-green-700'}`}
+                          >
+                            {!smsSendAllowed ? <Lock className="h-4 w-4" /> : defaultSending ? <Loader2 className="h-4 w-4 text-white animate-spin" /> : <Send className="h-4 w-4 text-white" />}
+                          </button>
+                        )}
                       </div>
                     </div>
                   </>

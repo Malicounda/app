@@ -8,14 +8,14 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import { guessAttachmentMime, isImageMime, repairAttachmentFileName } from '@/lib/attachmentMime';
+import { guessAttachmentMime, isAudioMime, isImageMime, repairAttachmentFileName } from '@/lib/attachmentMime';
 import {
   buildMessageAttachmentUrl,
   downloadMessageAttachment,
   fetchAndCacheMessageAttachmentUrl,
   peekCachedMessageAttachmentUrl,
 } from '@/lib/messageAttachments';
-import { ArrowLeft, Check, Download, FileText, Loader2, Trash2 } from 'lucide-react';
+import { ArrowLeft, Check, Download, FileText, Loader2, Mic, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
@@ -199,6 +199,7 @@ export default function MessageAttachmentViewer({ payload, onClose, onDelete }: 
   const displayName = repairAttachmentFileName(payload?.name);
   const mime = guessAttachmentMime(displayName, payload?.mime);
   const isImage = isImageMime(mime);
+  const isAudio = isAudioMime(mime, displayName);
   const isPdf = mime === 'application/pdf';
   const url = payload
     ? buildMessageAttachmentUrl(payload.messageId, {
@@ -339,6 +340,14 @@ export default function MessageAttachmentViewer({ payload, onClose, onDelete }: 
                 title={displayName}
                 className="w-full h-full max-h-[85vh] rounded bg-white"
               />
+            ) : isAudio && blobUrl ? (
+              <div className="text-center px-6 py-8 rounded-2xl bg-white/10 border border-white/15 max-w-sm w-full space-y-4">
+                <div className="h-14 w-14 rounded-full bg-emerald-600/30 text-emerald-300 flex items-center justify-center mx-auto">
+                  <Mic className="h-7 w-7" />
+                </div>
+                <p className="text-white text-sm font-medium truncate">{displayName || 'Note vocale'}</p>
+                <audio controls autoPlay src={blobUrl} className="w-full" />
+              </div>
             ) : (
               <div className="text-center px-6 max-w-sm">
                 <FileText className="h-16 w-16 text-white/40 mx-auto mb-4" />

@@ -10,9 +10,10 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useNavMenuPolicy } from "@/hooks/useNavMenuPolicy";
-import { Lock, User as UserIcon, Users as UsersIcon } from "lucide-react";
+import { Lock, Mic, Square, User as UserIcon, Users as UsersIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { compressImageFileToWebp, isImageUploadFile } from "@/lib/imageCompression";
+import { isAudioMime } from "@/lib/attachmentMime";
 
 export interface InternalMessageComposerTarget {
   key: string;
@@ -86,8 +87,18 @@ export function InternalMessageComposer({
   const { isFeatureVisible, isFeatureLocked } = useNavMenuPolicy();
   const attachmentsVisible = isFeatureVisible("func-sms-attachments");
   const attachmentsLocked = isFeatureLocked("func-sms-attachments");
+  const audioVisible = isFeatureVisible("func-sms-audio");
+  const audioLocked = isFeatureLocked("func-sms-audio");
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const audioStreamRef = useRef<MediaStream | null>(null);
+  const audioTimerRef = useRef<number | null>(null);
+  const audioKeepRef = useRef<boolean>(true);
+  const [recordingAudio, setRecordingAudio] = useState(false);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [audioPreviewUrl, setAudioPreviewUrl] = useState<string | null>(null);
   const [mode, setMode] = useState<"individual" | "group">(initialMode);
   const [message, setMessage] = useState("");
   const [recipientValue, setRecipientValue] = useState(initialRecipient || "");
@@ -114,7 +125,128 @@ export function InternalMessageComposer({
     );
   };
 
+  const stopMediaResources = () => {
+    if (audioTimerRef.current !== null) {
+      window.clearInterval(audioTimerRef.current);
+      audioTimerRef.current = null;
+    }
+    if (audioStreamRef.current) {
+      audioStreamRef.current.getTracks().forEach((t) => {
+        try { t.stop(); } catch {}
+      });
+      audioStreamRef.current = null;
+    }
+    setRecordingAudio(false);
+  };
+
+  useEffect(() => {
+    return () => {
+      audioKeepRef.current = false;
+      try {
+        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+          mediaRecorderRef.current.stop();
+        }
+      } catch {}
+      stopMediaResources();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (attachment && isAudioMime(attachment.type, attachment.name)) {
+      const url = URL.createObjectURL(attachment);
+      setAudioPreviewUrl(url);
+      return () => {
+        try { URL.revokeObjectURL(url); } catch {}
+      };
+    }
+    setAudioPreviewUrl(null);
+    return undefined;
+  }, [attachment]);
+
+  const startAudioRecording = async () => {
+    if (audioLocked) {
+      setError("L'envoi de notes vocales est verrouillé par l'administrateur.");
+      return;
+    }
+    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setError("L'enregistrement vocal n'est pas pris en charge sur ce navigateur.");
+      return;
+    }
+    setError(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      audioStreamRef.current = stream;
+      const preferredTypes = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/ogg;codecs=opus",
+        "audio/mp4",
+      ];
+      const chosenMime = preferredTypes.find((t) => MediaRecorder.isTypeSupported(t)) || "";
+      const recorder = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+      audioChunksRef.current = [];
+      audioKeepRef.current = true;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          audioChunksRef.current.push(ev.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const keep = audioKeepRef.current;
+        const mime = recorder.mimeType || chosenMime || "audio/webm";
+        const chunks = audioChunksRef.current;
+        audioChunksRef.current = [];
+        stopMediaResources();
+        if (!keep || chunks.length === 0) return;
+        const blob = new Blob(chunks, { type: mime });
+        if (blob.size <= 0) return;
+        if (blob.size > MAX_ATTACHMENT_SIZE) {
+          setError("La note vocale dépasse la taille maximale de 5 Mo.");
+          return;
+        }
+        const ext = mime.includes("ogg") ? "ogg" : mime.includes("mp4") ? "m4a" : "webm";
+        const file = new File([blob], `note-vocale-${Date.now()}.${ext}`, { type: mime });
+        setAttachment(file);
+      };
+
+      recorder.start();
+      setRecordingSeconds(0);
+      setRecordingAudio(true);
+      audioTimerRef.current = window.setInterval(() => {
+        setRecordingSeconds((prev) => {
+          const next = prev + 1;
+          if (next >= 120) {
+            try { recorder.stop(); } catch {}
+          }
+          return next;
+        });
+      }, 1000);
+    } catch {
+      stopMediaResources();
+      setError("Accès au microphone refusé ou indisponible.");
+    }
+  };
+
+  const stopAudioRecording = (keep: boolean) => {
+    audioKeepRef.current = keep;
+    try {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        mediaRecorderRef.current.stop();
+      } else {
+        stopMediaResources();
+      }
+    } catch {
+      stopMediaResources();
+    }
+  };
+
+  const formatTimer = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+
   const resetForm = () => {
+    stopAudioRecording(false);
     setMessage("");
     setRecipientValue("");
     setRecipientSelected(false);
@@ -127,11 +259,17 @@ export function InternalMessageComposer({
   };
 
   const handleSubmit = async () => {
-    if (!message.trim()) {
+    if (recordingAudio) {
+      setError("Arrêtez d'abord l'enregistrement de la note vocale avant d'envoyer.");
+      return;
+    }
+    const isAudioAttachment = Boolean(attachment && isAudioMime(attachment.type, attachment.name));
+    const effectiveContent = message.trim() || (isAudioAttachment ? "Note vocale" : "");
+    if (!effectiveContent) {
       setError("Le message ne peut pas être vide.");
       return;
     }
-    if (message.length > maxLength) {
+    if (effectiveContent.length > maxLength) {
       setError(`Le message doit contenir au maximum ${maxLength} caractères.`);
       return;
     }
@@ -148,7 +286,7 @@ export function InternalMessageComposer({
       }
       const result = await onSubmit({
         type: "individual",
-        content: message.trim(),
+        content: effectiveContent,
         recipientIdentifier: trimmedRecipient,
         attachment,
       });
@@ -165,7 +303,7 @@ export function InternalMessageComposer({
       }
       const result = await onSubmit({
         type: "group",
-        content: message.trim(),
+        content: effectiveContent,
         selectedTargets,
         attachment,
         regionValue,
@@ -352,30 +490,66 @@ export function InternalMessageComposer({
           }}
         />
 
+        {recordingAudio && (
+          <div className="flex items-center justify-between gap-2 px-3 py-2 bg-red-50 rounded-lg border border-red-200">
+            <div className="flex items-center gap-2 text-xs font-semibold text-red-700">
+              <span className="h-2.5 w-2.5 rounded-full bg-red-600 animate-pulse" />
+              <span>Enregistrement vocal... {formatTimer(recordingSeconds)} / 2:00</span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => stopAudioRecording(false)}
+                className="h-7 px-2.5 text-xs"
+              >
+                Annuler
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => stopAudioRecording(true)}
+                className="h-7 px-2.5 text-xs bg-red-600 hover:bg-red-700 text-white gap-1"
+              >
+                <Square className="h-3 w-3" />
+                <span>Terminer</span>
+              </Button>
+            </div>
+          </div>
+        )}
+
         {attachment && (
-          <div className="flex items-center justify-between gap-2 px-3 py-2 bg-gray-50 rounded-lg border border-gray-200">
-            <div className="text-xs text-gray-700 truncate font-medium">{attachment.name}</div>
-            <span
-              className="text-xs text-red-600 hover:underline cursor-pointer shrink-0"
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setAttachment(null);
-                if (fileInputRef.current) {
-                  fileInputRef.current.value = "";
-                }
-              }}
-            >
-              Retirer
-            </span>
+          <div className="flex flex-col gap-1.5 px-3 py-2 bg-gray-50 rounded-lg border border-gray-200">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-xs text-gray-700 truncate font-medium">
+                {audioPreviewUrl ? "Note vocale enregistrée" : attachment.name}
+              </div>
+              <span
+                className="text-xs text-red-600 hover:underline cursor-pointer shrink-0"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setAttachment(null);
+                  if (fileInputRef.current) {
+                    fileInputRef.current.value = "";
+                  }
+                }}
+              >
+                Retirer
+              </span>
+            </div>
+            {audioPreviewUrl && (
+              <audio controls src={audioPreviewUrl} className="h-8 w-full" />
+            )}
           </div>
         )}
 
         {error && <p className="text-sm text-red-500">{error}</p>}
 
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          {attachmentsVisible ? (
-            <div className="flex flex-col">
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-2">
+            {attachmentsVisible && (
               <button
                 type="button"
                 onClick={() => {
@@ -385,7 +559,7 @@ export function InternalMessageComposer({
                   }
                   fileInputRef.current?.click();
                 }}
-                className={`inline-flex items-center gap-2 rounded-lg border border-dashed px-3.5 py-2 text-xs sm:text-sm font-medium transition-colors ${
+                className={`inline-flex items-center gap-1.5 rounded-lg border border-dashed px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   attachmentsLocked
                     ? "border-amber-300 bg-amber-50 text-amber-800 cursor-not-allowed"
                     : "border-gray-300 bg-gray-50 text-green-700 hover:bg-gray-100"
@@ -394,19 +568,39 @@ export function InternalMessageComposer({
                 {attachmentsLocked ? (
                   <>
                     <Lock className="h-3.5 w-3.5 shrink-0" />
-                    <span>Pièces jointes verrouillées</span>
+                    <span>Fichier verrouillé</span>
                   </>
                 ) : (
-                  <span>📎 Joindre une pièce jointe</span>
+                  <span>Joindre fichier</span>
                 )}
               </button>
-              {!attachmentsLocked && (
-                <span className="text-[11px] text-gray-500 mt-1">Taille maximale 5 Mo (fichier ou photo)</span>
-              )}
-            </div>
-          ) : (
-            <span />
-          )}
+            )}
+
+            {audioVisible && (
+              <button
+                type="button"
+                disabled={recordingAudio}
+                onClick={() => void startAudioRecording()}
+                className={`inline-flex items-center gap-1.5 rounded-lg border border-dashed px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 ${
+                  audioLocked
+                    ? "border-amber-300 bg-amber-50 text-amber-800 cursor-not-allowed"
+                    : "border-emerald-300 bg-emerald-50/70 text-emerald-800 hover:bg-emerald-100/70"
+                }`}
+              >
+                {audioLocked ? (
+                  <>
+                    <Lock className="h-3.5 w-3.5 shrink-0" />
+                    <span>Audio verrouillé</span>
+                  </>
+                ) : (
+                  <>
+                    <Mic className="h-3.5 w-3.5 shrink-0" />
+                    <span>Note vocale</span>
+                  </>
+                )}
+              </button>
+            )}
+          </div>
 
           <div className="flex items-center gap-2 ml-auto">
             {onCancel && (

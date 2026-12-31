@@ -69,10 +69,24 @@ export function guessAttachmentMime(
     xls: 'application/vnd.ms-excel',
     xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
     txt: 'text/plain',
+    webm: 'audio/webm',
+    ogg: 'audio/ogg',
+    opus: 'audio/ogg',
+    mp3: 'audio/mpeg',
+    m4a: 'audio/mp4',
+    wav: 'audio/wav',
+    aac: 'audio/aac',
   };
   return (ext && map[ext]) || mime || 'application/octet-stream';
 }
 
 export function isImageMime(mime: string): boolean {
   return mime.startsWith('image/');
+}
+
+export function isAudioMime(mime: string, fileName?: string | null): boolean {
+  const m = String(mime || '').toLowerCase();
+  if (m.startsWith('audio/')) return true;
+  const n = repairAttachmentFileName(fileName).toLowerCase();
+  return /\.(webm|ogg|opus|mp3|m4a|wav|aac)$/i.test(n);
 }

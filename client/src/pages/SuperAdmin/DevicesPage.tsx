@@ -1520,13 +1520,13 @@ export default function DevicesPage() {
               <div className="w-full overflow-x-auto">
                 <table className="w-full min-w-[920px] table-fixed text-xs sm:text-sm divide-y divide-border">
                   <colgroup>
+                    <col className="w-[9%]" />
+                    <col className="w-[15%]" />
                     <col className="w-[10%]" />
                     <col className="w-[14%]" />
-                    <col className="w-[10%]" />
-                    <col className="w-[13%]" />
-                    <col className="w-[23%]" />
+                    <col className="w-[30%]" />
                     <col className="w-[14%]" />
-                    <col className="w-[16%]" />
+                    <col className="w-[8%]" />
                   </colgroup>
                   <thead className="bg-muted/60 text-[11px] uppercase tracking-wider text-muted-foreground">
                     <tr>
@@ -1589,58 +1589,27 @@ export default function DevicesPage() {
                             )}
                           </td>
                           <td className="px-3 py-2 text-right">
-                            <div className="inline-flex items-center gap-1 justify-end">
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={patchBuildMutation.isPending}
-                                className={`h-7 px-2.5 text-[11px] whitespace-nowrap shrink-0 ${
-                                  b.isActive
-                                    ? "text-amber-800 border-amber-200 hover:bg-amber-50"
-                                    : "text-emerald-800 border-emerald-200 hover:bg-emerald-50"
-                                }`}
-                                onClick={() =>
-                                  patchBuildMutation.mutate({
-                                    id: b.id,
-                                    isActive: !b.isActive,
-                                  })
-                                }
-                              >
-                                {b.isActive ? "Observation" : "Activer"}
-                              </Button>
-
+                            <div className="inline-flex items-center justify-end">
                               <DropdownMenu>
                                 <DropdownMenuTrigger asChild>
                                   <Button
                                     type="button"
                                     size="sm"
-                                    variant="ghost"
+                                    variant="outline"
+                                    disabled={patchBuildMutation.isPending}
                                     title="Détails et actions sur ce build"
                                     className="h-7 w-7 p-0 shrink-0"
                                   >
                                     <MoreVertical className="h-3.5 w-3.5" />
                                   </Button>
                                 </DropdownMenuTrigger>
-                                <DropdownMenuContent align="end" className="w-52">
+                                <DropdownMenuContent align="end" className="w-56">
                                   <DropdownMenuItem
                                     onClick={() => setBuildDetailTarget(b)}
                                     className="text-xs gap-2 cursor-pointer"
                                   >
                                     <Eye className="h-3.5 w-3.5" />
                                     <span>Détails et SHA-256</span>
-                                  </DropdownMenuItem>
-                                  <DropdownMenuItem
-                                    onClick={() =>
-                                      patchBuildMutation.mutate({
-                                        id: b.id,
-                                        deprecatedAt: isDeprecated ? null : "now",
-                                      })
-                                    }
-                                    className="text-xs gap-2 cursor-pointer"
-                                  >
-                                    <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
-                                    <span>{isDeprecated ? "Retirer avertissement MAJ" : "Déprécier (MAJ)"}</span>
                                   </DropdownMenuItem>
                                   <DropdownMenuItem
                                     onClick={() =>
@@ -1653,6 +1622,18 @@ export default function DevicesPage() {
                                   >
                                     <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
                                     <span>{b.isActive ? "Passer en Observation" : "Activer (Mode strict)"}</span>
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    onClick={() =>
+                                      patchBuildMutation.mutate({
+                                        id: b.id,
+                                        deprecatedAt: isDeprecated ? null : "now",
+                                      })
+                                    }
+                                    className="text-xs gap-2 cursor-pointer"
+                                  >
+                                    <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                                    <span>{isDeprecated ? "Retirer avertissement MAJ" : "Déprécier (MAJ)"}</span>
                                   </DropdownMenuItem>
                                   <DropdownMenuSeparator />
                                   <DropdownMenuItem
