@@ -23,6 +23,29 @@ export const DEFAULT_APPEARANCE_PREFS: UserAppearancePrefs = {
   sidebarCollapsed: false,
 };
 
+/**
+ * Calcule les préférences par défaut adaptées à la résolution utile réelle de l'écran
+ * (portables 1366x768, Windows DPI 125-150 %, écrans Full HD / 4K) uniquement lorsqu'aucun
+ * réglage manuel n'a encore été sauvegardé ou lors d'une réinitialisation.
+ */
+export function getAdaptiveDefaultAppearancePrefs(): UserAppearancePrefs {
+  if (typeof window === 'undefined') {
+    return { ...DEFAULT_APPEARANCE_PREFS };
+  }
+  const w = window.innerWidth || 1440;
+  const h = window.innerHeight || 900;
+  let scale: AppearanceScale = 90;
+  if (h <= 700 || w <= 1220) {
+    scale = 85;
+  } else if (w > 1600 && h > 920) {
+    scale = 95;
+  }
+  return {
+    ...DEFAULT_APPEARANCE_PREFS,
+    scale,
+  };
+}
+
 const VALID_HEADER_MODES = new Set<AppearanceHeaderMode>(['standard', 'compact', 'minimal']);
 const VALID_DENSITIES = new Set<AppearanceDensity>(['compact', 'normal', 'comfortable']);
 const VALID_COLOR_SCHEMES = new Set<AppearanceColorScheme>(['institutional', 'light', 'dark', 'high-contrast']);
@@ -45,7 +68,7 @@ export function readDeviceAppearancePrefsSync(): UserAppearancePrefs {
   } catch {
     // fallback silencieux
   }
-  return { ...DEFAULT_APPEARANCE_PREFS };
+  return getAdaptiveDefaultAppearancePrefs();
 }
 
 function sanitizeScale(value: unknown): AppearanceScale {
@@ -102,12 +125,12 @@ export function readAppearancePrefsSync(userId: number | string | null | undefin
     // Reprise transparente de l'ancien réglage sidebar:collapsed lors de la première migration
     const legacySidebar = localStorage.getItem('sidebar:collapsed');
     if (legacySidebar === '1') {
-      return { ...DEFAULT_APPEARANCE_PREFS, sidebarCollapsed: true };
+      return { ...getAdaptiveDefaultAppearancePrefs(), sidebarCollapsed: true };
     }
   } catch {
     // fallback silencieux
   }
-  return { ...DEFAULT_APPEARANCE_PREFS };
+  return getAdaptiveDefaultAppearancePrefs();
 }
 
 /**
@@ -236,7 +259,7 @@ export const useAppearanceStore = create<AppearanceStoreState>((set, get) => ({
 
   resetPrefs: () => {
     const { activeUserId } = get();
-    const defaults = { ...DEFAULT_APPEARANCE_PREFS };
+    const defaults = getAdaptiveDefaultAppearancePrefs();
     applyAppearanceToDocument(defaults);
     set({ prefs: defaults });
 

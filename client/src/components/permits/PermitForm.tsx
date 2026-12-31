@@ -544,7 +544,7 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
   return (
     <>
       <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) onClose(); }}>
-        <DialogContent className="w-[95vw] max-w-[560px] max-h-[90dvh] overflow-y-auto p-4 sm:p-6 rounded-2xl">
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-[560px] max-h-[calc(100dvh-1.5rem)] overflow-y-auto p-4 sm:p-6 rounded-2xl">
           <DialogHeader>
             <DialogTitle className="text-lg sm:text-xl font-bold text-slate-900">
               {isEditing ? "Modifier un Permis" : "Ajouter un Permis"}
@@ -788,7 +788,7 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
                   )}
                 />
 
-                <DialogFooter className="pt-2 gap-2 sm:gap-0">
+                <DialogFooter className="gap-2">
                   <Button type="button" variant="outline" onClick={onClose} disabled={isSubmitting}>
                     Annuler
                   </Button>

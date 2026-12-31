@@ -1728,7 +1728,7 @@ export default function HuntersPrelevementsModal({
 
       {/* Modale de correction d'un prélèvement */}
       <Dialog open={Boolean(editingItem)} onOpenChange={(o) => !o && setEditingItem(null)}>
-        <DialogContent className="w-[calc(100%-2rem)] max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl p-5">
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-lg max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-2xl p-4 sm:p-5">
           <DialogHeader>
             <DialogTitle className="text-base">Corriger le prélèvement</DialogTitle>
             <DialogDescription className="text-xs">
@@ -2360,7 +2360,7 @@ export default function HuntersPrelevementsModal({
 
       {/* Modale d'envoi de message direct au chasseur / guide */}
       <Dialog open={Boolean(messagingItem)} onOpenChange={(o) => !o && !sendMessageMutation.isPending && setMessagingItem(null)}>
-        <DialogContent className="w-[calc(100%-2rem)] max-w-md max-h-[85vh] overflow-y-auto rounded-2xl p-5">
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-md max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-2xl p-4 sm:p-5">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base">
               <MessageSquare className="h-4 w-4 text-blue-700 shrink-0" />

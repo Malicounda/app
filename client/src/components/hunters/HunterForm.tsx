@@ -1136,8 +1136,8 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
       <DialogContent
         className={
           successCredentials
-            ? "w-[calc(100vw-2rem)] max-w-[380px] p-5 gap-3 max-h-[90vh] overflow-y-auto"
-            : "sm:max-w-[90%] md:max-w-[700px] max-h-[90vh] overflow-y-auto"
+            ? "w-[calc(100vw-1.5rem)] max-w-[380px] p-5 gap-3 max-h-[calc(100dvh-1.5rem)] overflow-y-auto"
+            : "w-[calc(100vw-1.5rem)] max-w-[740px] max-h-[calc(100dvh-1.5rem)] overflow-y-auto p-4 sm:p-6"
         }
       >
         <DialogHeader className={successCredentials ? "space-y-1 text-left" : undefined}>
@@ -2085,7 +2085,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
 
             {/* user association field removed */}
 
-            <DialogFooter className="mt-6 gap-2">
+            <DialogFooter className="mt-4 gap-2">
               <Button
                 type="button"
                 variant="outline"

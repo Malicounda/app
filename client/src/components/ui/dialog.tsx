@@ -130,6 +130,7 @@ const DialogContent = React.forwardRef<
       <DialogOverlay className={overlayClassName} />
       <DialogPrimitive.Content
         ref={ref}
+        data-scodi-dialog="true"
         onAnimationEnd={(e) => {
           try {
             const state = (e.currentTarget as HTMLElement)?.dataset?.state
@@ -144,7 +145,7 @@ const DialogContent = React.forwardRef<
           ;(restProps as any).onInteractOutside?.(e);
         }}
         className={cn(
-          "fixed left-[50%] top-[50%] z-[10010] grid grid-cols-[minmax(0,1fr)] w-full max-w-[min(32rem,calc(100vw-1rem))] translate-x-[-50%] translate-y-[-50%] gap-4 border border-slate-300 bg-white p-6 shadow-xl duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] sm:rounded-lg data-[state=closed]:pointer-events-none",
+          "fixed left-[50%] top-[50%] z-[10010] grid grid-cols-[minmax(0,1fr)] w-full max-w-[min(32rem,calc(100vw-1.5rem))] max-h-[calc(100dvh-1.5rem)] overflow-y-auto overflow-x-hidden overscroll-contain translate-x-[-50%] translate-y-[-50%] gap-4 border border-slate-300 bg-white p-5 sm:p-6 shadow-xl duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] sm:rounded-lg data-[state=closed]:pointer-events-none",
           className
         )}
         aria-describedby={ariaDescribedBy ?? undefined}
@@ -172,8 +173,9 @@ const DialogHeader = ({
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
+    data-scodi-dialog-header="true"
     className={cn(
-      "flex flex-col space-y-1.5 text-center sm:text-left",
+      "flex flex-col space-y-1.5 pr-8 text-center sm:text-left",
       className
     )}
     {...props}
@@ -186,8 +188,9 @@ const DialogFooter = ({
   ...props
 }: React.HTMLAttributes<HTMLDivElement>) => (
   <div
+    data-scodi-dialog-footer="true"
     className={cn(
-      "flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2",
+      "flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2 gap-2 sm:gap-0",
       className
     )}
     {...props}
