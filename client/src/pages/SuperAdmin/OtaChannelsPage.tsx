@@ -32,15 +32,26 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
+import {
   BarChart3,
   CheckCircle2,
   ClipboardList,
   Copy,
+  Download,
+  Eye,
   Globe,
   HardDriveDownload,
   History,
   Loader2,
+  Lock,
   Monitor,
+  MoreVertical,
   Package,
   Pause,
   Play,
@@ -153,6 +164,10 @@ function formatActionLabel(action: string): string {
       return 'Création canal';
     case 'delete_channel':
       return 'Suppression canal';
+    case 'download_bundle':
+      return 'Téléchargement ZIP';
+    case 'delete_bundle':
+      return 'Suppression build';
     default:
       return action;
   }
@@ -202,6 +217,13 @@ export default function OtaChannelsPage() {
     isDowngrade: boolean;
     pinManual: boolean;
   } | null>(null);
+  const [bundleDetailTarget, setBundleDetailTarget] = useState<OtaBundleItem | null>(null);
+  const [bundleAuthAction, setBundleAuthAction] = useState<{
+    mode: 'download' | 'delete';
+    bundle: OtaBundleItem;
+  } | null>(null);
+  const [adminPassword, setAdminPassword] = useState('');
+  const [adminPasswordError, setAdminPasswordError] = useState<string | null>(null);
 
   // Formulaire création canal
   const [newKey, setNewKey] = useState('');
@@ -497,6 +519,91 @@ export default function OtaChannelsPage() {
       toast({ title: 'Lien copié', description: url });
     } catch {
       toast({ title: 'Copie impossible', description: url, variant: 'destructive' });
+    }
+  };
+
+  const openBundleAuthModal = (mode: 'download' | 'delete', bundle: OtaBundleItem) => {
+    setAdminPassword('');
+    setAdminPasswordError(null);
+    setBundleAuthAction({ mode, bundle });
+  };
+
+  const handleConfirmBundleAuthAction = async () => {
+    if (!bundleAuthAction) return;
+    if (!adminPassword.trim()) {
+      setAdminPasswordError('Veuillez saisir votre mot de passe SuperAdmin.');
+      return;
+    }
+
+    const { mode, bundle } = bundleAuthAction;
+    setAdminPasswordError(null);
+    setBusyAction(`bundle:${mode}:${bundle.bundleId}`);
+
+    try {
+      if (mode === 'download') {
+        const res = await authenticatedFetch(
+          `/api/superadmin/ota-channels/bundles/${encodeURIComponent(bundle.bundleId)}/download`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password: adminPassword }),
+          }
+        );
+
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => ({}));
+          setAdminPasswordError(errJson?.message || 'Mot de passe incorrect ou téléchargement impossible.');
+          return;
+        }
+
+        const blob = await res.blob();
+        const url = window.URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = bundle.zipFilename || `${bundle.bundleId}.zip`;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        window.setTimeout(() => window.URL.revokeObjectURL(url), 10000);
+
+        setBundleAuthAction(null);
+        setAdminPassword('');
+        toast({
+          title: 'Téléchargement démarré',
+          description: `${bundle.zipFilename} (v${bundle.version})`,
+        });
+        void loadOverview();
+      } else {
+        const res = await authenticatedFetch(
+          `/api/superadmin/ota-channels/bundles/${encodeURIComponent(bundle.bundleId)}`,
+          {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password: adminPassword }),
+          }
+        );
+
+        const json = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          setAdminPasswordError(json?.message || 'Suppression impossible.');
+          return;
+        }
+
+        if (json.overview) setOverview(json.overview);
+        if (bundleDetailTarget?.bundleId === bundle.bundleId) {
+          setBundleDetailTarget(null);
+        }
+        setBundleAuthAction(null);
+        setAdminPassword('');
+        toast({
+          title: 'Build supprimé',
+          description: json.message || `Build ${bundle.bundleId} supprimé.`,
+        });
+      }
+    } catch (err: any) {
+      setAdminPasswordError(err?.message || 'Erreur réseau lors de la vérification.');
+    } finally {
+      setBusyAction(null);
     }
   };
 
@@ -1121,65 +1228,116 @@ export default function OtaChannelsPage() {
                                 </td>
 
                                 <td className="px-3.5 py-2.5 text-right">
-                                  {isCurrent ? (
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="outline"
-                                      disabled
-                                      className="h-7 px-2.5 text-[11px] gap-1 border-emerald-200 bg-emerald-50 text-emerald-800 disabled:opacity-90 whitespace-nowrap"
-                                    >
-                                      <CheckCircle2 className="w-3 h-3" />
-                                      <span>Actif</span>
-                                    </Button>
-                                  ) : !b.fileAvailable ? (
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="outline"
-                                      disabled
-                                      className="h-7 px-2.5 text-[11px] whitespace-nowrap"
-                                    >
-                                      Indisponible
-                                    </Button>
-                                  ) : isDowngrade ? (
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="outline"
-                                      disabled={isRowBusy}
-                                      onClick={() =>
-                                        setSwitchVersionConfirm({
-                                          channel: effectiveVersionChannel,
-                                          bundle: b,
-                                          isDowngrade: true,
-                                          pinManual: true,
-                                        })
-                                      }
-                                      className="h-7 px-2.5 text-[11px] gap-1 border-amber-300 text-amber-800 hover:bg-amber-50 whitespace-nowrap"
-                                    >
-                                      <RotateCcw className="w-3 h-3" />
-                                      <span>Rétrograder</span>
-                                    </Button>
-                                  ) : (
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      disabled={isRowBusy}
-                                      onClick={() =>
-                                        setSwitchVersionConfirm({
-                                          channel: effectiveVersionChannel,
-                                          bundle: b,
-                                          isDowngrade: false,
-                                          pinManual: false,
-                                        })
-                                      }
-                                      className="h-7 px-2.5 text-[11px] gap-1 bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap"
-                                    >
-                                      <Rocket className="w-3 h-3" />
-                                      <span>{isAssignedWhilePaused ? 'Réactiver' : 'Choisir'}</span>
-                                    </Button>
-                                  )}
+                                  <div className="inline-flex items-center justify-end gap-1.5">
+                                    {isCurrent ? (
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled
+                                        className="h-7 px-2.5 text-[11px] gap-1 border-emerald-200 bg-emerald-50 text-emerald-800 disabled:opacity-90 whitespace-nowrap"
+                                      >
+                                        <CheckCircle2 className="w-3 h-3" />
+                                        <span>Actif</span>
+                                      </Button>
+                                    ) : !b.fileAvailable ? (
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled
+                                        className="h-7 px-2.5 text-[11px] whitespace-nowrap"
+                                      >
+                                        Indisponible
+                                      </Button>
+                                    ) : isDowngrade ? (
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        disabled={isRowBusy}
+                                        onClick={() =>
+                                          setSwitchVersionConfirm({
+                                            channel: effectiveVersionChannel,
+                                            bundle: b,
+                                            isDowngrade: true,
+                                            pinManual: true,
+                                          })
+                                        }
+                                        className="h-7 px-2.5 text-[11px] gap-1 border-amber-300 text-amber-800 hover:bg-amber-50 whitespace-nowrap"
+                                      >
+                                        <RotateCcw className="w-3 h-3" />
+                                        <span>Rétrograder</span>
+                                      </Button>
+                                    ) : (
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        disabled={isRowBusy}
+                                        onClick={() =>
+                                          setSwitchVersionConfirm({
+                                            channel: effectiveVersionChannel,
+                                            bundle: b,
+                                            isDowngrade: false,
+                                            pinManual: false,
+                                          })
+                                        }
+                                        className="h-7 px-2.5 text-[11px] gap-1 bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap"
+                                      >
+                                        <Rocket className="w-3 h-3" />
+                                        <span>{isAssignedWhilePaused ? 'Réactiver' : 'Choisir'}</span>
+                                      </Button>
+                                    )}
+
+                                    {(() => {
+                                      const isActiveAnywhere = (overview?.channels || []).some(
+                                        (c) => c.activeBundleId === b.bundleId
+                                      );
+                                      return (
+                                        <DropdownMenu>
+                                          <DropdownMenuTrigger asChild>
+                                            <Button
+                                              type="button"
+                                              size="sm"
+                                              variant="ghost"
+                                              title="Détails et actions sur ce build"
+                                              className="h-7 w-7 p-0 shrink-0"
+                                            >
+                                              <MoreVertical className="w-3.5 h-3.5" />
+                                            </Button>
+                                          </DropdownMenuTrigger>
+                                          <DropdownMenuContent align="end" className="w-48">
+                                            <DropdownMenuItem
+                                              onClick={() => setBundleDetailTarget(b)}
+                                              className="text-xs gap-2 cursor-pointer"
+                                            >
+                                              <Eye className="w-3.5 h-3.5" />
+                                              <span>Détails du build</span>
+                                            </DropdownMenuItem>
+                                            <DropdownMenuItem
+                                              disabled={!b.fileAvailable}
+                                              onClick={() => openBundleAuthModal('download', b)}
+                                              className="text-xs gap-2 cursor-pointer"
+                                            >
+                                              <Download className="w-3.5 h-3.5" />
+                                              <span>Télécharger (.zip)</span>
+                                            </DropdownMenuItem>
+                                            <DropdownMenuSeparator />
+                                            <DropdownMenuItem
+                                              disabled={isActiveAnywhere}
+                                              onClick={() => openBundleAuthModal('delete', b)}
+                                              className="text-xs gap-2 cursor-pointer text-red-600 focus:text-red-700 focus:bg-red-50"
+                                            >
+                                              <Trash2 className="w-3.5 h-3.5" />
+                                              <span>
+                                                {isActiveAnywhere ? 'Actif sur un canal' : 'Supprimer'}
+                                              </span>
+                                            </DropdownMenuItem>
+                                          </DropdownMenuContent>
+                                        </DropdownMenu>
+                                      );
+                                    })()}
+                                  </div>
                                 </td>
                               </tr>
                             );
@@ -1294,26 +1452,70 @@ export default function OtaChannelsPage() {
                           </div>
                         </td>
                         <td className="px-3.5 py-3 text-right">
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="outline"
-                            disabled={!b.fileAvailable}
-                            onClick={() =>
-                              setPublishTarget({
-                                mode: 'batch',
-                                selectedChannels: [],
-                                bundleId: b.bundleId,
-                                releaseNotes: b.notes || '',
-                                mandatory: false,
-                                unpause: false,
-                              })
-                            }
-                            className="h-7 px-2.5 text-[11px] gap-1 whitespace-nowrap shrink-0 border-emerald-300 text-emerald-800 hover:bg-emerald-50"
-                          >
-                            <Rocket className="w-3 h-3" />
-                            <span>Diffuser</span>
-                          </Button>
+                          <div className="inline-flex items-center justify-end gap-1.5">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={!b.fileAvailable}
+                              onClick={() =>
+                                setPublishTarget({
+                                  mode: 'batch',
+                                  selectedChannels: [],
+                                  bundleId: b.bundleId,
+                                  releaseNotes: b.notes || '',
+                                  mandatory: false,
+                                  unpause: false,
+                                })
+                              }
+                              className="h-7 px-2.5 text-[11px] gap-1 whitespace-nowrap shrink-0 border-emerald-300 text-emerald-800 hover:bg-emerald-50"
+                            >
+                              <Rocket className="w-3 h-3" />
+                              <span>Diffuser</span>
+                            </Button>
+
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  title="Détails et actions sur ce build"
+                                  className="h-7 w-7 p-0 shrink-0"
+                                >
+                                  <MoreVertical className="w-3.5 h-3.5" />
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end" className="w-48">
+                                <DropdownMenuItem
+                                  onClick={() => setBundleDetailTarget(b)}
+                                  className="text-xs gap-2 cursor-pointer"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                  <span>Détails du build</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuItem
+                                  disabled={!b.fileAvailable}
+                                  onClick={() => openBundleAuthModal('download', b)}
+                                  className="text-xs gap-2 cursor-pointer"
+                                >
+                                  <Download className="w-3.5 h-3.5" />
+                                  <span>Télécharger (.zip)</span>
+                                </DropdownMenuItem>
+                                <DropdownMenuSeparator />
+                                <DropdownMenuItem
+                                  disabled={usingChannels.length > 0}
+                                  onClick={() => openBundleAuthModal('delete', b)}
+                                  className="text-xs gap-2 cursor-pointer text-red-600 focus:text-red-700 focus:bg-red-50"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                  <span>
+                                    {usingChannels.length > 0 ? 'Actif sur un canal' : 'Supprimer'}
+                                  </span>
+                                </DropdownMenuItem>
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </div>
                         </td>
                       </tr>
                     );
@@ -1871,6 +2073,259 @@ export default function OtaChannelsPage() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      {/* Modale Détails d'un build OTA */}
+      <Dialog open={Boolean(bundleDetailTarget)} onOpenChange={(o) => !o && setBundleDetailTarget(null)}>
+        <DialogContent className="w-[calc(100%-2rem)] sm:max-w-lg rounded-xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-base flex items-center gap-2">
+              <Package className="w-4 h-4 text-emerald-700" />
+              <span>Détails du build</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs font-mono">
+              {bundleDetailTarget?.bundleId}
+            </DialogDescription>
+          </DialogHeader>
+
+          {bundleDetailTarget && (() => {
+            const detailChannels = (overview?.channels || []).filter(
+              (c) => c.activeBundleId === bundleDetailTarget.bundleId
+            );
+            return (
+              <div className="space-y-3 py-1 text-xs">
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="rounded-lg border border-border bg-muted/20 p-2.5">
+                    <div className="text-[11px] text-muted-foreground">Version</div>
+                    <div className="font-semibold text-foreground mt-0.5">v{bundleDetailTarget.version}</div>
+                  </div>
+                  <div className="rounded-lg border border-border bg-muted/20 p-2.5">
+                    <div className="text-[11px] text-muted-foreground">Taille et disponibilité</div>
+                    <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                      <span className="font-semibold text-foreground">
+                        {formatSizeMo(bundleDetailTarget.zipSizeBytes)}
+                      </span>
+                      {bundleDetailTarget.fileAvailable ? (
+                        <Badge className="bg-emerald-100 text-emerald-800 border border-emerald-200 text-[10px]">
+                          ZIP prêt
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline" className="text-amber-700 border-amber-300 text-[10px]">
+                          Archivé
+                        </Badge>
+                      )}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-border bg-muted/20 p-2.5">
+                    <div className="text-[11px] text-muted-foreground">Date de publication</div>
+                    <div className="font-medium text-foreground mt-0.5">
+                      {formatDateFr(bundleDetailTarget.publishedAt)}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-border bg-muted/20 p-2.5">
+                    <div className="text-[11px] text-muted-foreground">minVersionCode</div>
+                    <div className="font-medium text-foreground mt-0.5">{bundleDetailTarget.minVersionCode}</div>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-border bg-muted/20 p-2.5 space-y-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-muted-foreground">Empreinte SHA-256</span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => void copyManifestUrl(bundleDetailTarget.checksum)}
+                      className="h-6 px-2 text-[11px] gap-1"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>Copier</span>
+                    </Button>
+                  </div>
+                  <code className="block font-mono text-[11px] break-all text-foreground">
+                    {bundleDetailTarget.checksum}
+                  </code>
+                </div>
+
+                <div className="rounded-lg border border-border bg-muted/20 p-2.5 space-y-1">
+                  <div className="text-[11px] text-muted-foreground">Archive ZIP</div>
+                  <code className="block font-mono text-[11px] break-all text-foreground">
+                    {bundleDetailTarget.zipFilename}
+                  </code>
+                </div>
+
+                <div className="rounded-lg border border-border bg-muted/20 p-2.5 space-y-1">
+                  <div className="text-[11px] text-muted-foreground">Canaux utilisant ce build</div>
+                  <div className="flex flex-wrap gap-1.5 pt-0.5">
+                    {detailChannels.length > 0 ? (
+                      detailChannels.map((c) => (
+                        <Badge key={c.channelKey} variant="outline" className="text-[10px]">
+                          {c.appLabel}
+                        </Badge>
+                      ))
+                    ) : (
+                      <span className="text-muted-foreground">Aucun canal actif sur ce build</span>
+                    )}
+                  </div>
+                </div>
+
+                {bundleDetailTarget.notes && (
+                  <div className="rounded-lg border border-border bg-muted/20 p-2.5 space-y-1">
+                    <div className="text-[11px] text-muted-foreground">Notes de version</div>
+                    <p className="text-foreground">{bundleDetailTarget.notes}</p>
+                  </div>
+                )}
+
+                <DialogFooter className="gap-2 pt-2 flex-wrap">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={!bundleDetailTarget.fileAvailable}
+                    onClick={() => openBundleAuthModal('download', bundleDetailTarget)}
+                    className="gap-1.5 whitespace-nowrap"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Télécharger (.zip)</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={detailChannels.length > 0}
+                    onClick={() => openBundleAuthModal('delete', bundleDetailTarget)}
+                    className="gap-1.5 text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700 whitespace-nowrap"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Supprimer</span>
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setBundleDetailTarget(null)}
+                  >
+                    Fermer
+                  </Button>
+                </DialogFooter>
+              </div>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale de confirmation par mot de passe SuperAdmin (Téléchargement ou Suppression build) */}
+      <Dialog
+        open={Boolean(bundleAuthAction)}
+        onOpenChange={(o) => {
+          if (!o) {
+            setBundleAuthAction(null);
+            setAdminPassword('');
+            setAdminPasswordError(null);
+          }
+        }}
+      >
+        <DialogContent className="w-[calc(100%-2rem)] sm:max-w-md rounded-xl">
+          <DialogHeader>
+            <DialogTitle className="text-base flex items-center gap-2">
+              <Lock
+                className={`w-4 h-4 ${
+                  bundleAuthAction?.mode === 'delete' ? 'text-red-600' : 'text-emerald-700'
+                }`}
+              />
+              <span>
+                {bundleAuthAction?.mode === 'delete'
+                  ? 'Confirmer la suppression du build'
+                  : 'Télécharger le build (.zip)'}
+              </span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              {bundleAuthAction?.mode === 'delete' ? (
+                <>
+                  Saisissez votre mot de passe SuperAdmin pour supprimer définitivement{' '}
+                  <code className="font-mono font-semibold">{bundleAuthAction.bundle.bundleId}</code> (v
+                  {bundleAuthAction.bundle.version}) du catalogue et du disque.
+                </>
+              ) : (
+                <>
+                  Saisissez votre mot de passe SuperAdmin pour télécharger l'archive{' '}
+                  <code className="font-mono font-semibold">{bundleAuthAction?.bundle.zipFilename}</code> (
+                  {formatSizeMo(bundleAuthAction?.bundle.zipSizeBytes)}).
+                </>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleConfirmBundleAuthAction();
+            }}
+            className="space-y-3 py-1"
+          >
+            <div className="space-y-1.5">
+              <Label htmlFor="ota-superadmin-password" className="text-xs">
+                Mot de passe SuperAdmin
+              </Label>
+              <Input
+                id="ota-superadmin-password"
+                type="password"
+                autoComplete="current-password"
+                autoFocus
+                value={adminPassword}
+                onChange={(e) => {
+                  setAdminPassword(e.target.value);
+                  if (adminPasswordError) setAdminPasswordError(null);
+                }}
+                placeholder="Saisissez votre mot de passe..."
+                className="h-9 text-xs"
+              />
+              {adminPasswordError && (
+                <p className="text-[11px] text-red-600 font-medium">{adminPasswordError}</p>
+              )}
+            </div>
+
+            <DialogFooter className="gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setBundleAuthAction(null);
+                  setAdminPassword('');
+                  setAdminPasswordError(null);
+                }}
+              >
+                Annuler
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={busyAction !== null || !adminPassword.trim()}
+                className={
+                  bundleAuthAction?.mode === 'delete'
+                    ? 'bg-red-600 hover:bg-red-700 text-white gap-1.5 whitespace-nowrap'
+                    : 'bg-emerald-700 hover:bg-emerald-800 text-white gap-1.5 whitespace-nowrap'
+                }
+              >
+                {busyAction !== null ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : bundleAuthAction?.mode === 'delete' ? (
+                  <Trash2 className="w-3.5 h-3.5" />
+                ) : (
+                  <Download className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {busyAction !== null
+                    ? 'Vérification...'
+                    : bundleAuthAction?.mode === 'delete'
+                      ? 'Supprimer'
+                      : 'Télécharger'}
+                </span>
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

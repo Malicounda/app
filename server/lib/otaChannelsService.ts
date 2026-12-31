@@ -69,7 +69,7 @@ export interface PublicOtaManifest {
 const CHANNEL_KEY_REGEX = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 const BUNDLE_ID_REGEX = /^[a-zA-Z0-9._-]{1,64}$/;
 const ZIP_FILENAME_REGEX = /^[a-zA-Z0-9._-]+\.zip$/;
-const MAX_PERSISTED_BUNDLES = 10;
+const MAX_PERSISTED_BUNDLES = 15;
 
 const BUILTIN_CHANNELS: Array<{
   channelKey: string;
@@ -145,6 +145,10 @@ function getDistOtaDir(): string {
 export function getPersistentBundlesDir(): string {
   const envDir = process.env.OTA_PERSISTENT_DIR?.trim();
   if (envDir) return envDir;
+  // En production VPS, systemd ProtectSystem=strict autorise l'écriture dans /var/lib/scodi/uploads
+  if (fs.existsSync('/var/lib/scodi/uploads')) {
+    return '/var/lib/scodi/uploads/ota-bundles';
+  }
   if (fs.existsSync('/var/lib/scodi')) {
     return '/var/lib/scodi/ota-bundles';
   }
@@ -168,14 +172,18 @@ export function resolveBundleZipPath(rawFilename: string): string | null {
   const safeName = path.basename(String(rawFilename || '').trim());
   if (!safeName || !ZIP_FILENAME_REGEX.test(safeName)) return null;
 
-  const candidates = [
-    path.join(getPersistentBundlesDir(), safeName),
-    path.join(getDistOtaDir(), 'bundles', safeName),
-  ];
+  const candidateDirs = Array.from(
+    new Set([
+      getPersistentBundlesDir(),
+      '/var/lib/scodi/uploads/ota-bundles',
+      '/var/lib/scodi/ota-bundles',
+      path.join(getDistOtaDir(), 'bundles'),
+    ])
+  );
 
-  for (const filePath of candidates) {
+  for (const dir of candidateDirs) {
     try {
-      const resolved = path.resolve(filePath);
+      const resolved = path.resolve(path.join(dir, safeName));
       if (fs.existsSync(resolved) && fs.statSync(resolved).isFile()) {
         return resolved;
       }
@@ -944,4 +952,141 @@ export async function deleteOtaChannel(channelKey: string, actor: OtaActor): Pro
     `,
     [cleanKey, ch.active_bundle_id || null, actor.id, actor.name]
   );
+}
+
+export async function getOtaBundleForDownload(bundleId: string): Promise<{
+  bundleId: string;
+  version: string;
+  zipFilename: string;
+  checksum: string;
+  filePath: string;
+}> {
+  await ensureOtaChannelTables();
+  const cleanId = String(bundleId || '').trim();
+  if (!BUNDLE_ID_REGEX.test(cleanId)) {
+    throw new Error('Identifiant de build invalide.');
+  }
+
+  const res = await pg.query(
+    `SELECT bundle_id, version, zip_filename, checksum FROM ota_bundles_catalog WHERE bundle_id = $1 LIMIT 1`,
+    [cleanId]
+  );
+  const row = res.rows?.[0];
+  if (!row) {
+    throw new Error(`Build "${cleanId}" introuvable dans le catalogue.`);
+  }
+
+  const safeZip = path.basename(String(row.zip_filename || ''));
+  const filePath = resolveBundleZipPath(safeZip);
+  if (!filePath) {
+    throw new Error(`Archive ZIP indisponible sur le disque pour le build "${cleanId}" (build archivé).`);
+  }
+
+  return {
+    bundleId: String(row.bundle_id),
+    version: String(row.version || '1.2.3'),
+    zipFilename: safeZip,
+    checksum: String(row.checksum || ''),
+    filePath,
+  };
+}
+
+export async function recordOtaBundleDownloadAudit(
+  bundle: { bundleId: string; version: string; zipFilename: string },
+  actor: OtaActor
+): Promise<void> {
+  await ensureOtaChannelTables();
+  await pg.query(
+    `
+      INSERT INTO ota_channel_audit_logs (
+        channel_key, action, to_bundle_id, actor_user_id, actor_name, details_json
+      ) VALUES ('catalog', 'download_bundle', $1, $2, $3, $4::jsonb)
+    `,
+    [
+      bundle.bundleId,
+      actor.id,
+      actor.name,
+      JSON.stringify({ version: bundle.version, zipFilename: bundle.zipFilename }),
+    ]
+  );
+}
+
+export async function deleteOtaBundle(
+  bundleId: string,
+  actor: OtaActor
+): Promise<{ bundleId: string; version: string; deletedFile: boolean }> {
+  await ensureOtaChannelTables();
+  const cleanId = String(bundleId || '').trim();
+  if (!BUNDLE_ID_REGEX.test(cleanId)) {
+    throw new Error('Identifiant de build invalide.');
+  }
+
+  const bundleRes = await pg.query(
+    `SELECT bundle_id, version, zip_filename FROM ota_bundles_catalog WHERE bundle_id = $1 LIMIT 1`,
+    [cleanId]
+  );
+  const bundle = bundleRes.rows?.[0];
+  if (!bundle) {
+    throw new Error(`Build "${cleanId}" introuvable dans le catalogue.`);
+  }
+
+  // Garde-fou strict : impossible de supprimer un build actuellement actif sur un canal
+  const activeRes = await pg.query(
+    `SELECT channel_key, app_label FROM ota_channel_releases WHERE active_bundle_id = $1`,
+    [cleanId]
+  );
+  if ((activeRes.rows || []).length > 0) {
+    const labels = activeRes.rows.map((r: any) => String(r.app_label || r.channel_key)).join(', ');
+    throw new Error(
+      `Impossible de supprimer ce build car il est actuellement actif sur : ${labels}. Basculez d'abord ces canaux vers une autre version.`
+    );
+  }
+
+  const safeZip = path.basename(String(bundle.zip_filename || ''));
+  let deletedFile = false;
+  if (safeZip && ZIP_FILENAME_REGEX.test(safeZip)) {
+    const writableDirs = Array.from(
+      new Set([
+        getPersistentBundlesDir(),
+        '/var/lib/scodi/uploads/ota-bundles',
+        '/var/lib/scodi/ota-bundles',
+      ])
+    );
+    for (const dir of writableDirs) {
+      const target = path.resolve(path.join(dir, safeZip));
+      try {
+        if (fs.existsSync(target) && fs.statSync(target).isFile()) {
+          fs.unlinkSync(target);
+          deletedFile = true;
+        }
+      } catch {
+        // ignore read-only or missing dirs
+      }
+    }
+  }
+
+  await pg.query(`DELETE FROM ota_bundles_catalog WHERE bundle_id = $1`, [cleanId]);
+  await pg.query(
+    `
+      INSERT INTO ota_channel_audit_logs (
+        channel_key, action, from_bundle_id, actor_user_id, actor_name, details_json
+      ) VALUES ('catalog', 'delete_bundle', $1, $2, $3, $4::jsonb)
+    `,
+    [
+      cleanId,
+      actor.id,
+      actor.name,
+      JSON.stringify({
+        version: String(bundle.version || ''),
+        zipFilename: safeZip,
+        deletedFile,
+      }),
+    ]
+  );
+
+  return {
+    bundleId: cleanId,
+    version: String(bundle.version || ''),
+    deletedFile,
+  };
 }

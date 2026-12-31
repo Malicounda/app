@@ -1,12 +1,19 @@
+import fs from 'node:fs';
+import crypto from 'node:crypto';
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { requireSuperAdmin } from './superadmin-api-center.routes.js';
+import { comparePassword } from '../lib/passwordHash.js';
+import { storage } from '../storage.js';
 import {
   createOtaChannel,
+  deleteOtaBundle,
   deleteOtaChannel,
+  getOtaBundleForDownload,
   getOtaChannelsOverview,
   publishBundleToChannels,
+  recordOtaBundleDownloadAudit,
   rollbackOtaChannel,
   syncCurrentBuildToOtaCatalog,
   updateOtaChannelConfig,
@@ -59,6 +66,30 @@ const publishSingleSchema = z.object({
   unpause: z.boolean().optional(),
   autoPublish: z.boolean().optional(),
 });
+
+const superAdminPasswordSchema = z.object({
+  password: z.string().min(1, 'Mot de passe SuperAdmin requis.').max(256),
+});
+
+async function verifySuperAdminPassword(req: Request, rawPassword: string): Promise<boolean> {
+  const sessionUser = ((req.session as any)?.user || req.user) as any;
+  const userId = Number(sessionUser?.id);
+  if (!Number.isInteger(userId) || userId <= 0) return false;
+
+  const user = await storage.getUser(userId);
+  if (!user || !user.password) return false;
+
+  const stored = String(user.password);
+  const isBcryptHash = /^\$2[aby]\$/.test(stored) && stored.length >= 59 && stored.length <= 64;
+  if (isBcryptHash) {
+    return comparePassword(rawPassword, stored);
+  }
+
+  const a = Buffer.from(rawPassword, 'utf8');
+  const b = Buffer.from(stored, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
 
 function extractActor(req: Request) {
   const user = req.user as any;
@@ -237,6 +268,73 @@ router.delete('/channels/:channelKey', async (req: Request, res: Response) => {
   } catch (err: any) {
     console.error('[DELETE /superadmin/ota-channels/channels/:channelKey]', err);
     return res.status(400).json({ message: err?.message || 'Suppression du canal impossible.' });
+  }
+});
+
+router.post('/bundles/:bundleId/download', async (req: Request, res: Response) => {
+  try {
+    const parsed = superAdminPasswordSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ message: 'Mot de passe SuperAdmin requis pour télécharger un build.' });
+    }
+
+    const passwordOk = await verifySuperAdminPassword(req, parsed.data.password);
+    if (!passwordOk) {
+      return res.status(403).json({ message: 'Mot de passe SuperAdmin incorrect.' });
+    }
+
+    const bundleId = String(req.params.bundleId || '').trim();
+    const bundle = await getOtaBundleForDownload(bundleId);
+    await recordOtaBundleDownloadAudit(bundle, extractActor(req));
+
+    const stat = fs.statSync(bundle.filePath);
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${bundle.zipFilename}"`);
+    res.setHeader('Content-Length', String(stat.size));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Bundle-Sha256', bundle.checksum);
+
+    const stream = fs.createReadStream(bundle.filePath);
+    stream.on('error', (err) => {
+      console.error('[POST /superadmin/ota-channels/bundles/:bundleId/download] stream error', err);
+      if (!res.headersSent) {
+        res.status(500).json({ message: 'Erreur lors de la lecture du fichier ZIP.' });
+      }
+    });
+    return stream.pipe(res);
+  } catch (err: any) {
+    console.error('[POST /superadmin/ota-channels/bundles/:bundleId/download]', err);
+    return res.status(400).json({ message: err?.message || 'Téléchargement du build impossible.' });
+  }
+});
+
+router.delete('/bundles/:bundleId', async (req: Request, res: Response) => {
+  try {
+    const parsed = superAdminPasswordSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({ message: 'Mot de passe SuperAdmin requis pour supprimer un build.' });
+    }
+
+    const passwordOk = await verifySuperAdminPassword(req, parsed.data.password);
+    if (!passwordOk) {
+      return res.status(403).json({ message: 'Mot de passe SuperAdmin incorrect.' });
+    }
+
+    const bundleId = String(req.params.bundleId || '').trim();
+    const deleted = await deleteOtaBundle(bundleId, extractActor(req));
+    const overview = await getOtaChannelsOverview();
+    return res.json({
+      ok: true,
+      deleted,
+      overview,
+      message: `Build ${deleted.bundleId} (v${deleted.version}) supprimé du catalogue${
+        deleted.deletedFile ? ' et du disque' : ''
+      }.`,
+    });
+  } catch (err: any) {
+    console.error('[DELETE /superadmin/ota-channels/bundles/:bundleId]', err);
+    return res.status(400).json({ message: err?.message || 'Suppression du build impossible.' });
   }
 });
 
