@@ -400,13 +400,16 @@ export async function evaluateLoginDeviceSecurity(params: {
     params.isSuperAdmin &&
     (effectiveDeviceType === 'WEB_BROWSER' || effectiveDeviceType === 'DESKTOP_APP');
 
-  // 2. Vérification de signature de build (active dès qu'au moins un build officiel est enregistré pour ce canal)
+  // 2. Vérification de signature de build (ciblée par canal d'application pour éviter tout blocage croisé)
   if (info.client_type === 'APK' || info.client_type === 'DESKTOP') {
+    const effectiveChannel = String(info.app_channel || '').trim().toLowerCase() || 'all';
     const activeCountRes = await pg.query(
       `SELECT COUNT(*)::int AS total
        FROM allowed_client_builds
-       WHERE client_type = $1 AND is_active = true`,
-      [info.client_type]
+       WHERE client_type = $1
+         AND is_active = true
+         AND (LOWER(app_channel) = $2 OR LOWER(app_channel) = 'all')`,
+      [info.client_type, effectiveChannel]
     );
     const activeBuildsCount = Number(activeCountRes.rows[0]?.total || 0);
 
@@ -423,7 +426,7 @@ export async function evaluateLoginDeviceSecurity(params: {
             deviceUuid: info.device_uuid,
             uuidSource: info.uuid_source,
             ipAddress,
-            details: { reason: 'missing_app_signature_hash' },
+            details: { reason: 'missing_app_signature_hash', app_channel: effectiveChannel },
           });
           return {
             allowed: false,
@@ -443,8 +446,9 @@ export async function evaluateLoginDeviceSecurity(params: {
            WHERE client_type = $1
              AND LOWER(signature_hash) = LOWER($2)
              AND is_active = true
+             AND (LOWER(app_channel) = $3 OR LOWER(app_channel) = 'all')
            LIMIT 1`,
-          [info.client_type, info.app_signature_hash]
+          [info.client_type, info.app_signature_hash, effectiveChannel]
         );
         if (buildRes.rows.length === 0) {
           if (!isSuperAdminSafeChannel) {
@@ -458,7 +462,11 @@ export async function evaluateLoginDeviceSecurity(params: {
               deviceUuid: info.device_uuid,
               uuidSource: info.uuid_source,
               ipAddress,
-              details: { signature_hash: info.app_signature_hash },
+              details: {
+                signature_hash: info.app_signature_hash,
+                app_channel: effectiveChannel,
+                device_name: info.device_name || null,
+              },
             });
             return {
               allowed: false,

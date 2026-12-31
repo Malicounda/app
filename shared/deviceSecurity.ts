@@ -54,6 +54,19 @@ export interface AllowedClientBuildRecord {
   registeredByUserId: number | null;
   createdAt: string;
   updatedAt: string;
+  observedUsersCount?: number;
+  lastSeenAt?: string | null;
+}
+
+export interface ObservedClientBuildRecord {
+  clientType: 'APK' | 'DESKTOP';
+  appChannel: string;
+  signatureHash: string;
+  usersCount: number;
+  lastSeenAt: string | null;
+  sampleDeviceName: string | null;
+  sampleUsernames: string[];
+  source: 'active_user' | 'blocked_attempt';
 }
 
 export interface DeviceRoleFilterOption {

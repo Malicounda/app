@@ -37,17 +37,28 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
   AlertTriangle,
   BarChart3,
   Camera,
   CameraOff,
   CheckCircle2,
+  Copy,
   Cpu,
+  Eye,
+  FileUp,
   Globe,
   Link2,
   Loader2,
   Monitor,
   MonitorSmartphone,
+  MoreVertical,
   PackageCheck,
   Plus,
   Search,
@@ -56,6 +67,7 @@ import {
   ShieldAlert,
   ShieldCheck,
   Smartphone,
+  Sparkles,
   Tablet,
   Trash2,
   Unlink,
@@ -71,6 +83,7 @@ import {
   type DeviceRoleFilterOption,
   type DeviceSecurityAuditLogRecord,
   type DynamicAppOption,
+  type ObservedClientBuildRecord,
   type OfficialDeviceType,
   type UserDeviceSecurityRecord,
 } from "@shared/deviceSecurity";
@@ -354,6 +367,9 @@ export default function DevicesPage() {
   const [buildVersion, setBuildVersion] = useState("");
   const [buildHash, setBuildHash] = useState("");
   const [buildNotes, setBuildNotes] = useState("");
+  const [buildIsActive, setBuildIsActive] = useState(true);
+  const [hashingLocalFile, setHashingLocalFile] = useState(false);
+  const [buildDetailTarget, setBuildDetailTarget] = useState<AllowedClientBuildRecord | null>(null);
   const [deleteBuildTarget, setDeleteBuildTarget] = useState<AllowedClientBuildRecord | null>(null);
 
   const { data: overviewData, isLoading: loadingOverview } = useQuery<DevicesOverviewResponse>({
@@ -373,7 +389,10 @@ export default function DevicesPage() {
     staleTime: 20_000,
   });
 
-  const { data: buildsData, isLoading: loadingBuilds } = useQuery<{ builds: AllowedClientBuildRecord[] }>({
+  const { data: buildsData, isLoading: loadingBuilds } = useQuery<{
+    builds: AllowedClientBuildRecord[];
+    observedBuilds?: ObservedClientBuildRecord[];
+  }>({
     queryKey: ["/api/superadmin/devices/builds"],
     queryFn: () => apiRequest({ url: "/api/superadmin/devices/builds", method: "GET" }),
     staleTime: 20_000,
@@ -509,7 +528,7 @@ export default function DevicesPage() {
           versionLabel: buildVersion.trim(),
           signatureHash: buildHash.trim(),
           notes: buildNotes.trim() || undefined,
-          isActive: true,
+          isActive: buildIsActive,
         },
       }),
     onSuccess: () => {
@@ -518,9 +537,12 @@ export default function DevicesPage() {
       setBuildVersion("");
       setBuildHash("");
       setBuildNotes("");
+      setBuildIsActive(true);
       toast({
-        title: "Build autorisé enregistré",
-        description: "La signature SHA-256 est active dans la liste officielle.",
+        title: "Build officiel enregistré",
+        description: buildIsActive
+          ? "La signature SHA-256 est active en contrôle strict pour ce canal."
+          : "La signature a été ajoutée en mode observation.",
       });
     },
     onError: (err: any) => {
@@ -531,6 +553,73 @@ export default function DevicesPage() {
       });
     },
   });
+
+  const quickAuthorizeBuildMutation = useMutation({
+    mutationFn: (obs: ObservedClientBuildRecord) =>
+      apiRequest({
+        url: "/api/superadmin/devices/builds",
+        method: "POST",
+        data: {
+          clientType: obs.clientType,
+          appChannel: obs.appChannel,
+          versionLabel: obs.clientType === "DESKTOP" ? "1.0.0" : "1.2.4",
+          signatureHash: obs.signatureHash,
+          notes: `Validé automatiquement depuis terrain (${obs.sampleDeviceName || obs.appChannel})`,
+          isActive: true,
+        },
+      }),
+    onSuccess: (_data, obs) => {
+      invalidateAllDeviceQueries();
+      toast({
+        title: "Build autorisé en 1 clic",
+        description: `${obs.appChannel} (${obs.signatureHash.slice(0, 12)}...) est désormais officiel et actif.`,
+      });
+    },
+    onError: (err: any) => {
+      toast({
+        title: "Autorisation impossible",
+        description: err?.message || "Erreur lors de l'enregistrement automatique.",
+        variant: "destructive",
+      });
+    },
+  });
+
+  const copyHashToClipboard = async (hash: string) => {
+    try {
+      await navigator.clipboard.writeText(hash);
+      toast({ title: "Empreinte copiée", description: `${hash.slice(0, 20)}...` });
+    } catch {
+      toast({ title: "Copie impossible", description: hash, variant: "destructive" });
+    }
+  };
+
+  const handleHashLocalDesktopFile = async (file: File | null | undefined) => {
+    if (!file) return;
+    setHashingLocalFile(true);
+    try {
+      const buffer = await file.arrayBuffer();
+      const digest = await window.crypto.subtle.digest("SHA-256", buffer);
+      const hex = Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+      setBuildHash(hex);
+      if (!buildNotes.trim()) {
+        setBuildNotes(`Calculé depuis ${file.name}`);
+      }
+      toast({
+        title: "SHA-256 calculé",
+        description: `Empreinte générée depuis ${file.name} (${hex.slice(0, 14)}...).`,
+      });
+    } catch {
+      toast({
+        title: "Calcul impossible",
+        description: "Impossible de calculer le SHA-256 de ce fichier.",
+        variant: "destructive",
+      });
+    } finally {
+      setHashingLocalFile(false);
+    }
+  };
 
   const patchBuildMutation = useMutation({
     mutationFn: (payload: { id: number; isActive?: boolean; deprecatedAt?: string | null }) =>
@@ -580,6 +669,7 @@ export default function DevicesPage() {
 
   const users = usersData?.users ?? [];
   const builds = buildsData?.builds ?? [];
+  const observedBuilds = buildsData?.observedBuilds ?? [];
   const auditLogs = auditData?.logs ?? [];
   const metrics = overviewData?.metrics;
 
@@ -1331,117 +1421,259 @@ export default function DevicesPage() {
 
       {/* ONGLET 2 : BUILDS AUTORISÉS */}
       {activeTab === "builds" && (
-        <div className="bg-card rounded-lg border border-border shadow-2xs overflow-hidden">
-          {loadingBuilds ? (
-            <div className="py-12 flex items-center justify-center gap-2 text-sm text-muted-foreground">
-              <Loader2 className="h-5 w-5 animate-spin" />
-              Chargement des builds officiels...
-            </div>
-          ) : builds.length === 0 ? (
-            <div className="py-12 px-4 text-center space-y-2">
-              <Shield className="h-8 w-8 mx-auto text-muted-foreground/60" />
-              <div className="text-sm font-semibold text-foreground">
-                Aucun build officiel enregistré (mode observation actif)
+        <div className="space-y-3">
+          {/* Empreintes détectées automatiquement sur le terrain (autorisation 1 clic) */}
+          {observedBuilds.length > 0 && (
+            <div className="bg-emerald-50/70 dark:bg-emerald-950/30 rounded-lg border border-emerald-200 dark:border-emerald-800/70 overflow-hidden">
+              <div className="px-3.5 py-2.5 border-b border-emerald-200/80 dark:border-emerald-800/70 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-emerald-900 dark:text-emerald-200">
+                  <Sparkles className="h-4 w-4 text-emerald-700 shrink-0" />
+                  <span>
+                    Empreintes détectées automatiquement sur le terrain ({observedBuilds.length})
+                  </span>
+                </div>
+                <span className="text-[11px] text-emerald-800/80 dark:text-emerald-300/80">
+                  Autorisez un build officiel en 1 clic sans saisir le SHA-256 à la main
+                </span>
               </div>
-              <p className="text-xs text-muted-foreground max-w-md mx-auto">
-                Tant qu&apos;aucun hash SHA-256 actif n&apos;est enregistré pour un type de client (`APK` ou `DESKTOP`), le serveur journalise sans bloquer. Utilisez le bouton ci-dessus ou le script CLI `scripts/register-build-hash.mjs`.
-              </p>
-            </div>
-          ) : (
-            <div className="w-full overflow-x-auto">
-              <table className="w-full min-w-[860px] table-fixed text-xs sm:text-sm divide-y divide-border">
-                <colgroup>
-                  <col className="w-[11%]" />
-                  <col className="w-[14%]" />
-                  <col className="w-[12%]" />
-                  <col className="w-[27%]" />
-                  <col className="w-[14%]" />
-                  <col className="w-[22%]" />
-                </colgroup>
-                <thead className="bg-muted/60 text-[11px] uppercase tracking-wider text-muted-foreground">
-                  <tr>
-                    <th className="px-3 py-2.5 text-left font-semibold truncate">Client</th>
-                    <th className="px-3 py-2.5 text-left font-semibold truncate">Application</th>
-                    <th className="px-3 py-2.5 text-left font-semibold truncate">Version</th>
-                    <th className="px-3 py-2.5 text-left font-semibold truncate">Signature SHA-256</th>
-                    <th className="px-3 py-2.5 text-left font-semibold truncate">Statut</th>
-                    <th className="px-3 py-2.5 text-right font-semibold truncate">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border/70">
-                  {builds.map((b) => {
-                    const isDeprecated =
-                      Boolean(b.deprecatedAt) && new Date(b.deprecatedAt!).getTime() <= Date.now();
-                    return (
-                      <tr key={b.id} className="h-[52px] hover:bg-muted/35">
-                        <td className="px-3 py-2 font-semibold">{b.clientType}</td>
-                        <td className="px-3 py-2 truncate text-muted-foreground">{b.appChannel}</td>
-                        <td className="px-3 py-2 font-mono text-xs truncate">{b.versionLabel}</td>
-                        <td className="px-3 py-2 font-mono text-[11px] truncate" title={b.signatureHash}>
-                          {b.signatureHash}
-                        </td>
-                        <td className="px-3 py-2 whitespace-nowrap">
-                          {!b.isActive ? (
-                            <Badge variant="destructive" className="text-[10px]">Révoqué</Badge>
-                          ) : isDeprecated ? (
-                            <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-300 text-[10px]">
-                              Déprécié (MAJ)
-                            </Badge>
-                          ) : (
-                            <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px]">
-                              Actif
-                            </Badge>
-                          )}
-                        </td>
-                        <td className="px-3 py-2 text-right">
-                          <div className="inline-flex items-center gap-1.5 justify-end">
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              className="h-7 px-2 text-xs whitespace-nowrap shrink-0"
-                              onClick={() =>
-                                patchBuildMutation.mutate({
-                                  id: b.id,
-                                  deprecatedAt: isDeprecated ? null : "now",
-                                })
-                              }
-                            >
-                              {isDeprecated ? "Retirer MAJ" : "Déprécier"}
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              className="h-7 px-2 text-xs whitespace-nowrap shrink-0"
-                              onClick={() =>
-                                patchBuildMutation.mutate({
-                                  id: b.id,
-                                  isActive: !b.isActive,
-                                })
-                              }
-                            >
-                              {b.isActive ? "Désactiver" : "Activer"}
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              className="h-7 px-2 text-xs text-red-600 border-red-200 hover:bg-red-50 shrink-0"
-                              onClick={() => setDeleteBuildTarget(b)}
-                              title="Supprimer ce build"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
+              <div className="divide-y divide-emerald-200/60 dark:divide-emerald-800/50">
+                {observedBuilds.map((obs) => (
+                  <div
+                    key={`${obs.clientType}:${obs.signatureHash}`}
+                    className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <Badge variant="outline" className="bg-background text-[10px] font-semibold">
+                          {obs.clientType}
+                        </Badge>
+                        <span className="font-semibold text-foreground">{obs.appChannel}</span>
+                        <span className="text-[11px] text-muted-foreground">
+                          {obs.usersCount} appareil(s) - {obs.sampleDeviceName || "Client observé"}
+                        </span>
+                        {obs.source === "blocked_attempt" && (
+                          <Badge variant="destructive" className="text-[10px]">
+                            Tentative bloquée
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 flex-wrap text-[11px] text-muted-foreground">
+                        <code className="font-mono text-[10px] text-foreground/85">
+                          SHA-256 : {obs.signatureHash.slice(0, 24)}...
+                        </code>
+                        {obs.lastSeenAt && <span>- Vu le {formatDateTime(obs.lastSeenAt)}</span>}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        className="h-7 px-2.5 text-[11px] whitespace-nowrap shrink-0 bg-background"
+                        onClick={() => {
+                          setBuildClientType(obs.clientType);
+                          setBuildAppChannel(obs.appChannel);
+                          setBuildVersion(obs.clientType === "DESKTOP" ? "1.0.0" : "1.2.4");
+                          setBuildHash(obs.signatureHash);
+                          setBuildNotes(`Observé sur ${obs.sampleDeviceName || obs.appChannel}`);
+                          setBuildIsActive(true);
+                          setAddBuildOpen(true);
+                        }}
+                      >
+                        Personnaliser
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={quickAuthorizeBuildMutation.isPending}
+                        className="h-7 px-2.5 text-[11px] bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap shrink-0 gap-1"
+                        onClick={() => quickAuthorizeBuildMutation.mutate(obs)}
+                      >
+                        <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                        <span>Autoriser</span>
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
+
+          <div className="bg-card rounded-lg border border-border shadow-2xs overflow-hidden">
+            {loadingBuilds ? (
+              <div className="py-12 flex items-center justify-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="h-5 w-5 animate-spin" />
+                Chargement des builds officiels...
+              </div>
+            ) : builds.length === 0 ? (
+              <div className="py-12 px-4 text-center space-y-2">
+                <Shield className="h-8 w-8 mx-auto text-muted-foreground/60" />
+                <div className="text-sm font-semibold text-foreground">
+                  Aucun build officiel enregistré (mode observation actif)
+                </div>
+                <p className="text-xs text-muted-foreground max-w-md mx-auto">
+                  Dès qu&apos;un APK ou un logiciel Desktop officiel se connecte, son empreinte apparaît ci-dessus pour autorisation en 1 clic. Tant qu&apos;aucun build actif n&apos;est enregistré sur un canal, le serveur journalise sans bloquer.
+                </p>
+              </div>
+            ) : (
+              <div className="w-full overflow-x-auto">
+                <table className="w-full min-w-[920px] table-fixed text-xs sm:text-sm divide-y divide-border">
+                  <colgroup>
+                    <col className="w-[10%]" />
+                    <col className="w-[14%]" />
+                    <col className="w-[10%]" />
+                    <col className="w-[13%]" />
+                    <col className="w-[23%]" />
+                    <col className="w-[14%]" />
+                    <col className="w-[16%]" />
+                  </colgroup>
+                  <thead className="bg-muted/60 text-[11px] uppercase tracking-wider text-muted-foreground">
+                    <tr>
+                      <th className="px-3 py-2.5 text-left font-semibold truncate">Client</th>
+                      <th className="px-3 py-2.5 text-left font-semibold truncate">Application</th>
+                      <th className="px-3 py-2.5 text-left font-semibold truncate">Version</th>
+                      <th className="px-3 py-2.5 text-left font-semibold truncate">Appareils vus</th>
+                      <th className="px-3 py-2.5 text-left font-semibold truncate">Signature SHA-256</th>
+                      <th className="px-3 py-2.5 text-left font-semibold truncate">Statut</th>
+                      <th className="px-3 py-2.5 text-right font-semibold truncate">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/70">
+                    {builds.map((b) => {
+                      const isDeprecated =
+                        Boolean(b.deprecatedAt) && new Date(b.deprecatedAt!).getTime() <= Date.now();
+                      return (
+                        <tr key={b.id} className="h-[54px] hover:bg-muted/35">
+                          <td className="px-3 py-2 font-semibold">{b.clientType}</td>
+                          <td className="px-3 py-2 truncate text-muted-foreground" title={b.appChannel}>
+                            {b.appChannel}
+                          </td>
+                          <td className="px-3 py-2 font-mono text-xs truncate">v{b.versionLabel.replace(/^v/i, "")}</td>
+                          <td className="px-3 py-2">
+                            <div className="text-xs font-medium text-foreground">
+                              {b.observedUsersCount ?? 0} actif(s)
+                            </div>
+                            <div className="text-[10px] text-muted-foreground truncate">
+                              {b.lastSeenAt ? formatDateTime(b.lastSeenAt) : "Pas encore observé"}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2">
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <code className="font-mono text-[11px] truncate text-muted-foreground" title={b.signatureHash}>
+                                {b.signatureHash.slice(0, 18)}...
+                              </code>
+                              <button
+                                type="button"
+                                onClick={() => void copyHashToClipboard(b.signatureHash)}
+                                title="Copier l'empreinte SHA-256 complète"
+                                className="text-muted-foreground hover:text-foreground shrink-0"
+                              >
+                                <Copy className="h-3 w-3" />
+                              </button>
+                            </div>
+                          </td>
+                          <td className="px-3 py-2 whitespace-nowrap">
+                            {!b.isActive ? (
+                              <Badge variant="outline" className="bg-slate-100 text-slate-700 border-slate-300 text-[10px]">
+                                Observation
+                              </Badge>
+                            ) : isDeprecated ? (
+                              <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-300 text-[10px]">
+                                Déprécié (MAJ)
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 text-[10px]">
+                                Actif (Strict)
+                              </Badge>
+                            )}
+                          </td>
+                          <td className="px-3 py-2 text-right">
+                            <div className="inline-flex items-center gap-1 justify-end">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={patchBuildMutation.isPending}
+                                className={`h-7 px-2.5 text-[11px] whitespace-nowrap shrink-0 ${
+                                  b.isActive
+                                    ? "text-amber-800 border-amber-200 hover:bg-amber-50"
+                                    : "text-emerald-800 border-emerald-200 hover:bg-emerald-50"
+                                }`}
+                                onClick={() =>
+                                  patchBuildMutation.mutate({
+                                    id: b.id,
+                                    isActive: !b.isActive,
+                                  })
+                                }
+                              >
+                                {b.isActive ? "Observation" : "Activer"}
+                              </Button>
+
+                              <DropdownMenu>
+                                <DropdownMenuTrigger asChild>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="ghost"
+                                    title="Détails et actions sur ce build"
+                                    className="h-7 w-7 p-0 shrink-0"
+                                  >
+                                    <MoreVertical className="h-3.5 w-3.5" />
+                                  </Button>
+                                </DropdownMenuTrigger>
+                                <DropdownMenuContent align="end" className="w-52">
+                                  <DropdownMenuItem
+                                    onClick={() => setBuildDetailTarget(b)}
+                                    className="text-xs gap-2 cursor-pointer"
+                                  >
+                                    <Eye className="h-3.5 w-3.5" />
+                                    <span>Détails et SHA-256</span>
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    onClick={() =>
+                                      patchBuildMutation.mutate({
+                                        id: b.id,
+                                        deprecatedAt: isDeprecated ? null : "now",
+                                      })
+                                    }
+                                    className="text-xs gap-2 cursor-pointer"
+                                  >
+                                    <AlertTriangle className="h-3.5 w-3.5 text-amber-600" />
+                                    <span>{isDeprecated ? "Retirer avertissement MAJ" : "Déprécier (MAJ)"}</span>
+                                  </DropdownMenuItem>
+                                  <DropdownMenuItem
+                                    onClick={() =>
+                                      patchBuildMutation.mutate({
+                                        id: b.id,
+                                        isActive: !b.isActive,
+                                      })
+                                    }
+                                    className="text-xs gap-2 cursor-pointer"
+                                  >
+                                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-700" />
+                                    <span>{b.isActive ? "Passer en Observation" : "Activer (Mode strict)"}</span>
+                                  </DropdownMenuItem>
+                                  <DropdownMenuSeparator />
+                                  <DropdownMenuItem
+                                    onClick={() => setDeleteBuildTarget(b)}
+                                    className="text-xs gap-2 cursor-pointer text-red-600 focus:text-red-700 focus:bg-red-50"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                    <span>Supprimer</span>
+                                  </DropdownMenuItem>
+                                </DropdownMenuContent>
+                              </DropdownMenu>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
         </div>
       )}
 
@@ -2039,7 +2271,7 @@ export default function DevicesPage() {
           <DialogHeader>
             <DialogTitle>Enregistrer un build officiel autorisé</DialogTitle>
             <DialogDescription>
-              Ajoutez l&apos;empreinte SHA-256 du certificat de signature APK ou du fichier app.asar Desktop.
+              Ajoutez l&apos;empreinte SHA-256 du certificat APK ou calculez-la directement depuis le fichier app.asar Desktop.
             </DialogDescription>
           </DialogHeader>
 
@@ -2049,7 +2281,15 @@ export default function DevicesPage() {
                 <Label>Type de client</Label>
                 <Select
                   value={buildClientType}
-                  onValueChange={(v) => setBuildClientType(v as "APK" | "DESKTOP")}
+                  onValueChange={(v) => {
+                    const nextType = v as "APK" | "DESKTOP";
+                    setBuildClientType(nextType);
+                    if (nextType === "DESKTOP" && buildAppChannel.endsWith("-apk")) {
+                      setBuildAppChannel("chasse-desktop");
+                    } else if (nextType === "APK" && buildAppChannel.endsWith("-desktop")) {
+                      setBuildAppChannel("chasse-apk");
+                    }
+                  }}
                 >
                   <SelectTrigger>
                     <SelectValue />
@@ -2065,7 +2305,7 @@ export default function DevicesPage() {
                 <Input
                   value={buildAppChannel}
                   onChange={(e) => setBuildAppChannel(e.target.value)}
-                  placeholder="ex: chasse-desktop, alerte-apk, cites-apk"
+                  placeholder="ex: chasse-desktop, chasse-apk, alerte-apk, cites-apk"
                 />
               </div>
             </div>
@@ -2075,12 +2315,29 @@ export default function DevicesPage() {
               <Input
                 value={buildVersion}
                 onChange={(e) => setBuildVersion(e.target.value)}
-                placeholder="ex: 1.0.5"
+                placeholder="ex: 1.2.4 ou 1.0.0"
               />
             </div>
 
             <div className="space-y-1.5">
-              <Label>Signature SHA-256 (64 caractères hexadécimaux)</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label>Signature SHA-256 (64 caractères hexadécimaux)</Label>
+                {buildClientType === "DESKTOP" && (
+                  <label className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:underline cursor-pointer whitespace-nowrap">
+                    <FileUp className="h-3.5 w-3.5 shrink-0" />
+                    <span>{hashingLocalFile ? "Calcul..." : "Lire app.asar"}</span>
+                    <input
+                      type="file"
+                      accept=".asar"
+                      className="hidden"
+                      onChange={(e) => {
+                        void handleHashLocalDesktopFile(e.target.files?.[0]);
+                        e.target.value = "";
+                      }}
+                    />
+                  </label>
+                )}
+              </div>
               <Input
                 value={buildHash}
                 onChange={(e) => setBuildHash(e.target.value)}
@@ -2097,6 +2354,16 @@ export default function DevicesPage() {
                 placeholder="ex: Release production signée"
               />
             </div>
+
+            <div className="flex items-center justify-between rounded-lg border border-border px-3 py-2">
+              <div className="pr-2">
+                <div className="text-xs font-medium">Activer immédiatement (Mode strict)</div>
+                <div className="text-[11px] text-muted-foreground">
+                  Désactivez pour pré-enregistrer en mode observation sans bloquer ce canal.
+                </div>
+              </div>
+              <Switch checked={buildIsActive} onCheckedChange={setBuildIsActive} />
+            </div>
           </div>
 
           <DialogFooter className="gap-2">
@@ -2105,11 +2372,101 @@ export default function DevicesPage() {
             </Button>
             <Button
               disabled={createBuildMutation.isPending || !buildVersion.trim() || !buildHash.trim()}
+              className="bg-emerald-700 hover:bg-emerald-800 text-white"
               onClick={() => createBuildMutation.mutate()}
             >
               Enregistrer
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* MODALE : DÉTAILS D'UN BUILD AUTORISÉ */}
+      <Dialog open={Boolean(buildDetailTarget)} onOpenChange={(o) => !o && setBuildDetailTarget(null)}>
+        <DialogContent className="w-[95vw] sm:max-w-lg max-h-[90dvh] overflow-y-auto rounded-xl">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <PackageCheck className="h-4 w-4 text-emerald-700" />
+              <span>Détails du build officiel</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              {buildDetailTarget?.clientType} - {buildDetailTarget?.appChannel} (v
+              {buildDetailTarget?.versionLabel.replace(/^v/i, "")})
+            </DialogDescription>
+          </DialogHeader>
+
+          {buildDetailTarget && (
+            <div className="space-y-3 py-1 text-xs">
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="rounded-lg border border-border bg-muted/20 p-2.5">
+                  <div className="text-[11px] text-muted-foreground">Statut contrôle</div>
+                  <div className="font-semibold mt-0.5">
+                    {buildDetailTarget.isActive ? "Actif (Mode strict)" : "Mode observation"}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-border bg-muted/20 p-2.5">
+                  <div className="text-[11px] text-muted-foreground">Appareils observés</div>
+                  <div className="font-semibold mt-0.5">
+                    {buildDetailTarget.observedUsersCount ?? 0} actif(s)
+                  </div>
+                </div>
+                <div className="rounded-lg border border-border bg-muted/20 p-2.5">
+                  <div className="text-[11px] text-muted-foreground">Enregistré le</div>
+                  <div className="font-medium mt-0.5">{formatDateTime(buildDetailTarget.createdAt)}</div>
+                </div>
+                <div className="rounded-lg border border-border bg-muted/20 p-2.5">
+                  <div className="text-[11px] text-muted-foreground">Dernière activité</div>
+                  <div className="font-medium mt-0.5">{formatDateTime(buildDetailTarget.lastSeenAt)}</div>
+                </div>
+              </div>
+
+              <div className="rounded-lg border border-border bg-muted/20 p-2.5 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-muted-foreground">Signature SHA-256 complète</span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => void copyHashToClipboard(buildDetailTarget.signatureHash)}
+                    className="h-6 px-2 text-[11px] gap-1"
+                  >
+                    <Copy className="h-3 w-3" />
+                    <span>Copier</span>
+                  </Button>
+                </div>
+                <code className="block font-mono text-[11px] break-all text-foreground">
+                  {buildDetailTarget.signatureHash}
+                </code>
+              </div>
+
+              {buildDetailTarget.notes && (
+                <div className="rounded-lg border border-border bg-muted/20 p-2.5 space-y-1">
+                  <div className="text-[11px] text-muted-foreground">Notes</div>
+                  <p className="text-foreground">{buildDetailTarget.notes}</p>
+                </div>
+              )}
+
+              <DialogFooter className="gap-2 pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="text-red-600 border-red-200 hover:bg-red-50"
+                  onClick={() => {
+                    const target = buildDetailTarget;
+                    setBuildDetailTarget(null);
+                    setDeleteBuildTarget(target);
+                  }}
+                >
+                  <Trash2 className="h-3.5 w-3.5 mr-1" />
+                  Supprimer
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => setBuildDetailTarget(null)}>
+                  Fermer
+                </Button>
+              </DialogFooter>
+            </div>
+          )}
         </DialogContent>
       </Dialog>
 

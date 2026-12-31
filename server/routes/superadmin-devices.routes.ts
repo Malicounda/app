@@ -22,6 +22,7 @@ import {
   type DeviceRoleFilterOption,
   type DeviceSecurityAuditLogRecord,
   type DynamicAppOption,
+  type ObservedClientBuildRecord,
   type OfficialDeviceType,
   type StoredLastDeviceInfo,
   type UserDeviceSecurityRecord,
@@ -1119,10 +1120,125 @@ router.post('/users/:id/unbind', async (req: Request, res: Response) => {
 router.get('/builds', async (_req: Request, res: Response) => {
   try {
     await ensureDeviceSecurityTables();
-    const result = await pg.query(
-      `SELECT * FROM allowed_client_builds ORDER BY is_active DESC, created_at DESC`
-    );
-    return res.json({ builds: result.rows.map(formatBuildRow) });
+    const [buildsRes, observedUsersRes, blockedAttemptsRes] = await Promise.all([
+      pg.query(`SELECT * FROM allowed_client_builds ORDER BY is_active DESC, created_at DESC`),
+      pg.query(`
+        SELECT
+          username,
+          UPPER(COALESCE(last_device_info->>'client_type', '')) AS client_type,
+          LOWER(COALESCE(last_device_info->>'app_channel', '')) AS app_channel,
+          LOWER(COALESCE(last_device_info->>'app_signature_hash', '')) AS signature_hash,
+          last_device_info->>'device_name' AS device_name,
+          last_device_info->>'seen_at' AS seen_at
+        FROM users
+        WHERE last_device_info IS NOT NULL
+          AND COALESCE(last_device_info->>'app_signature_hash', '') ~ '^[a-fA-F0-9]{64}$'
+          AND UPPER(COALESCE(last_device_info->>'client_type', '')) IN ('APK', 'DESKTOP')
+      `),
+      pg.query(`
+        SELECT
+          username,
+          UPPER(COALESCE(client_type, '')) AS client_type,
+          LOWER(COALESCE(details->>'app_channel', '')) AS app_channel,
+          LOWER(COALESCE(details->>'signature_hash', '')) AS signature_hash,
+          details->>'device_name' AS device_name,
+          created_at
+        FROM device_security_audit_logs
+        WHERE action = 'BUILD_SIGNATURE_INVALID_BLOCKED'
+          AND created_at >= NOW() - INTERVAL '30 days'
+          AND COALESCE(details->>'signature_hash', '') ~ '^[a-fA-F0-9]{64}$'
+          AND UPPER(COALESCE(client_type, '')) IN ('APK', 'DESKTOP')
+        ORDER BY created_at DESC
+        LIMIT 100
+      `),
+    ]);
+
+    const observedStatsBySig = new Map<
+      string,
+      {
+        clientType: 'APK' | 'DESKTOP';
+        appChannel: string;
+        signatureHash: string;
+        usernames: Set<string>;
+        lastSeenAt: string | null;
+        sampleDeviceName: string | null;
+        source: 'active_user' | 'blocked_attempt';
+      }
+    >();
+
+    for (const r of observedUsersRes.rows || []) {
+      const clientType: 'APK' | 'DESKTOP' = r.client_type === 'DESKTOP' ? 'DESKTOP' : 'APK';
+      const sig = String(r.signature_hash || '').toLowerCase();
+      if (!/^[a-f0-9]{64}$/.test(sig)) continue;
+      const key = `${clientType}:${sig}`;
+      const seenIso = r.seen_at ? new Date(r.seen_at).toISOString() : null;
+      const entry = observedStatsBySig.get(key) || {
+        clientType,
+        appChannel: String(r.app_channel || '').trim() || (clientType === 'DESKTOP' ? 'chasse-desktop' : 'chasse-apk'),
+        signatureHash: sig,
+        usernames: new Set<string>(),
+        lastSeenAt: seenIso,
+        sampleDeviceName: r.device_name ? String(r.device_name) : null,
+        source: 'active_user' as const,
+      };
+      if (r.username) entry.usernames.add(String(r.username));
+      if (seenIso && (!entry.lastSeenAt || seenIso > entry.lastSeenAt)) {
+        entry.lastSeenAt = seenIso;
+        if (r.device_name) entry.sampleDeviceName = String(r.device_name);
+      }
+      observedStatsBySig.set(key, entry);
+    }
+
+    for (const r of blockedAttemptsRes.rows || []) {
+      const clientType: 'APK' | 'DESKTOP' = r.client_type === 'DESKTOP' ? 'DESKTOP' : 'APK';
+      const sig = String(r.signature_hash || '').toLowerCase();
+      if (!/^[a-f0-9]{64}$/.test(sig)) continue;
+      const key = `${clientType}:${sig}`;
+      if (observedStatsBySig.has(key)) continue;
+      const seenIso = r.created_at ? new Date(r.created_at).toISOString() : null;
+      const entry = {
+        clientType,
+        appChannel: String(r.app_channel || '').trim() || (clientType === 'DESKTOP' ? 'chasse-desktop' : 'chasse-apk'),
+        signatureHash: sig,
+        usernames: new Set<string>(r.username ? [String(r.username)] : []),
+        lastSeenAt: seenIso,
+        sampleDeviceName: r.device_name ? String(r.device_name) : null,
+        source: 'blocked_attempt' as const,
+      };
+      observedStatsBySig.set(key, entry);
+    }
+
+    const registeredKeys = new Set<string>();
+    const builds: AllowedClientBuildRecord[] = (buildsRes.rows || []).map((row: any) => {
+      const formatted = formatBuildRow(row);
+      const key = `${formatted.clientType}:${formatted.signatureHash.toLowerCase()}`;
+      registeredKeys.add(key);
+      const obs = observedStatsBySig.get(key);
+      return {
+        ...formatted,
+        observedUsersCount: obs ? obs.usernames.size : 0,
+        lastSeenAt: obs ? obs.lastSeenAt : null,
+      };
+    });
+
+    const observedBuilds: ObservedClientBuildRecord[] = Array.from(observedStatsBySig.entries())
+      .filter(([key]) => !registeredKeys.has(key))
+      .map(([, v]) => ({
+        clientType: v.clientType,
+        appChannel: v.appChannel,
+        signatureHash: v.signatureHash,
+        usersCount: v.usernames.size,
+        lastSeenAt: v.lastSeenAt,
+        sampleDeviceName: v.sampleDeviceName,
+        sampleUsernames: Array.from(v.usernames).slice(0, 4),
+        source: v.source,
+      }))
+      .sort((a, b) => {
+        if (b.usersCount !== a.usersCount) return b.usersCount - a.usersCount;
+        return String(b.lastSeenAt || '').localeCompare(String(a.lastSeenAt || ''));
+      });
+
+    return res.json({ builds, observedBuilds });
   } catch (err) {
     console.error('[SUPERADMIN-DEVICES] Erreur liste builds:', err);
     return res.status(500).json({ message: 'Erreur lors du chargement des builds autorisés.' });
