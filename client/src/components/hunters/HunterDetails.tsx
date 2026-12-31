@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { DatePickerInput } from "@/components/ui/date-input";
 import {
     Dialog,
     DialogContent,
@@ -736,16 +737,19 @@ const handleDocumentSubmit = () => {
               <div className="grid w-full max-w-sm items-center gap-1.5">
                 <Label htmlFor="expiry-date">Date d'expiration {['idCardDocument','weaponPermit','insurance','weaponReceipt'].includes(updatingDoc || '') ? '(obligatoire)' : '(optionnel)'}
                 </Label>
-                <div className="flex gap-2">
-                  <Input
-                    id="expiry-date"
-                    type="date"
-                    value={expiryDate}
-                    onChange={(e) => setExpiryDate(e.target.value)}
-                    required={['idCardDocument','weaponPermit','insurance','weaponReceipt'].includes(updatingDoc || '')}
-                    disabled={!fileToUpload && documentsByType[updatingDoc || ''] && !confirmDateChange}
-                    className={!fileToUpload && documentsByType[updatingDoc || ''] && !confirmDateChange ? "bg-gray-100 text-gray-500" : ""}
-                  />
+                <div className="flex items-center gap-2">
+                  <div className="flex-1 min-w-0">
+                    <DatePickerInput
+                      id="expiry-date"
+                      value={expiryDate}
+                      onChange={(iso) => setExpiryDate(iso)}
+                      disabled={!fileToUpload && Boolean(documentsByType[updatingDoc || '']) && !confirmDateChange}
+                      fromYear={2010}
+                      toYear={new Date().getFullYear() + 15}
+                      placeholder="JJ/MM/AAAA"
+                      className={!fileToUpload && Boolean(documentsByType[updatingDoc || '']) && !confirmDateChange ? "bg-gray-100 text-gray-500" : ""}
+                    />
+                  </div>
                   {!fileToUpload && documentsByType[updatingDoc || ''] && !confirmDateChange && (
                     <Button 
                       type="button" 

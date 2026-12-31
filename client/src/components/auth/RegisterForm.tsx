@@ -1,6 +1,7 @@
 import { resolveApiUrl } from "@/utils/environment";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { DatePickerInput } from "@/components/ui/date-input";
 import {
     Form,
     FormControl,
@@ -1012,14 +1013,15 @@ export default function RegisterForm({ userType, embedded = false, initialStep, 
                     <FormItem>
                       <FormLabel className="text-xs font-semibold text-slate-700">Date de naissance</FormLabel>
                       <FormControl>
-                        <Input
-                          type="date"
-                          placeholder="Date de naissance"
-                          {...field}
-                          min={dobBounds.minStr}
-                          max={dobBounds.maxStr}
-                          onChange={(e) => {
-                            const v = e.target.value;
+                        <DatePickerInput
+                          name={field.name}
+                          value={field.value}
+                          onBlur={field.onBlur}
+                          fromYear={1925}
+                          toYear={new Date().getFullYear() - 10}
+                          showTodayShortcut={false}
+                          placeholder="JJ/MM/AAAA"
+                          onChange={(v) => {
                             field.onChange(v);
                             try {
                               const d = new Date(v);
@@ -1036,7 +1038,7 @@ export default function RegisterForm({ userType, embedded = false, initialStep, 
                             } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
                             checkAge(v);
                           }}
-                          className={cn(mobileInputClass, "text-center [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-datetime-edit]:flex [&::-webkit-datetime-edit]:justify-center")}
+                          className={mobileInputClass}
                         />
                       </FormControl>
                       <FormDescription className="text-xs">

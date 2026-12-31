@@ -1456,7 +1456,6 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                         <FormLabel>Identifiant (pour connexion)</FormLabel>
                         <FormControl>
                           <Input
-                            placeholder="Ex. : 771234567"
                             {...field}
                             readOnly
                             tabIndex={-1}
@@ -1717,7 +1716,6 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                     <FormLabel>Identifiant (pour connexion)</FormLabel>
                     <FormControl>
                       <Input
-                        placeholder="Ex. : 771234567"
                         {...field}
                         readOnly
                         tabIndex={-1}

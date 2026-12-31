@@ -2236,6 +2236,7 @@ export interface CarnetSpeciesPolicy {
     large: boolean;
   };
   photoMode: 'camera_or_default' | 'camera_only';
+  allowCustomSpeciesName: boolean;
 }
 
 export const DEFAULT_CARNET_SPECIES_POLICY: CarnetSpeciesPolicy = {
@@ -2245,6 +2246,7 @@ export const DEFAULT_CARNET_SPECIES_POLICY: CarnetSpeciesPolicy = {
     large: true,
   },
   photoMode: 'camera_or_default',
+  allowCustomSpeciesName: true,
 };
 
 const CARNET_SPECIES_POLICY_KEY = 'carnet_species_policy';
@@ -2258,12 +2260,18 @@ const carnetSpeciesPolicySchema = z.object({
     large: z.boolean(),
   }),
   photoMode: z.enum(['camera_or_default', 'camera_only']),
+  allowCustomSpeciesName: z.boolean().optional().default(true),
 });
 
 function sanitizeCarnetSpeciesPolicy(raw: unknown): CarnetSpeciesPolicy {
   try {
     const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-    if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_CARNET_SPECIES_POLICY, showDefaultSpecies: { ...DEFAULT_CARNET_SPECIES_POLICY.showDefaultSpecies } };
+    if (!parsed || typeof parsed !== 'object') {
+      return {
+        ...DEFAULT_CARNET_SPECIES_POLICY,
+        showDefaultSpecies: { ...DEFAULT_CARNET_SPECIES_POLICY.showDefaultSpecies },
+      };
+    }
     const src = parsed as any;
     const sds = src.showDefaultSpecies && typeof src.showDefaultSpecies === 'object' ? src.showDefaultSpecies : {};
     return {
@@ -2273,11 +2281,13 @@ function sanitizeCarnetSpeciesPolicy(raw: unknown): CarnetSpeciesPolicy {
         large: sds.large !== false,
       },
       photoMode: src.photoMode === 'camera_only' ? 'camera_only' : 'camera_or_default',
+      allowCustomSpeciesName: src.allowCustomSpeciesName !== false,
     };
   } catch {
     return {
       showDefaultSpecies: { ...DEFAULT_CARNET_SPECIES_POLICY.showDefaultSpecies },
       photoMode: DEFAULT_CARNET_SPECIES_POLICY.photoMode,
+      allowCustomSpeciesName: DEFAULT_CARNET_SPECIES_POLICY.allowCustomSpeciesName,
     };
   }
 }

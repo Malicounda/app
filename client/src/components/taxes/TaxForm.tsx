@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button";
+import { DatePickerInput } from "@/components/ui/date-input";
 import {
   Dialog,
   DialogContent,
@@ -586,7 +587,15 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
                     <FormItem>
                       <FormLabel>Date d&apos;émission</FormLabel>
                       <FormControl>
-                        <Input type="date" {...field} className="text-sm" />
+                        <DatePickerInput
+                          name={field.name}
+                          value={field.value}
+                          onChange={field.onChange}
+                          onBlur={field.onBlur}
+                          fromYear={2015}
+                          toYear={new Date().getFullYear() + 5}
+                          placeholder="JJ/MM/AAAA"
+                        />
                       </FormControl>
                       <FormMessage />
                     </FormItem>

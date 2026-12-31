@@ -523,10 +523,12 @@ export default function Accounts() {
   type CarnetSpeciesPolicy = {
     showDefaultSpecies: { water: boolean; small: boolean; large: boolean };
     photoMode: "camera_or_default" | "camera_only";
+    allowCustomSpeciesName: boolean;
   };
   const DEFAULT_CARNET_SPECIES_POLICY: CarnetSpeciesPolicy = {
     showDefaultSpecies: { water: true, small: true, large: true },
     photoMode: "camera_or_default",
+    allowCustomSpeciesName: true,
   };
 
   const { data: carnetSpeciesPolicyData, isLoading: isLoadingCarnetSpeciesPolicy } = useQuery<CarnetSpeciesPolicy>({
@@ -546,6 +548,7 @@ export default function Accounts() {
             large: sds.large !== false,
           },
           photoMode: (res as any)?.photoMode === "camera_only" ? "camera_only" : "camera_or_default",
+          allowCustomSpeciesName: (res as any)?.allowCustomSpeciesName !== false,
         };
       } catch {
         return DEFAULT_CARNET_SPECIES_POLICY;
@@ -2213,6 +2216,43 @@ export default function Accounts() {
                           </span>
                         </div>
                       </label>
+                    </div>
+                  </div>
+
+                  {/* Option dynamique : bouton "Renseigner le nom (facultatif)" */}
+                  <div className="p-4 sm:p-5 flex items-center justify-between gap-3">
+                    <div className="space-y-0.5 min-w-0">
+                      <Label
+                        htmlFor="carnet-allow-custom-name-toggle"
+                        className="text-sm font-semibold text-slate-900 cursor-pointer block"
+                      >
+                        Option « Renseigner le nom (facultatif) »
+                      </Label>
+                      <p className="text-xs text-slate-500 leading-snug">
+                        {effectiveCarnetSpeciesPolicy.allowCustomSpeciesName
+                          ? "Les chasseurs et guides peuvent activer la saisie manuelle d'un nom d'espèce lors d'une déclaration photo."
+                          : "Le bouton « Renseigner le nom (facultatif) » est masqué dans le Carnet de Chasse."}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <Badge
+                        variant="secondary"
+                        className="text-[11px] font-medium px-2 py-0.5 whitespace-nowrap"
+                      >
+                        {effectiveCarnetSpeciesPolicy.allowCustomSpeciesName ? "Affiché" : "Masqué"}
+                      </Badge>
+                      <Switch
+                        id="carnet-allow-custom-name-toggle"
+                        checked={effectiveCarnetSpeciesPolicy.allowCustomSpeciesName}
+                        disabled={isLoadingCarnetSpeciesPolicy || updateCarnetSpeciesPolicyMutation.isPending}
+                        onCheckedChange={(checked: boolean) =>
+                          updateCarnetSpeciesPolicyMutation.mutate({
+                            ...effectiveCarnetSpeciesPolicy,
+                            allowCustomSpeciesName: checked,
+                          })
+                        }
+                        className="data-[state=checked]:bg-emerald-600"
+                      />
                     </div>
                   </div>
                 </CardContent>

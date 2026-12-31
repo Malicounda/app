@@ -1,5 +1,6 @@
 import React, { useEffect, useState, useRef, ChangeEvent } from 'react';
 import { Button } from '../ui/button';
+import { DatePickerInput } from '../ui/date-input';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '../ui/dialog';
 import { useToast } from '../../hooks/use-toast';
 import { Alert, AlertDescription } from '../ui/alert';
@@ -273,13 +274,14 @@ export function FileUploadDialog({ open, onOpenChange, document, onUpload, provi
           {/* Date d'expiration optionnelle (masquée pour Photo du Chasseur et Certificat de Bonne Vie et Mœurs) */}
           {!hideExpiryDate && (
             <div className="grid gap-1.5">
-              <label className="text-xs sm:text-sm font-medium text-slate-700" htmlFor="expiry-date">Date d'expiration (optionnel)</label>
-              <input
+              <label className="text-xs sm:text-sm font-medium text-slate-700" htmlFor="expiry-date">Date d&apos;expiration (optionnel)</label>
+              <DatePickerInput
                 id="expiry-date"
-                type="date"
-                className="w-full border border-slate-300 rounded-xl px-3 py-2 text-sm bg-white"
                 value={expiryDate}
-                onChange={(e) => setExpiryDate(e.target.value)}
+                onChange={(iso) => setExpiryDate(iso)}
+                fromYear={2010}
+                toYear={new Date().getFullYear() + 15}
+                placeholder="JJ/MM/AAAA"
               />
               <p className="text-[11px] text-muted-foreground leading-snug">Laissez vide pour laisser le système calculer automatiquement si applicable (ex: Timbre Impôt).</p>
             </div>

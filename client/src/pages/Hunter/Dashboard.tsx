@@ -8,7 +8,8 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/hooks/use-toast';
-import { useResolvedCarnetDesign } from '@/hooks/useCarnetDesign';
+import { useCarnetDesignConfig, useResolvedCarnetDesign } from '@/hooks/useCarnetDesign';
+import { CARNET_SECTION_COLORS, sanitizeNoPermitNotice } from '@shared/carnetDesign';
 import { useNavMenuPolicy } from '@/hooks/useNavMenuPolicy';
 import { apiRequest, apiRequestBlob } from '@/lib/api';
 import { readOfflineSnapshot, writeOfflineSnapshot } from '@/lib/offlineSnapshotCache';
@@ -607,8 +608,15 @@ export default function HunterDashboard() {
     };
   }, [showCompletionModal]);
 
-  // Récupération des permis
-  const { data: permits = [], isLoading: permitsLoading, error: permitsError } = useQuery({
+  // Récupération des permis (préserve le snapshot local lors des reconnexions pour éviter tout flash "Aucun permis")
+  const hasPermitsSnapshot = Boolean(readOfflineSnapshot<HunterPermit[]>(user?.id, 'hunter_permits'));
+  const {
+    data: permits = [],
+    isLoading: permitsLoading,
+    isFetching: permitsFetching,
+    isFetched: permitsFetched,
+    error: permitsError,
+  } = useQuery({
     queryKey: ['hunter-permits', user?.id],
     enabled: Boolean(user?.id),
     initialData: () => readOfflineSnapshot<HunterPermit[]>(user?.id, 'hunter_permits')?.data,
@@ -620,8 +628,9 @@ export default function HunterDashboard() {
         if (!response) {
           return existing ?? [];
         }
-        // Si l'API répond avec une erreur (ex: 404 pour nouveau compte), préserver le snapshot si hors-ligne
+        // Si l'API répond avec une erreur transitoire (ex: reconnexion après veille), préserver le snapshot existant
         if ((response as any).ok === false) {
+          if (existing && existing.length > 0) return existing;
           return isNetworkLikelyOffline() ? (existing ?? []) : ([] as HunterPermit[]);
         }
         const list = (Array.isArray(response) ? response : (response as any)?.data || []) as HunterPermit[];
@@ -643,6 +652,11 @@ export default function HunterDashboard() {
     refetchIntervalInBackground: false,
     staleTime: 5 * 60_000,
   });
+
+  const { config: carnetDesignConfig } = useCarnetDesignConfig(Boolean(user?.id));
+  const noPermitNotice = sanitizeNoPermitNotice(carnetDesignConfig?.noPermitNotice);
+  const isWaitingInitialPermits =
+    permitsLoading || (!permitsFetched && !hasPermitsSnapshot && permitsFetching);
 
   // Récupération des documents
   const { data: documents = [], isLoading: documentsLoading, error: documentsError } = useQuery({
@@ -1463,66 +1477,116 @@ export default function HunterDashboard() {
               ))}
             </div>
           )
+        ) : isWaitingInitialPermits ? (
+          <LoadingState message="Chargement de vos permis..." />
         ) : permitsError ? (
           <ErrorState
             title="Erreur de chargement"
             message="Impossible de charger vos permis. Veuillez réessayer."
           />
         ) : permitsArr.length === 0 ? (
-          <div className="bg-amber-50 border border-amber-200 rounded-lg p-6">
-            <div className="flex items-start gap-4">
-              <div className="p-2 bg-amber-100 rounded-lg">
-                <AlertCircle className="w-6 h-6 text-amber-600" />
-              </div>
-              <div className="flex-1">
-                <h3 className="font-semibold text-amber-800 mb-2">Aucun permis de chasse trouvé</h3>
-                <p className="text-amber-700 mb-4">
-                  Rapprochez-vous du Service des Eaux et Forêts avec les documents originaux suivants :
-                </p>
-                <div className="bg-white rounded-lg p-4 border border-amber-200">
-                  <h4 className="font-medium text-amber-800 mb-3">Documents Obligatoires :</h4>
-                  <ul className="space-y-2 text-sm text-amber-700">
-                    <li className="flex items-center gap-2">
-                      <div className="w-2 h-2 bg-amber-500 rounded-full"></div>
-                      Pièce d'Identité (Carte nationale ou passeport)
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <div className="w-2 h-2 bg-amber-500 rounded-full"></div>
-                      Permis de Port d'Arme (Autorisation officielle)
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <div className="w-2 h-2 bg-amber-500 rounded-full"></div>
-                      Photo du Chasseur (Photo d'identité récente)
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <div className="w-2 h-2 bg-amber-500 rounded-full"></div>
-                      Timbre Impôt (Timbre fiscal obligatoire)
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <div className="w-2 h-2 bg-amber-500 rounded-full"></div>
-                      Quittance de l'Arme par le Trésor (Preuve d'achat légal)
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <div className="w-2 h-2 bg-amber-500 rounded-full"></div>
-                      Assurance (Assurance responsabilité civile)
-                    </li>
-                  </ul>
-                  <h4 className="font-medium text-amber-800 mb-2 mt-4">Documents Optionnels :</h4>
-                  <ul className="space-y-2 text-sm text-amber-700">
-                    <li className="flex items-center gap-2">
-                      <div className="w-2 h-2 bg-amber-300 rounded-full"></div>
-                      Club de Tir (carte) / ou Justificatif (Document optionnel mais recommandé)
-                    </li>
-                  </ul>
+          noPermitNotice.visible ? (() => {
+            const palette = CARNET_SECTION_COLORS[noPermitNotice.colorPreset] || CARNET_SECTION_COLORS.amber;
+            const mandatoryList = noPermitNotice.mandatoryItems
+              .split('\n')
+              .map((s) => s.trim())
+              .filter(Boolean);
+            const optionalList = noPermitNotice.optionalItems
+              .split('\n')
+              .map((s) => s.trim())
+              .filter(Boolean);
+            return (
+              <div
+                className="rounded-lg p-5 sm:p-6 border"
+                style={{ backgroundColor: palette.bg, borderColor: palette.border }}
+              >
+                <div className="flex items-start gap-3 sm:gap-4">
+                  <div
+                    className="p-2 rounded-lg shrink-0"
+                    style={{ backgroundColor: `${palette.border}22` }}
+                  >
+                    <AlertCircle className="w-6 h-6" style={{ color: palette.title }} />
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <h3 className="font-semibold mb-2" style={{ color: palette.title }}>
+                      {noPermitNotice.title}
+                    </h3>
+                    {noPermitNotice.introText && (
+                      <p className="text-sm mb-4 whitespace-pre-line" style={{ color: palette.text }}>
+                        {noPermitNotice.introText}
+                      </p>
+                    )}
+                    {(mandatoryList.length > 0 || optionalList.length > 0) && (
+                      <div
+                        className="bg-white rounded-lg p-4 border"
+                        style={{ borderColor: `${palette.border}55` }}
+                      >
+                        {mandatoryList.length > 0 && (
+                          <>
+                            {noPermitNotice.mandatoryTitle && (
+                              <h4 className="font-medium mb-3" style={{ color: palette.title }}>
+                                {noPermitNotice.mandatoryTitle}
+                              </h4>
+                            )}
+                            <ul className="space-y-2 text-sm" style={{ color: palette.text }}>
+                              {mandatoryList.map((item, idx) => (
+                                <li key={idx} className="flex items-center gap-2">
+                                  <div
+                                    className="w-2 h-2 rounded-full shrink-0"
+                                    style={{ backgroundColor: palette.border }}
+                                  />
+                                  <span>{item}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </>
+                        )}
+                        {optionalList.length > 0 && (
+                          <>
+                            {noPermitNotice.optionalTitle && (
+                              <h4
+                                className={`font-medium mb-2 ${mandatoryList.length > 0 ? 'mt-4' : ''}`}
+                                style={{ color: palette.title }}
+                              >
+                                {noPermitNotice.optionalTitle}
+                              </h4>
+                            )}
+                            <ul className="space-y-2 text-sm" style={{ color: palette.text }}>
+                              {optionalList.map((item, idx) => (
+                                <li key={idx} className="flex items-center gap-2">
+                                  <div
+                                    className="w-2 h-2 rounded-full shrink-0 opacity-60"
+                                    style={{ backgroundColor: palette.border }}
+                                  />
+                                  <span>{item}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </>
+                        )}
+                      </div>
+                    )}
+                    {noPermitNotice.importantNote && (
+                      <div
+                        className="mt-4 p-3 rounded-lg"
+                        style={{ backgroundColor: `${palette.border}22` }}
+                      >
+                        <p className="text-sm whitespace-pre-line" style={{ color: palette.title }}>
+                          <strong>Important :</strong> {noPermitNotice.importantNote}
+                        </p>
+                      </div>
+                    )}
+                  </div>
                 </div>
-                <div className="mt-4 p-3 bg-amber-100 rounded-lg">
-                  <p className="text-sm text-amber-800">
-                    <strong>Important :</strong> Tous les documents doivent être des originaux <strong>en cours de validité</strong>.
-                  </p>
-                </div>
               </div>
-            </div>
-          </div>
+            );
+          })() : (
+            <EmptyState
+              icon={CreditCard}
+              title="Aucun permis actif"
+              description="Aucun permis de chasse n'est actif sur votre compte pour le moment."
+            />
+          )
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 max-w-6xl">
             {permitsArr.map((permit: HunterPermit) => (

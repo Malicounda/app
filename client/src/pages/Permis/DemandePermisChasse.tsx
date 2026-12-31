@@ -4,6 +4,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { getLoginRoute } from '@/utils/getLoginRoute';
 import { TypePermisSpecial } from '@/types/permis';
 import { Button } from '@/components/ui/button';
+import { DatePickerInput } from '@/components/ui/date-input';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -728,12 +729,16 @@ export default function DemandePermisChasse() {
                                         <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
                                           <CalendarDays className="h-3 w-3" /> Expire le (si applicable)
                                         </span>
-                                        <Input
-                                          type="date"
-                                          className="h-8 rounded-lg text-xs w-32 border-slate-200"
-                                          value={expiryDates[docCode] || ''}
-                                          onChange={(e: React.ChangeEvent<HTMLInputElement>) => setExpiryDates(prev => ({ ...prev, [docCode]: e.target.value }))}
-                                        />
+                                        <div className="w-40">
+                                          <DatePickerInput
+                                            value={expiryDates[docCode] || ''}
+                                            onChange={(iso) => setExpiryDates(prev => ({ ...prev, [docCode]: iso }))}
+                                            fromYear={2010}
+                                            toYear={new Date().getFullYear() + 15}
+                                            placeholder="JJ/MM/AAAA"
+                                            className="h-8 text-xs"
+                                          />
+                                        </div>
                                       </div>
                                     )}
 

@@ -21,6 +21,7 @@ import {
   Save, Edit, Check, X, Briefcase, Target, LogOut,
   UserRound, Calendar, BadgeCheck, Mail, Phone, MapPin, Clock, Eye, EyeOff, Pencil, Trash2, Users
 } from "lucide-react";
+import { DatePickerInput } from "@/components/ui/date-input";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
@@ -615,13 +616,13 @@ export default function HunterProfilePage() {
 
                           <div className="space-y-2">
                             <Label htmlFor="dateOfBirth">Date de naissance</Label>
-                            <Input
+                            <DatePickerInput
                               id="dateOfBirth"
                               name="dateOfBirth"
-                              type="date"
                               value={formData.dateOfBirth}
-                              onChange={handleChange}
+                              onChange={() => {}}
                               disabled={true}
+                              placeholder="JJ/MM/AAAA"
                             />
                             <p className="text-xs text-gray-500">La date de naissance ne peut pas être modifiée</p>
                           </div>

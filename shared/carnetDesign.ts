@@ -81,10 +81,26 @@ export interface CarnetDesignModel {
   targets: CarnetTargetRule;
 }
 
+export interface CarnetNoPermitNoticeConfig {
+  /** Afficher ou masquer l'encart d'information sur les démarches d'obtention du permis. */
+  visible: boolean;
+  title: string;
+  introText: string;
+  mandatoryTitle: string;
+  /** Une ligne non vide par document obligatoire. */
+  mandatoryItems: string;
+  optionalTitle: string;
+  /** Une ligne non vide par document optionnel (laisser vide pour masquer le bloc optionnel). */
+  optionalItems: string;
+  importantNote: string;
+  colorPreset: Exclude<CarnetSectionColorPreset, 'custom'>;
+}
+
 export interface CarnetDesignConfig {
   version: number;
   updatedAt: string;
   models: CarnetDesignModel[];
+  noPermitNotice?: CarnetNoPermitNoticeConfig;
 }
 
 export interface CarnetResolutionContext {
@@ -378,10 +394,32 @@ export const DEFAULT_CARNET_MODEL: CarnetDesignModel = {
   },
 };
 
+export const DEFAULT_CARNET_NO_PERMIT_NOTICE: CarnetNoPermitNoticeConfig = {
+  visible: true,
+  title: 'Aucun permis de chasse trouvé',
+  introText:
+    'Rapprochez-vous du Service des Eaux et Forêts avec les documents originaux suivants :',
+  mandatoryTitle: 'Documents Obligatoires :',
+  mandatoryItems: [
+    "Pièce d'Identité (Carte nationale ou passeport)",
+    "Permis de Port d'Arme (Autorisation officielle)",
+    "Photo du Chasseur (Photo d'identité récente)",
+    'Timbre Impôt (Timbre fiscal obligatoire)',
+    "Quittance de l'Arme par le Trésor (Preuve d'achat légal)",
+    'Assurance (Assurance responsabilité civile)',
+  ].join('\n'),
+  optionalTitle: 'Documents Optionnels :',
+  optionalItems: 'Club de Tir (carte) / ou Justificatif (Document optionnel mais recommandé)',
+  importantNote:
+    'Tous les documents doivent être des originaux en cours de validité.',
+  colorPreset: 'amber',
+};
+
 export const DEFAULT_CARNET_DESIGN_CONFIG: CarnetDesignConfig = {
   version: 1,
   updatedAt: '',
   models: [cloneCarnetModel(DEFAULT_CARNET_MODEL)],
+  noPermitNotice: { ...DEFAULT_CARNET_NO_PERMIT_NOTICE },
 };
 
 const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
@@ -545,6 +583,54 @@ export function sanitizeCarnetModel(raw: any, fallbackIndex = 0): CarnetDesignMo
   };
 }
 
+const VALID_NO_PERMIT_PRESETS = new Set<Exclude<CarnetSectionColorPreset, 'custom'>>([
+  'amber',
+  'blue',
+  'green',
+  'slate',
+  'rose',
+  'purple',
+]);
+
+export function sanitizeNoPermitNotice(raw: unknown): CarnetNoPermitNoticeConfig {
+  const d = DEFAULT_CARNET_NO_PERMIT_NOTICE;
+  if (!raw || typeof raw !== 'object') {
+    return { ...d };
+  }
+  const obj = raw as any;
+  const colorPreset: Exclude<CarnetSectionColorPreset, 'custom'> = VALID_NO_PERMIT_PRESETS.has(
+    obj.colorPreset
+  )
+    ? obj.colorPreset
+    : d.colorPreset;
+  return {
+    visible: obj.visible !== false,
+    title: typeof obj.title === 'string' ? obj.title.trim().slice(0, 140) || d.title : d.title,
+    introText: typeof obj.introText === 'string' ? obj.introText.trim().slice(0, 600) : d.introText,
+    mandatoryTitle:
+      typeof obj.mandatoryTitle === 'string'
+        ? obj.mandatoryTitle.trim().slice(0, 120)
+        : d.mandatoryTitle,
+    mandatoryItems:
+      typeof obj.mandatoryItems === 'string'
+        ? obj.mandatoryItems.slice(0, 2000)
+        : d.mandatoryItems,
+    optionalTitle:
+      typeof obj.optionalTitle === 'string'
+        ? obj.optionalTitle.trim().slice(0, 120)
+        : d.optionalTitle,
+    optionalItems:
+      typeof obj.optionalItems === 'string'
+        ? obj.optionalItems.slice(0, 1200)
+        : d.optionalItems,
+    importantNote:
+      typeof obj.importantNote === 'string'
+        ? obj.importantNote.trim().slice(0, 500)
+        : d.importantNote,
+    colorPreset,
+  };
+}
+
 export function sanitizeCarnetDesignConfig(raw: unknown): CarnetDesignConfig {
   const obj = raw && typeof raw === 'object' ? (raw as any) : {};
   const rawModels = Array.isArray(obj.models) ? obj.models.slice(0, MAX_MODELS) : [];
@@ -579,6 +665,7 @@ export function sanitizeCarnetDesignConfig(raw: unknown): CarnetDesignConfig {
     version: 1,
     updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : new Date().toISOString(),
     models,
+    noPermitNotice: sanitizeNoPermitNotice(obj.noPermitNotice),
   };
 }
 

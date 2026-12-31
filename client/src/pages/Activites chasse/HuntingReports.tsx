@@ -70,11 +70,13 @@ interface CarnetSpeciesPolicy {
     large: boolean;
   };
   photoMode: 'camera_or_default' | 'camera_only';
+  allowCustomSpeciesName: boolean;
 }
 
 const DEFAULT_CARNET_SPECIES_POLICY: CarnetSpeciesPolicy = {
   showDefaultSpecies: { water: true, small: true, large: true },
   photoMode: 'camera_or_default',
+  allowCustomSpeciesName: true,
 };
 
 const CARNET_SPECIES_POLICY_STORAGE_KEY = 'scodi_carnet_species_policy_v1';
@@ -92,6 +94,7 @@ function sanitizeCarnetSpeciesPolicyClient(raw: unknown): CarnetSpeciesPolicy {
         large: sds.large !== false,
       },
       photoMode: src.photoMode === 'camera_only' ? 'camera_only' : 'camera_or_default',
+      allowCustomSpeciesName: src.allowCustomSpeciesName !== false,
     };
   } catch {
     return DEFAULT_CARNET_SPECIES_POLICY;
@@ -326,7 +329,7 @@ export default function HuntingReports() {
   const [formData, setFormData] = useState({
     permitNumber: '',
     speciesId: '',
-    sex: 'Mâle' as 'Mâle' | 'Femelle' | 'Inconnu',
+    sex: 'Inconnu' as 'Mâle' | 'Femelle' | 'Inconnu',
     coordinates: '',
     location: '',
     quantity: 1,
@@ -1295,7 +1298,7 @@ export default function HuntingReports() {
     setPreviewObjectUrl(null);
     setIsCameraOpen(false);
     setQuantityInput('1');
-    setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Mâle' }));
+    setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Inconnu' }));
     getDialogGeolocation(true);
   };
 
@@ -1353,7 +1356,7 @@ export default function HuntingReports() {
     setHasCaptured(true);
     setPreviewObjectUrl(pin.photoDataUrl);
     setQuantityInput('1');
-    setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Mâle' }));
+    setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Inconnu' }));
     setIsCameraOpen(false);
     getDialogGeolocation(true);
   };
@@ -1543,7 +1546,7 @@ export default function HuntingReports() {
       setPinOnConfirm(false);
       setActivePinnedEntry(null);
       setQuantityInput('1');
-      setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Mâle' }));
+      setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Inconnu' }));
       setPhotoFile(null);
       setPreviewObjectUrl(null);
       setHasCaptured(false);
@@ -1937,7 +1940,7 @@ export default function HuntingReports() {
                                     setActivePinnedEntry(null);
                                     setPinOnConfirm(false);
                                     setQuantityInput('1');
-                                    setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Mâle' }));
+                                    setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Inconnu' }));
                                     setSelectedSpecies({ id: 'custom', name: 'Espèce non listée', category: cat as any, emoji: '🦌' });
                                     setIsCameraOpen(true);
                                     getDialogGeolocation(true);
@@ -2095,7 +2098,7 @@ export default function HuntingReports() {
             setPhotoFile(null);
             setPreviewObjectUrl(null);
             setQuantityInput('1');
-            setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Mâle' }));
+            setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Inconnu' }));
           };
           const isCameraOnlyPolicy = carnetSpeciesPolicy.photoMode === 'camera_only';
           const isPhotoMandatory = isCustomSpecies || (isCameraOnlyPolicy && !activePinnedEntry);
@@ -2450,8 +2453,8 @@ export default function HuntingReports() {
                     </div>
                   </div>
 
-                  {/* Nom facultatif pour espèce non listée */}
-                  {isCustomSpecies && (
+                  {/* Nom facultatif pour espèce non listée (pilotable dynamiquement depuis Options administratives) */}
+                  {isCustomSpecies && carnetSpeciesPolicy.allowCustomSpeciesName && (
                     <div className="space-y-2">
                       <div className="flex items-center justify-between px-3 py-2 rounded-xl border border-amber-200 bg-amber-50/70">
                         <Label htmlFor="toggle-custom-name" className="m-0 text-xs font-medium text-amber-950">

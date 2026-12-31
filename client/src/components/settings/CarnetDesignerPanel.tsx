@@ -27,15 +27,18 @@ import {
   CARNET_PALETTE_PRESETS,
   CARNET_SECTION_COLORS,
   DEFAULT_CARNET_MODEL,
+  DEFAULT_CARNET_NO_PERMIT_NOTICE,
   cloneCarnetModel,
   getCarnetCoverPatternCss,
   getCarnetSectionColors,
   normalizeToken,
   sanitizeCarnetDesignConfig,
+  sanitizeNoPermitNotice,
   type CarnetCoverPattern,
   type CarnetDesignConfig,
   type CarnetDesignModel,
   type CarnetInfoSection,
+  type CarnetNoPermitNoticeConfig,
   type CarnetPalettePreset,
   type CarnetSectionColorPreset,
 } from '@shared/carnetDesign';
@@ -153,7 +156,7 @@ export default function CarnetDesignerPanel({ permitCategories: propCategories }
     sanitizeCarnetDesignConfig(remoteConfig)
   );
   const [selectedModelId, setSelectedModelId] = useState<string>('default');
-  const [editorSubTab, setEditorSubTab] = useState<'design' | 'sections' | 'pdf' | 'targets'>('design');
+  const [editorSubTab, setEditorSubTab] = useState<'design' | 'sections' | 'noPermit' | 'pdf' | 'targets'>('design');
   const [previewMode, setPreviewMode] = useState<'carnet' | 'pdf'>('carnet');
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -252,6 +255,25 @@ export default function CarnetDesignerPanel({ permitCategories: propCategories }
         c.groupe.toLowerCase().includes(q)
     );
   }, [permitCategories, categoryFilter]);
+
+  const noPermitNotice = useMemo<CarnetNoPermitNoticeConfig>(
+    () => sanitizeNoPermitNotice(draft.noPermitNotice),
+    [draft.noPermitNotice]
+  );
+
+  const updateNoPermitNotice = useCallback(
+    (patch: Partial<CarnetNoPermitNoticeConfig>) => {
+      setDraft((prev) => ({
+        ...prev,
+        noPermitNotice: {
+          ...sanitizeNoPermitNotice(prev.noPermitNotice),
+          ...patch,
+        },
+      }));
+      setDirty(true);
+    },
+    []
+  );
 
   const selectedModel = useMemo<CarnetDesignModel>(() => {
     return (
@@ -814,6 +836,10 @@ export default function CarnetDesignerPanel({ permitCategories: propCategories }
                   <FileText className="h-3.5 w-3.5 mr-1.5 shrink-0" />
                   Sections ({selectedModel.sections.length})
                 </TabsTrigger>
+                <TabsTrigger value="noPermit" className="text-xs px-3 py-1.5 whitespace-nowrap">
+                  <BookOpen className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+                  Démarches Permis
+                </TabsTrigger>
                 <TabsTrigger value="pdf" className="text-xs px-3 py-1.5 whitespace-nowrap">
                   <Sparkles className="h-3.5 w-3.5 mr-1.5 shrink-0" />
                   Carte Permis PDF
@@ -1206,6 +1232,153 @@ export default function CarnetDesignerPanel({ permitCategories: propCategories }
                       </div>
                     </div>
                   ))}
+                </div>
+              </TabsContent>
+
+              {/* SOUS-ONGLET 2B : DÉMARCHES D'OBTENTION DU PERMIS (MODULAIRE) */}
+              <TabsContent value="noPermit" className="space-y-4 pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl border bg-white">
+                  <div className="min-w-0">
+                    <Label htmlFor="carnet-no-permit-visible" className="text-xs font-semibold text-slate-900 cursor-pointer block">
+                      Afficher l&apos;encart « Démarches pour l&apos;obtention du permis »
+                    </Label>
+                    <p className="text-[11px] text-slate-500">
+                      Visible uniquement dans l&apos;espace Chasseur lorsqu&apos;aucun permis n&apos;est encore attribué. Désactivez pour masquer totalement ces démarches.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <Badge variant="outline" className="text-[11px] whitespace-nowrap">
+                      {noPermitNotice.visible ? 'Affiché' : 'Masqué'}
+                    </Badge>
+                    <Switch
+                      id="carnet-no-permit-visible"
+                      checked={noPermitNotice.visible}
+                      onCheckedChange={(checked) => updateNoPermitNotice({ visible: checked })}
+                    />
+                  </div>
+                </div>
+
+                <div className="p-3.5 rounded-xl border bg-white space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-slate-800">
+                      Contenu et mise en forme de l&apos;encart
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 text-xs whitespace-nowrap"
+                      onClick={() => updateNoPermitNotice({ ...DEFAULT_CARNET_NO_PERMIT_NOTICE })}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 mr-1 shrink-0" />
+                      Réinitialiser
+                    </Button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <Label className="text-[11px] text-slate-600">Titre principal</Label>
+                      <Input
+                        value={noPermitNotice.title}
+                        onChange={(e) => updateNoPermitNotice({ title: e.target.value })}
+                        maxLength={140}
+                        className="h-8 text-xs"
+                        disabled={!noPermitNotice.visible}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] text-slate-600">Couleur de l&apos;encart</Label>
+                      <Select
+                        value={noPermitNotice.colorPreset}
+                        onValueChange={(v) =>
+                          updateNoPermitNotice({
+                            colorPreset: v as Exclude<CarnetSectionColorPreset, 'custom'>,
+                          })
+                        }
+                        disabled={!noPermitNotice.visible}
+                      >
+                        <SelectTrigger className="h-8 text-xs">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {Object.entries(CARNET_SECTION_COLORS).map(([key, info]) => (
+                            <SelectItem key={key} value={key}>
+                              {info.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1">
+                    <Label className="text-[11px] text-slate-600">Texte d&apos;introduction</Label>
+                    <Textarea
+                      value={noPermitNotice.introText}
+                      onChange={(e) => updateNoPermitNotice({ introText: e.target.value })}
+                      rows={2}
+                      maxLength={600}
+                      className="text-xs resize-y"
+                      disabled={!noPermitNotice.visible}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label className="text-[11px] text-slate-600">Titre - Documents obligatoires</Label>
+                      <Input
+                        value={noPermitNotice.mandatoryTitle}
+                        onChange={(e) => updateNoPermitNotice({ mandatoryTitle: e.target.value })}
+                        maxLength={120}
+                        className="h-8 text-xs"
+                        disabled={!noPermitNotice.visible}
+                      />
+                      <Label className="text-[11px] text-slate-500 block">
+                        Liste (une ligne par document)
+                      </Label>
+                      <Textarea
+                        value={noPermitNotice.mandatoryItems}
+                        onChange={(e) => updateNoPermitNotice({ mandatoryItems: e.target.value })}
+                        rows={6}
+                        maxLength={2000}
+                        className="text-xs resize-y"
+                        disabled={!noPermitNotice.visible}
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label className="text-[11px] text-slate-600">Titre - Documents optionnels</Label>
+                      <Input
+                        value={noPermitNotice.optionalTitle}
+                        onChange={(e) => updateNoPermitNotice({ optionalTitle: e.target.value })}
+                        maxLength={120}
+                        className="h-8 text-xs"
+                        disabled={!noPermitNotice.visible}
+                      />
+                      <Label className="text-[11px] text-slate-500 block">
+                        Liste (laisser vide pour masquer ce bloc)
+                      </Label>
+                      <Textarea
+                        value={noPermitNotice.optionalItems}
+                        onChange={(e) => updateNoPermitNotice({ optionalItems: e.target.value })}
+                        rows={3}
+                        maxLength={1200}
+                        className="text-xs resize-y"
+                        disabled={!noPermitNotice.visible}
+                      />
+                      <Label className="text-[11px] text-slate-600 block pt-1">
+                        Note importante en bas de l&apos;encart
+                      </Label>
+                      <Textarea
+                        value={noPermitNotice.importantNote}
+                        onChange={(e) => updateNoPermitNotice({ importantNote: e.target.value })}
+                        rows={2}
+                        maxLength={500}
+                        className="text-xs resize-y"
+                        disabled={!noPermitNotice.visible}
+                      />
+                    </div>
+                  </div>
                 </div>
               </TabsContent>
 
