@@ -1797,7 +1797,7 @@ export default function Accounts() {
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
             {/* Colonne principale gauche : Campagne cynégétique + Contrôle des exports */}
             <div className="xl:col-span-8 space-y-5 min-w-0">
-              <HuntingCampaignCard />
+              <HuntingCampaignCard canEditDefaultPassword={isViewerSuperAdmin} />
               {isViewerSuperAdmin && <ExportActionPoliciesCard />}
             </div>
 

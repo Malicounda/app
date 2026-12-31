@@ -17,7 +17,7 @@ import { sendCachedBinary } from '../lib/httpMediaCache.js';
 import { resolveStoredBinary } from '../lib/objectStorage.js';
 import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
 import { parsePaginationParams, setPaginationHeaders } from '../lib/pagination.js';
-import { getHunterSimplifiedCreationEnabled } from './settings.routes.js';
+import { getHunterDefaultPassword, getHunterSimplifiedCreationEnabled } from './settings.routes.js';
 
 
 const router = Router();
@@ -961,7 +961,7 @@ router.post('/', isAuthenticated, async (req: Request, res: Response) => {
         const idNumberStr = String((scopedHunterData as any).idNumber || '').trim().replace(/\s+/g, '');
         const generatedUsername =
           requestedUsername || (phoneDigits.length >= 6 ? phoneDigits : idNumberStr);
-        const generatedPassword = "chasse000"; // Default password requested
+        const generatedPassword = await getHunterDefaultPassword();
         
         // Generate a random email or clean it up
         const generatedEmail = `${generatedUsername.toLowerCase()}@scodi.sn`;

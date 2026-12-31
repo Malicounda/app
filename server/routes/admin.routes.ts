@@ -7,6 +7,7 @@ import { storage } from '../storage.js';
 import crypto from 'crypto';
 import { isAuthenticated } from './middlewares/auth.middleware.js';
 import { checkDomain } from './middlewares/domain.middleware.js';
+import { getHunterDefaultPassword } from './settings.routes.js';
 import {
   addTerritoryAutoValidationRule,
   AutoValidationMode,
@@ -496,7 +497,7 @@ router.post('/hunter-profiles/:hunterId/create-access', async (req, res) => {
       });
     }
 
-    const generatedPassword = 'chasse000';
+    const generatedPassword = await getHunterDefaultPassword();
     const generatedEmail = `${chosenUsername.toLowerCase()}@scodi.sn`;
 
     const newUser = await storage.createUser({

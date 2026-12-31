@@ -127,6 +127,26 @@ export function HunterProfilesManagement() {
   const [submittingReview, setSubmittingReview] = useState<'validate' | 'invalidate' | null>(null);
   const [confirmValidateOpen, setConfirmValidateOpen] = useState(false);
 
+  const { data: defaultPasswordData } = useQuery<{ password: string }>({
+    queryKey: ['/api/settings/hunter-default-password'],
+    queryFn: async () => {
+      try {
+        const res = await apiRequest<{ password?: string }>({
+          url: '/api/settings/hunter-default-password',
+          method: 'GET',
+          silent: true,
+        });
+        const pwd = typeof (res as any)?.password === 'string' ? (res as any).password.trim() : '';
+        return { password: pwd || 'chasse000' };
+      } catch {
+        return { password: 'chasse000' };
+      }
+    },
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  });
+  const defaultHunterPassword = defaultPasswordData?.password || 'chasse000';
+
   const openDetailModal = (row: HunterProfileRow) => {
     setDetailRow(row);
     setSelectedInvalidDocs(row.verification?.invalidatedDocs ?? []);
@@ -360,10 +380,14 @@ export function HunterProfilesManagement() {
         method: 'POST',
         data: { username: newAccessUsername.trim() },
       });
-      setCreatedCreds(res?.credentials ?? { username: newAccessUsername.trim(), password: 'chasse000' });
+      const resolvedCreds = res?.credentials ?? {
+        username: newAccessUsername.trim(),
+        password: defaultHunterPassword,
+      };
+      setCreatedCreds(resolvedCreds);
       toast({
         title: 'Accès créé',
-        description: `Compte créé pour ${createAccessRow.hunter.firstName} ${createAccessRow.hunter.lastName} (mot de passe : chasse000).`,
+        description: `Compte créé pour ${createAccessRow.hunter.firstName} ${createAccessRow.hunter.lastName} (mot de passe : ${resolvedCreds.password}).`,
       });
       refetch();
     } catch (err: any) {
@@ -519,7 +543,7 @@ export function HunterProfilesManagement() {
                 size="sm"
                 onClick={() => openCreateAccessModal(item)}
                 className="gap-1"
-                title="Créer un compte dédié (mot de passe : chasse000)"
+                title={`Créer un compte dédié (mot de passe : ${defaultHunterPassword})`}
               >
                 <KeyRound className="h-3.5 w-3.5" />
                 Créer accès
@@ -1203,7 +1227,7 @@ export function HunterProfilesManagement() {
                   <strong>
                     {createAccessRow.hunter.firstName} {createAccessRow.hunter.lastName}
                   </strong>{' '}
-                  avec le mot de passe par défaut <strong>chasse000</strong>.
+                  avec le mot de passe par défaut <strong>{defaultHunterPassword}</strong>.
                 </DialogDescription>
               </DialogHeader>
 
@@ -1228,7 +1252,7 @@ export function HunterProfilesManagement() {
                     placeholder="Ex. : numéro de téléphone ou identifiant"
                   />
                   <p className="text-xs text-muted-foreground">
-                    Mot de passe attribué automatiquement : <strong>chasse000</strong>
+                    Mot de passe attribué automatiquement : <strong>{defaultHunterPassword}</strong>
                   </p>
                 </div>
               )}

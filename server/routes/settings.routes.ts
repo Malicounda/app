@@ -5,6 +5,7 @@ import multer from 'multer';
 import path from 'path';
 import { z } from 'zod';
 import { db } from '../db.js';
+import { comparePassword } from '../lib/passwordHash.js';
 import { analyzePhotoBufferWithAi } from '../lib/speciesAiService.js';
 import {
   guessMimeFromFilename,
@@ -2430,6 +2431,167 @@ router.post('/hunter-simplified-creation', isAuthenticated, async (req, res) => 
     return res.json({ enabled });
   } catch (error) {
     console.error('[POST /api/settings/hunter-simplified-creation] error', error);
+    return res.status(500).json({ message: 'Erreur interne du serveur.' });
+  }
+});
+
+// ============ MOT DE PASSE PAR DEFAUT DYNAMIQUE (CHASSEURS) ============
+
+const HUNTER_DEFAULT_PASSWORD_KEY = 'hunter_default_password';
+const FALLBACK_HUNTER_DEFAULT_PASSWORD = 'chasse000';
+const HUNTER_DEFAULT_PASSWORD_CACHE_TTL_MS = 60_000;
+let hunterDefaultPasswordCache: { password: string; updatedAt: string | null; expiresAt: number } | null = null;
+
+const updateHunterDefaultPasswordSchema = z.object({
+  newPassword: z
+    .string()
+    .trim()
+    .min(4, 'Le mot de passe par défaut doit contenir au moins 4 caractères.')
+    .max(64, 'Le mot de passe par défaut ne peut pas dépasser 64 caractères.')
+    .refine((val) => !/\s/.test(val), "Le mot de passe par défaut ne doit pas contenir d'espaces."),
+  superAdminPassword: z
+    .string()
+    .min(1, 'Le mot de passe SuperAdmin est requis pour confirmer.')
+    .max(256),
+});
+
+async function verifyRequestSuperAdminPassword(req: any, rawPassword: string): Promise<boolean> {
+  const sessionUser = ((req.session as any)?.user || req.user) as any;
+  const userId = Number(sessionUser?.id);
+  if (!Number.isInteger(userId) || userId <= 0) return false;
+
+  const user = await storage.getUser(userId);
+  if (!user || !user.password) return false;
+
+  const stored = String(user.password);
+  const isBcryptHash = /^\$2[aby]\$/.test(stored) && stored.length >= 59 && stored.length <= 64;
+  if (isBcryptHash) {
+    return comparePassword(rawPassword, stored);
+  }
+
+  const a = Buffer.from(rawPassword, 'utf8');
+  const b = Buffer.from(stored, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+async function readHunterDefaultPasswordState(): Promise<{ password: string; updatedAt: string | null }> {
+  const now = Date.now();
+  if (hunterDefaultPasswordCache && hunterDefaultPasswordCache.expiresAt > now) {
+    return {
+      password: hunterDefaultPasswordCache.password,
+      updatedAt: hunterDefaultPasswordCache.updatedAt,
+    };
+  }
+  try {
+    const rows = extractRows<{ setting_value?: string | null; updated_at?: string | Date | null }>(
+      await db.execute(sql`
+        SELECT setting_value, updated_at FROM system_settings
+        WHERE setting_key = ${HUNTER_DEFAULT_PASSWORD_KEY}
+        LIMIT 1
+      `)
+    );
+    const rawVal = rows.length > 0 ? String(rows[0]?.setting_value || '').trim() : '';
+    const password =
+      rawVal.length >= 4 && rawVal.length <= 64 && !/\s/.test(rawVal)
+        ? rawVal
+        : FALLBACK_HUNTER_DEFAULT_PASSWORD;
+    const rawUpdated = rows[0]?.updated_at;
+    const updatedAt = rawUpdated ? new Date(rawUpdated).toISOString() : null;
+    hunterDefaultPasswordCache = {
+      password,
+      updatedAt,
+      expiresAt: now + HUNTER_DEFAULT_PASSWORD_CACHE_TTL_MS,
+    };
+    return { password, updatedAt };
+  } catch (error) {
+    console.error('[getHunterDefaultPassword] error', error);
+    return { password: FALLBACK_HUNTER_DEFAULT_PASSWORD, updatedAt: null };
+  }
+}
+
+export async function getHunterDefaultPassword(): Promise<string> {
+  const state = await readHunterDefaultPasswordState();
+  return state.password;
+}
+
+// GET /api/settings/hunter-default-password (réservé aux rôles opérationnels / admin / superadmin)
+router.get('/hunter-default-password', isAuthenticated, async (req, res) => {
+  try {
+    const role = String((req as any)?.user?.role || '').toLowerCase();
+    const isSuper = await isRequestSuperAdmin(req);
+    if (!isSuper && (role === 'hunter' || role === 'chasseur' || role === 'hunting-guide' || role === 'guide')) {
+      return res.status(403).json({ message: 'Accès refusé.' });
+    }
+    const state = await readHunterDefaultPasswordState();
+    res.setHeader('Cache-Control', 'no-store');
+    return res.json({
+      password: state.password,
+      isDefault: state.password === FALLBACK_HUNTER_DEFAULT_PASSWORD,
+      updatedAt: state.updatedAt,
+    });
+  } catch (error) {
+    console.error('[GET /api/settings/hunter-default-password] error', error);
+    return res.json({
+      password: FALLBACK_HUNTER_DEFAULT_PASSWORD,
+      isDefault: true,
+      updatedAt: null,
+    });
+  }
+});
+
+// POST /api/settings/hunter-default-password (strictement SuperAdmin avec confirmation du mot de passe SuperAdmin)
+router.post('/hunter-default-password', isAuthenticated, async (req, res) => {
+  try {
+    const isSuper = await isRequestSuperAdmin(req);
+    if (!isSuper) {
+      return res.status(403).json({
+        message: 'Seul le SuperAdmin peut modifier le mot de passe par défaut des chasseurs.',
+      });
+    }
+
+    const parsed = updateHunterDefaultPasswordSchema.safeParse(req.body);
+    if (!parsed.success) {
+      const firstIssue = parsed.error.issues[0]?.message || 'Paramètres invalides.';
+      return res.status(400).json({ message: firstIssue });
+    }
+
+    const { newPassword, superAdminPassword } = parsed.data;
+    const confirmed = await verifyRequestSuperAdminPassword(req, superAdminPassword);
+    if (!confirmed) {
+      return res.status(403).json({ message: 'Mot de passe SuperAdmin incorrect.' });
+    }
+
+    const descriptionText =
+      'Mot de passe par défaut attribué automatiquement aux nouveaux comptes chasseurs créés sur la plateforme';
+
+    await db.execute(sql`
+      INSERT INTO system_settings(setting_key, setting_value, description)
+      VALUES (${HUNTER_DEFAULT_PASSWORD_KEY}, ${newPassword}, ${descriptionText})
+      ON CONFLICT (setting_key) DO UPDATE SET
+        setting_value = EXCLUDED.setting_value,
+        description = EXCLUDED.description,
+        updated_at = CURRENT_TIMESTAMP
+    `);
+
+    const nowIso = new Date().toISOString();
+    hunterDefaultPasswordCache = {
+      password: newPassword,
+      updatedAt: nowIso,
+      expiresAt: Date.now() + HUNTER_DEFAULT_PASSWORD_CACHE_TTL_MS,
+    };
+
+    const actor = String((req as any)?.user?.username || (req as any)?.user?.id || 'superadmin');
+    console.info(`[settings] hunter_default_password updated by SuperAdmin (${actor})`);
+
+    return res.json({
+      ok: true,
+      password: newPassword,
+      isDefault: newPassword === FALLBACK_HUNTER_DEFAULT_PASSWORD,
+      updatedAt: nowIso,
+    });
+  } catch (error) {
+    console.error('[POST /api/settings/hunter-default-password] error', error);
     return res.status(500).json({ message: 'Erreur interne du serveur.' });
   }
 });

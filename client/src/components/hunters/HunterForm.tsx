@@ -439,6 +439,28 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
     refetchOnWindowFocus: false,
   });
 
+  // Mot de passe par défaut dynamique attribué aux nouveaux comptes chasseurs
+  const { data: defaultPasswordData } = useQuery<{ password: string }>({
+    queryKey: ["/api/settings/hunter-default-password"],
+    queryFn: async () => {
+      try {
+        const res = await apiRequest<{ password?: string }>({
+          url: "/api/settings/hunter-default-password",
+          method: "GET",
+          silent: true,
+        });
+        const pwd = typeof (res as any)?.password === "string" ? (res as any).password.trim() : "";
+        return { password: pwd || "chasse000" };
+      } catch {
+        return { password: "chasse000" };
+      }
+    },
+    enabled: open && !isEditing,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  });
+  const defaultHunterPassword = defaultPasswordData?.password || "chasse000";
+
   const isSimplifiedActive =
     (!isEditing && Boolean(simplifiedSettingData?.enabled)) ||
     (isEditing && (Boolean(simplifiedSettingData?.enabled) || isSimplifiedExistingHunter));
@@ -1415,9 +1437,7 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                                     formatted += raw[i];
                                   }
                                   field.onChange(formatted);
-                                  if (!form.getFieldState('username').isDirty) {
-                                    form.setValue('username', raw, { shouldDirty: false });
-                                  }
+                                  form.setValue('username', raw, { shouldDirty: false });
                                 }}
                               />
                             </div>
@@ -1433,19 +1453,18 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                     name="username"
                     render={({ field }) => (
                       <FormItem>
-                        <FormLabel>Identifiant (auto-rempli)</FormLabel>
+                        <FormLabel>Identifiant (pour connexion)</FormLabel>
                         <FormControl>
                           <Input
                             placeholder="Ex. : 771234567"
                             {...field}
-                            onChange={(e) => {
-                              const cleaned = e.target.value.replace(/\s+/g, '');
-                              field.onChange(cleaned);
-                            }}
+                            readOnly
+                            tabIndex={-1}
+                            className="bg-slate-100 text-slate-700 font-semibold cursor-not-allowed select-all"
                           />
                         </FormControl>
                         <FormDescription className="text-[11px]">
-                          Mot de passe par défaut : <strong>chasse000</strong>
+                          Mot de passe par défaut : <strong>{defaultHunterPassword}</strong>
                         </FormDescription>
                         <FormMessage />
                       </FormItem>
@@ -1605,6 +1624,12 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                         // Filtrer pour n'accepter que des caractères alphanumériques
                         const value = e.target.value.replace(/[^a-zA-Z0-9]/g, '');
                         field.onChange(value);
+                        if (!isEditing) {
+                          const phoneDigits = String(form.getValues('phone') || '').replace(/[^0-9]/g, '');
+                          if (!phoneDigits) {
+                            form.setValue('username', value, { shouldDirty: false });
+                          }
+                        }
                       }}
                     />
                   </FormControl>
@@ -1668,8 +1693,9 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                               formatted += raw[i];
                             }
                             field.onChange(formatted);
-                            if (!isEditing && !form.getFieldState('username').isDirty) {
-                              form.setValue('username', raw, { shouldDirty: false });
+                            if (!isEditing) {
+                              const fallbackId = String(form.getValues('idNumber') || '').trim();
+                              form.setValue('username', raw || fallbackId, { shouldDirty: false });
                             }
                           }}
                         />
@@ -1688,19 +1714,18 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                 name="username"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Nom d&apos;utilisateur (accès plateforme chasseur)</FormLabel>
+                    <FormLabel>Identifiant (pour connexion)</FormLabel>
                     <FormControl>
                       <Input
-                        placeholder="Ex. : 771234567 ou identifiant personnalisé"
+                        placeholder="Ex. : 771234567"
                         {...field}
-                        onChange={(e) => {
-                          const cleaned = e.target.value.replace(/\s+/g, '');
-                          field.onChange(cleaned);
-                        }}
+                        readOnly
+                        tabIndex={-1}
+                        className="bg-slate-100 text-slate-700 font-semibold cursor-not-allowed select-all"
                       />
                     </FormControl>
                     <FormDescription className="text-xs">
-                      Pré-rempli automatiquement avec le numéro de téléphone. Le chasseur se connectera avec cet identifiant et le mot de passe par défaut <strong>chasse000</strong>.
+                      Pré-rempli automatiquement avec le numéro de téléphone. Le chasseur se connectera avec cet identifiant et le mot de passe par défaut <strong>{defaultHunterPassword}</strong>.
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
