@@ -2947,7 +2947,7 @@ function HunterGroupsBanner() {
       </div>
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="w-[calc(100vw-1rem)] max-w-5xl h-[88dvh] p-0 overflow-hidden rounded-2xl">
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-5xl h-[88dvh] p-0 overflow-hidden rounded-2xl [&>button]:hidden">
           <HunterGroupsWhatsAppChat
             initialGroupId={groups.length === 1 ? groups[0].id : null}
             onClose={() => setOpen(false)}

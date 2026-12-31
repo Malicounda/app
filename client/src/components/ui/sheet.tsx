@@ -73,6 +73,8 @@ const SheetContent = React.forwardRef<
     <SheetOverlay />
     <SheetPrimitive.Content
       ref={ref}
+      data-scodi-sheet="true"
+      data-sheet-side={side || "right"}
       onInteractOutside={(e) => {
         if (!allowOutsideClose) {
           e.preventDefault();
@@ -87,6 +89,11 @@ const SheetContent = React.forwardRef<
         <SheetPrimitive.Close
           aria-label="Fermer"
           title="Fermer"
+          style={
+            side !== "bottom"
+              ? { top: "calc(0.875rem + var(--app-safe-top, env(safe-area-inset-top, 0px)))" }
+              : undefined
+          }
           className="absolute right-3.5 top-3.5 inline-flex h-8 w-8 items-center justify-center rounded-full text-gray-500 ring-offset-background transition-colors hover:bg-gray-200/80 hover:text-gray-900 focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2 disabled:pointer-events-none"
         >
           <X className="h-4 w-4" />

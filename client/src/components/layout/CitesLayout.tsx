@@ -116,8 +116,9 @@ export default function CitesLayout({
   return (
     <div className="h-[100dvh] overflow-hidden w-full max-w-full flex flex-col bg-slate-50">
       <div
+        data-status-bar-color="#134e4a"
         className="shrink-0 z-30 bg-teal-900 text-white shadow-sm border-b border-teal-800"
-        style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}
+        style={{ paddingTop: 'var(--app-safe-top, env(safe-area-inset-top, 0px))' }}
       >
         <header
           style={{

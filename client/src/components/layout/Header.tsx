@@ -180,11 +180,22 @@ export default function Header({ hideMenuToggle = false, isPilotage = false, sho
   return (
     <header
       id="app-header"
-      className={`fixed top-0 left-0 right-0 z-[210] ${isDesktopApp ? "h-10" : "h-12"} w-full max-w-full bg-white text-slate-900 border-b border-slate-200/90 px-3 sm:px-4 ${
+      data-status-bar-color="#FFFFFF"
+      className={`fixed top-0 left-0 right-0 z-[210] ${isDesktopApp ? "h-10" : "min-h-12"} w-full max-w-full bg-white text-slate-900 border-b border-slate-200/90 px-3 sm:px-4 ${
         showShortcuts
           ? "flex items-center justify-between gap-2 xl:grid xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]"
           : "flex items-center justify-between gap-2"
       } select-none`}
+      style={
+        !isDesktopApp
+          ? {
+              paddingTop: "var(--app-safe-top, env(safe-area-inset-top, 0px))",
+              paddingLeft: "max(0.75rem, var(--app-safe-left, env(safe-area-inset-left, 0px)))",
+              paddingRight: "max(0.75rem, var(--app-safe-right, env(safe-area-inset-right, 0px)))",
+              minHeight: "calc(48px + var(--app-safe-top, env(safe-area-inset-top, 0px)))",
+            }
+          : undefined
+      }
     >
       {/* Gauche : Menu + Drapeau + Marque + Version + Titre de page actif */}
       <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 max-w-full shrink-0 xl:shrink xl:justify-self-start">

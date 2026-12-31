@@ -727,8 +727,9 @@ export default function TerritorialDashboardPage() {
         {!isSuperAdmin && (
           <header
             id="app-header"
+            data-status-bar-color="#FFFFFF"
             className="sticky top-0 z-[95] w-full bg-white text-slate-900"
-            style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
+            style={{ paddingTop: "var(--app-safe-top, env(safe-area-inset-top, 0px))" }}
           >
             {renderTopInstitutionalRow()}
           </header>
@@ -747,8 +748,9 @@ export default function TerritorialDashboardPage() {
         {!isSuperAdmin && (
           <header
             id="app-header"
+            data-status-bar-color="#FFFFFF"
             className="sticky top-0 z-[95] w-full bg-white text-slate-900"
-            style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
+            style={{ paddingTop: "var(--app-safe-top, env(safe-area-inset-top, 0px))" }}
           >
             {renderTopInstitutionalRow()}
           </header>
@@ -778,13 +780,14 @@ export default function TerritorialDashboardPage() {
       {/* Entête épurée institutionnelle Pilotage Territorial (blanche + barre neutre + ruban sauge doux) */}
       <header
         id={!isSuperAdmin ? "app-header" : undefined}
+        data-status-bar-color={!isSuperAdmin ? "#FFFFFF" : undefined}
         aria-label="Entête unifiée Pilotage Territorial"
         className={`${
           !isSuperAdmin
             ? "shrink-0 z-[95] w-full"
             : "w-full rounded-2xl overflow-hidden mb-4 border border-slate-200/85"
         } bg-white text-slate-900`}
-        style={!isSuperAdmin ? { paddingTop: "env(safe-area-inset-top, 0px)" } : undefined}
+        style={!isSuperAdmin ? { paddingTop: "var(--app-safe-top, env(safe-area-inset-top, 0px))" } : undefined}
       >
         {!isSuperAdmin && renderTopInstitutionalRow()}
 

@@ -238,7 +238,7 @@ export default function ChatAttachmentBlock({
           {cachedSrc ? (
             <audio
               controls
-              preload="metadata"
+              preload="auto"
               src={cachedSrc}
               onClick={(e) => e.stopPropagation()}
               className="h-8 w-44 sm:w-52 max-w-full"

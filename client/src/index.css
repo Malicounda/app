@@ -825,3 +825,31 @@ html[data-ui-mode="dark"] [data-scodi-dialog="true"]:not(.overflow-hidden) [data
   background-color: hsl(var(--background) / 0.96);
   border-top-color: hsl(var(--border));
 }
+
+/* ============================================================================
+   APK Mobile (Comptes Agents, Admins et utilisateurs autorisés) :
+   Empêche toute modale (Dialog / AlertDialog) et tout tiroir (Sheet) de se
+   mélanger avec la barre de statut du téléphone (heure, notifications, batterie)
+   ou les boutons de navigation natifs Android, quelle que soit la taille d'écran.
+   Sans impact sur Web ni Desktop Electron.
+   ============================================================================ */
+html.scodi-apk-native [data-scodi-dialog="true"],
+html.scodi-apk-native [data-scodi-alert-dialog="true"] {
+  --apk-modal-top: max(var(--app-safe-top, 0px), 12px);
+  --apk-modal-bottom: max(var(--app-safe-bottom, 0px), 16px);
+  top: calc(50% + (var(--apk-modal-top) - var(--apk-modal-bottom)) / 2) !important;
+  max-height: calc(100dvh - var(--apk-modal-top) - var(--apk-modal-bottom) - 16px) !important;
+  max-width: calc(100vw - var(--app-safe-left, 0px) - var(--app-safe-right, 0px) - 16px) !important;
+}
+
+html.scodi-apk-native [data-scodi-sheet="true"] {
+  padding-top: calc(1.25rem + var(--app-safe-top, 0px));
+  padding-bottom: calc(1.25rem + var(--app-safe-bottom, 0px));
+  padding-left: max(1rem, var(--app-safe-left, 0px));
+  padding-right: max(1rem, var(--app-safe-right, 0px));
+}
+
+html.scodi-apk-native [data-scodi-sheet="true"][data-sheet-side="bottom"] {
+  padding-top: 1.25rem;
+  max-height: calc(100dvh - max(var(--app-safe-top, 0px), 12px) - 12px);
+}

@@ -196,7 +196,7 @@ export async function fetchAndCacheMessageAttachmentUrl(
   }
 }
 
-function isNativeApkRuntime(): boolean {
+export function isNativeApkRuntime(): boolean {
   if (typeof window === 'undefined') return false;
   const isCapacitor = Boolean((window as any).Capacitor?.isNativePlatform?.());
   const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
@@ -205,56 +205,108 @@ function isNativeApkRuntime(): boolean {
 }
 
 /**
+ * Ouvre un fichier déjà en cache local (PDF / document) directement via le partage/lecteur natif
+ * sur APK ou un nouvel onglet sur Web/Desktop, sans re-télécharger depuis le serveur.
+ */
+export async function openCachedMessageAttachment(params: {
+  url: string;
+  filename?: string | null;
+  mime?: string | null;
+}): Promise<'opened' | 'shared'> {
+  const { url, filename, mime } = params;
+  const safeName = (filename || 'document.pdf').trim() || 'document.pdf';
+  const cacheKey = normalizeAttachmentCacheKey(url);
+
+  let blob = await readBlobFromPersistentCache(cacheKey);
+  if (!blob) {
+    await fetchAndCacheMessageAttachmentUrl(url);
+    blob = await readBlobFromPersistentCache(cacheKey);
+  }
+  if (!blob || blob.size === 0) {
+    throw new Error('Document introuvable en cache local.');
+  }
+
+  const effectiveMime = mime || blob.type || 'application/pdf';
+  if (isNativeApkRuntime() && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    const file = new File([blob], safeName, { type: effectiveMime });
+    if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+      await navigator.share({ title: safeName, files: [file] });
+      return 'shared';
+    }
+  }
+
+  const objectUrl = peekCachedMessageAttachmentUrl(url) || URL.createObjectURL(blob);
+  const win = window.open(objectUrl, '_blank', 'noopener,noreferrer');
+  if (!win) {
+    const a = document.createElement('a');
+    a.href = objectUrl;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+  return 'opened';
+}
+
+/**
  * Enregistre / télécharge une pièce jointe message sur téléphone (APK), Web et Desktop
  * sans jamais exposer de JWT dans l'URL :
- * - APK : jeton serveur opaque 120s ouvert dans le gestionnaire système (puis repli partage natif)
+ * - APK : partage/enregistrement direct depuis le cache local si customUrl ou repli, sinon jeton opaque 120s
  * - Web / Desktop : téléchargement blob authentifié (réutilise le cache local si déjà présent)
  */
 export async function downloadMessageAttachment(params: {
   messageId: number;
   isGroup?: boolean;
+  customUrl?: string | null;
   filename?: string | null;
   mime?: string | null;
 }): Promise<'downloaded' | 'shared'> {
-  const { messageId, isGroup = false, filename, mime } = params;
+  const { messageId, isGroup = false, customUrl, filename, mime } = params;
   const safeName = (filename || 'fichier').trim() || 'fichier';
+  const resolvedCustomUrl = customUrl ? resolveApiUrl(customUrl) : null;
+  const resolvedDownloadUrl = resolvedCustomUrl
+    ? resolvedCustomUrl + (resolvedCustomUrl.includes('?') ? '&download=1' : '?download=1')
+    : buildMessageAttachmentUrl(messageId, { isGroup, download: true });
 
   if (isNativeApkRuntime()) {
-    // 1. Jeton opaque serveur 120s -> DownloadManager Android (image visible dans Téléchargements / Galerie)
-    try {
-      const ticketRes = await authenticatedFetch('/api/messages/attachment-ticket', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messageId, isGroup }),
-      });
-      if (ticketRes.ok) {
-        const data = (await ticketRes.json()) as { ticketUrl?: string };
-        if (data?.ticketUrl) {
-          const fullUrl = resolveApiUrl(data.ticketUrl);
-          const opened = window.open(fullUrl, '_system', 'noopener,noreferrer');
-          if (!opened) {
-            const a = document.createElement('a');
-            a.href = fullUrl;
-            a.target = '_blank';
-            a.rel = 'noopener noreferrer';
-            a.style.display = 'none';
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
+    // 1. Si route classique /api/messages : jeton opaque serveur 120s -> DownloadManager Android
+    if (!resolvedCustomUrl) {
+      try {
+        const ticketRes = await authenticatedFetch('/api/messages/attachment-ticket', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ messageId, isGroup }),
+        });
+        if (ticketRes.ok) {
+          const data = (await ticketRes.json()) as { ticketUrl?: string };
+          if (data?.ticketUrl) {
+            const fullUrl = resolveApiUrl(data.ticketUrl);
+            const opened = window.open(fullUrl, '_system', 'noopener,noreferrer');
+            if (!opened) {
+              const a = document.createElement('a');
+              a.href = fullUrl;
+              a.target = '_blank';
+              a.rel = 'noopener noreferrer';
+              a.style.display = 'none';
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+            }
+            return 'downloaded';
           }
-          return 'downloaded';
         }
+      } catch {
+        // Repli vers partage natif ci-dessous
       }
-    } catch {
-      // Repli vers partage natif ci-dessous
     }
 
-    // 2. Repli : partage / enregistrement natif Android (Galerie / Photos)
-    const downloadUrl = buildMessageAttachmentUrl(messageId, { isGroup, download: true });
-    const cacheKey = normalizeAttachmentCacheKey(downloadUrl);
+    // 2. Partage / enregistrement natif Android directement depuis le cache local (zéro re-téléchargement)
+    const cacheKey = normalizeAttachmentCacheKey(resolvedDownloadUrl);
     let blob = await readBlobFromPersistentCache(cacheKey);
     if (!blob) {
-      const res = await authenticatedFetch(downloadUrl);
+      const res = await authenticatedFetch(resolvedDownloadUrl);
       if (!res.ok) throw new Error('Téléchargement impossible.');
       blob = await res.blob();
       await writeBlobToPersistentCache(cacheKey, blob, mime || blob.type);
@@ -270,11 +322,10 @@ export async function downloadMessageAttachment(params: {
   }
 
   // Web / Desktop Electron (réutilise le cache persistant si disponible)
-  const downloadUrl = buildMessageAttachmentUrl(messageId, { isGroup, download: true });
-  const cacheKey = normalizeAttachmentCacheKey(downloadUrl);
+  const cacheKey = normalizeAttachmentCacheKey(resolvedDownloadUrl);
   let blob = await readBlobFromPersistentCache(cacheKey);
   if (!blob) {
-    const res = await authenticatedFetch(downloadUrl);
+    const res = await authenticatedFetch(resolvedDownloadUrl);
     if (!res.ok) throw new Error('Téléchargement impossible.');
     blob = await res.blob();
     await writeBlobToPersistentCache(cacheKey, blob, mime || blob.type);

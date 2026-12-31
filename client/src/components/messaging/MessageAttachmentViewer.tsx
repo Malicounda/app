@@ -13,15 +13,20 @@ import {
   buildMessageAttachmentUrl,
   downloadMessageAttachment,
   fetchAndCacheMessageAttachmentUrl,
+  isNativeApkRuntime,
+  openCachedMessageAttachment,
   peekCachedMessageAttachmentUrl,
 } from '@/lib/messageAttachments';
-import { ArrowLeft, Check, Download, FileText, Loader2, Mic, Trash2 } from 'lucide-react';
+import { resolveApiUrl } from '@/utils/environment';
+import { ArrowLeft, Check, Download, ExternalLink, FileText, Loader2, Mic, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 export type AttachmentViewPayload = {
   messageId: number;
   isGroup?: boolean;
+  /** URL API personnalisée (ex. /api/hunter-groups/attachments/:id) pour réutiliser le cache unifié. */
+  customUrl?: string | null;
   name?: string | null;
   mime?: string | null;
   size?: number | null;
@@ -201,15 +206,44 @@ export default function MessageAttachmentViewer({ payload, onClose, onDelete }: 
   const isImage = isImageMime(mime);
   const isAudio = isAudioMime(mime, displayName);
   const isPdf = mime === 'application/pdf';
+  const isNativeApk = isNativeApkRuntime();
   const url = payload
-    ? buildMessageAttachmentUrl(payload.messageId, {
-        isGroup: payload.isGroup,
-      })
+    ? payload.customUrl
+      ? resolveApiUrl(payload.customUrl)
+      : buildMessageAttachmentUrl(payload.messageId, {
+          isGroup: payload.isGroup,
+        })
     : '';
 
   const { blobUrl, error, loading } = useAuthBlob(url, Boolean(payload));
 
   if (!payload) return null;
+
+  const handleOpenExternalPdf = async () => {
+    if (!url || saving) return;
+    setSaving(true);
+    setSaveFeedback(null);
+    try {
+      const outcome = await openCachedMessageAttachment({
+        url,
+        filename: displayName || 'document.pdf',
+        mime: 'application/pdf',
+      });
+      setSaveFeedback({
+        kind: 'ok',
+        text: outcome === 'shared' ? 'Ouverture dans le lecteur PDF' : 'Document ouvert',
+      });
+      setTimeout(() => setSaveFeedback(null), 2400);
+    } catch (e: any) {
+      setSaveFeedback({
+        kind: 'err',
+        text: e?.message || 'Ouverture impossible',
+      });
+      setTimeout(() => setSaveFeedback(null), 3200);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const handleDownload = async () => {
     if (saving) return;
@@ -219,6 +253,7 @@ export default function MessageAttachmentViewer({ payload, onClose, onDelete }: 
       const outcome = await downloadMessageAttachment({
         messageId: payload.messageId,
         isGroup: payload.isGroup,
+        customUrl: payload.customUrl,
         filename: displayName || 'fichier',
         mime,
       });
@@ -335,11 +370,45 @@ export default function MessageAttachmentViewer({ payload, onClose, onDelete }: 
             ) : isImage && blobUrl ? (
               <InteractiveImage src={blobUrl} alt={displayName || 'image'} />
             ) : isPdf && blobUrl ? (
-              <iframe
-                src={blobUrl}
-                title={displayName}
-                className="w-full h-full max-h-[85vh] rounded bg-white"
-              />
+              isNativeApk ? (
+                <div className="text-center px-6 py-7 rounded-2xl bg-white/10 border border-white/15 max-w-sm w-full space-y-4">
+                  <div className="h-16 w-16 rounded-2xl bg-red-500/20 border border-red-400/30 text-red-200 flex items-center justify-center mx-auto">
+                    <FileText className="h-8 w-8" />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-white text-sm font-semibold break-words">{displayName || 'Document PDF'}</p>
+                    <p className="text-emerald-300 text-xs font-medium">
+                      PDF en cache local - prêt à ouvrir sans rechargement
+                    </p>
+                  </div>
+                  <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => void handleOpenExternalPdf()}
+                      disabled={saving}
+                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold whitespace-nowrap disabled:opacity-60"
+                    >
+                      <ExternalLink className="h-4 w-4 shrink-0" />
+                      <span>Ouvrir le PDF</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDownload()}
+                      disabled={saving}
+                      className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-sm font-medium whitespace-nowrap disabled:opacity-60"
+                    >
+                      <Download className="h-4 w-4 shrink-0" />
+                      <span>Enregistrer</span>
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <iframe
+                  src={`${blobUrl}#toolbar=1&view=FitH`}
+                  title={displayName}
+                  className="w-full h-full max-h-[86vh] rounded-lg bg-white shadow-2xl"
+                />
+              )
             ) : isAudio && blobUrl ? (
               <div className="text-center px-6 py-8 rounded-2xl bg-white/10 border border-white/15 max-w-sm w-full space-y-4">
                 <div className="h-14 w-14 rounded-full bg-emerald-600/30 text-emerald-300 flex items-center justify-center mx-auto">

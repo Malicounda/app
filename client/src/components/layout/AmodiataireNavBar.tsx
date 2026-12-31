@@ -112,9 +112,15 @@ export default function AmodiataireNavBar({ smsChatOpen = false }: AmodiataireNa
       {/* Entête unique verte institutionnelle et barre de navigation unifiée Amodiataire */}
       <header
         id="app-header"
+        data-status-bar-color="#005a1e"
         aria-label="Navigation Espace Amodiataire"
-        className="shrink-0 h-12 w-full flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-5 lg:px-6 bg-gradient-to-r from-[#005a1e] via-[#006b24] to-[#005a1e] text-white border-b border-emerald-950/40 shadow-sm z-[95]"
-        style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}
+        className="shrink-0 min-h-12 w-full flex items-center justify-between gap-2 sm:gap-4 px-3 sm:px-5 lg:px-6 bg-gradient-to-r from-[#005a1e] via-[#006b24] to-[#005a1e] text-white border-b border-emerald-950/40 shadow-sm z-[95]"
+        style={{
+          paddingTop: "var(--app-safe-top, env(safe-area-inset-top, 0px))",
+          minHeight: "calc(48px + var(--app-safe-top, env(safe-area-inset-top, 0px)))",
+          paddingLeft: "max(0.75rem, var(--app-safe-left, env(safe-area-inset-left, 0px)))",
+          paddingRight: "max(0.75rem, var(--app-safe-right, env(safe-area-inset-right, 0px)))",
+        }}
       >
         {/* Gauche : Drapeau du Sénégal + Identité Espace Amodiataire */}
         <div className="flex items-center gap-2.5 shrink-0">

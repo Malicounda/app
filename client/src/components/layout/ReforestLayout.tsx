@@ -87,7 +87,11 @@ export default function ReforestLayout({ children }: { children: React.ReactNode
 
   return (
     <div className="h-[100dvh] flex flex-col overflow-hidden bg-gradient-to-br from-emerald-50 via-green-50 to-lime-100">
-      <header className="shrink-0 z-30 bg-green-700 text-white shadow">
+      <header
+        data-status-bar-color="#15803d"
+        className="shrink-0 z-30 bg-green-700 text-white shadow"
+        style={{ paddingTop: 'var(--app-safe-top, env(safe-area-inset-top, 0px))' }}
+      >
         <div className="reforest-header-inner w-full max-w-[98%] mx-auto px-2 sm:px-4 py-2 sm:py-3">
           <div className="flex items-center justify-between mb-2 sm:mb-3 relative gap-2">
             <div className="flex items-center gap-2 sm:gap-3">
@@ -203,7 +207,12 @@ export default function ReforestLayout({ children }: { children: React.ReactNode
       </header>
       <main
         className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden w-full"
-        style={{ WebkitOverflowScrolling: 'touch', scrollbarGutter: 'stable', overscrollBehavior: 'contain' }}
+        style={{
+          WebkitOverflowScrolling: 'touch',
+          scrollbarGutter: 'stable',
+          overscrollBehavior: 'contain',
+          paddingBottom: 'var(--app-safe-bottom, env(safe-area-inset-bottom, 0px))',
+        }}
       >
         <div className="w-full max-w-[98%] mx-auto px-2 sm:px-4 py-4 sm:py-6">
           <Suspense fallback={<PageLoader />}>

@@ -14,6 +14,12 @@ import { Lock, Mic, Square, User as UserIcon, Users as UsersIcon } from "lucide-
 import { useEffect, useMemo, useRef, useState } from "react";
 import { compressImageFileToWebp, isImageUploadFile } from "@/lib/imageCompression";
 import { isAudioMime } from "@/lib/attachmentMime";
+import {
+  isVoiceRecordingSupported,
+  startEnhancedVoiceRecording,
+  type AudioInputOption,
+  type VoiceRecorderSession,
+} from "@/lib/audioRecorder";
 
 export interface InternalMessageComposerTarget {
   key: string;
@@ -91,13 +97,14 @@ export function InternalMessageComposer({
   const audioLocked = isFeatureLocked("func-sms-audio");
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
-  const audioChunksRef = useRef<Blob[]>([]);
-  const audioStreamRef = useRef<MediaStream | null>(null);
+  const voiceSessionRef = useRef<VoiceRecorderSession | null>(null);
   const audioTimerRef = useRef<number | null>(null);
-  const audioKeepRef = useRef<boolean>(true);
   const [recordingAudio, setRecordingAudio] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [audioLevel, setAudioLevel] = useState(0);
+  const [silentMicWarning, setSilentMicWarning] = useState(false);
+  const [audioInputDevices, setAudioInputDevices] = useState<AudioInputOption[]>([]);
+  const [selectedMicDeviceId, setSelectedMicDeviceId] = useState<string>("default");
   const [audioPreviewUrl, setAudioPreviewUrl] = useState<string | null>(null);
   const [mode, setMode] = useState<"individual" | "group">(initialMode);
   const [message, setMessage] = useState("");
@@ -125,29 +132,25 @@ export function InternalMessageComposer({
     );
   };
 
-  const stopMediaResources = () => {
+  const resetAudioUi = () => {
     if (audioTimerRef.current !== null) {
       window.clearInterval(audioTimerRef.current);
       audioTimerRef.current = null;
     }
-    if (audioStreamRef.current) {
-      audioStreamRef.current.getTracks().forEach((t) => {
-        try { t.stop(); } catch {}
-      });
-      audioStreamRef.current = null;
-    }
+    voiceSessionRef.current = null;
     setRecordingAudio(false);
+    setRecordingSeconds(0);
+    setAudioLevel(0);
+    setSilentMicWarning(false);
   };
 
   useEffect(() => {
     return () => {
-      audioKeepRef.current = false;
-      try {
-        if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-          mediaRecorderRef.current.stop();
-        }
-      } catch {}
-      stopMediaResources();
+      const session = voiceSessionRef.current;
+      resetAudioUi();
+      if (session) {
+        void session.stop(false).catch(() => {});
+      }
     };
   }, []);
 
@@ -163,83 +166,68 @@ export function InternalMessageComposer({
     return undefined;
   }, [attachment]);
 
-  const startAudioRecording = async () => {
+  const stopAudioRecording = async (keep: boolean) => {
+    const session = voiceSessionRef.current;
+    resetAudioUi();
+    if (!session) return;
+    try {
+      const file = await session.stop(keep);
+      if (keep) {
+        if (!file || file.size <= 0) {
+          setError("Aucun son n'a été capturé. Vérifiez le microphone sélectionné sur votre ordinateur.");
+          return;
+        }
+        if (file.size > MAX_ATTACHMENT_SIZE) {
+          setError("La note vocale dépasse la taille maximale de 5 Mo.");
+          return;
+        }
+        setAttachment(file);
+      }
+    } catch (err: any) {
+      setError(err?.message || "Impossible de finaliser la note vocale.");
+    }
+  };
+
+  const startAudioRecording = async (overrideDeviceId?: string) => {
     if (audioLocked) {
       setError("L'envoi de notes vocales est verrouillé par l'administrateur.");
       return;
     }
-    if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+    if (!isVoiceRecordingSupported()) {
       setError("L'enregistrement vocal n'est pas pris en charge sur ce navigateur.");
       return;
     }
     setError(null);
+    if (voiceSessionRef.current) {
+      const prev = voiceSessionRef.current;
+      resetAudioUi();
+      await prev.stop(false).catch(() => {});
+    }
+    const deviceToUse = overrideDeviceId ?? selectedMicDeviceId;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      audioStreamRef.current = stream;
-      const preferredTypes = [
-        "audio/webm;codecs=opus",
-        "audio/webm",
-        "audio/ogg;codecs=opus",
-        "audio/mp4",
-      ];
-      const chosenMime = preferredTypes.find((t) => MediaRecorder.isTypeSupported(t)) || "";
-      const recorder = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
-      mediaRecorderRef.current = recorder;
-      audioChunksRef.current = [];
-      audioKeepRef.current = true;
-
-      recorder.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) {
-          audioChunksRef.current.push(ev.data);
-        }
-      };
-
-      recorder.onstop = () => {
-        const keep = audioKeepRef.current;
-        const mime = recorder.mimeType || chosenMime || "audio/webm";
-        const chunks = audioChunksRef.current;
-        audioChunksRef.current = [];
-        stopMediaResources();
-        if (!keep || chunks.length === 0) return;
-        const blob = new Blob(chunks, { type: mime });
-        if (blob.size <= 0) return;
-        if (blob.size > MAX_ATTACHMENT_SIZE) {
-          setError("La note vocale dépasse la taille maximale de 5 Mo.");
-          return;
-        }
-        const ext = mime.includes("ogg") ? "ogg" : mime.includes("mp4") ? "m4a" : "webm";
-        const file = new File([blob], `note-vocale-${Date.now()}.${ext}`, { type: mime });
-        setAttachment(file);
-      };
-
-      recorder.start();
+      setSilentMicWarning(false);
+      setAudioLevel(0);
+      const session = await startEnhancedVoiceRecording({
+        deviceId: deviceToUse,
+        onLevel: (lvl) => setAudioLevel(lvl),
+        onSilentWarning: (silent) => setSilentMicWarning(silent),
+        onDevicesLoaded: (devices) => setAudioInputDevices(devices),
+      });
+      voiceSessionRef.current = session;
       setRecordingSeconds(0);
       setRecordingAudio(true);
       audioTimerRef.current = window.setInterval(() => {
         setRecordingSeconds((prev) => {
           const next = prev + 1;
           if (next >= 120) {
-            try { recorder.stop(); } catch {}
+            void stopAudioRecording(true);
           }
           return next;
         });
       }, 1000);
     } catch {
-      stopMediaResources();
-      setError("Accès au microphone refusé ou indisponible.");
-    }
-  };
-
-  const stopAudioRecording = (keep: boolean) => {
-    audioKeepRef.current = keep;
-    try {
-      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
-        mediaRecorderRef.current.stop();
-      } else {
-        stopMediaResources();
-      }
-    } catch {
-      stopMediaResources();
+      resetAudioUi();
+      setError("Accès au microphone refusé ou indisponible. Vérifiez les paramètres audio du PC.");
     }
   };
 
@@ -491,31 +479,70 @@ export function InternalMessageComposer({
         />
 
         {recordingAudio && (
-          <div className="flex items-center justify-between gap-2 px-3 py-2 bg-red-50 rounded-lg border border-red-200">
-            <div className="flex items-center gap-2 text-xs font-semibold text-red-700">
-              <span className="h-2.5 w-2.5 rounded-full bg-red-600 animate-pulse" />
-              <span>Enregistrement vocal... {formatTimer(recordingSeconds)} / 2:00</span>
+          <div className="space-y-1.5 px-3 py-2 bg-red-50 rounded-lg border border-red-200">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-red-700 min-w-0">
+                <span className="h-2.5 w-2.5 rounded-full bg-red-600 animate-pulse shrink-0" />
+                <span className="whitespace-nowrap tabular-nums">
+                  Enregistrement vocal... {formatTimer(recordingSeconds)} / 2:00
+                </span>
+                <div className="flex items-end gap-0.5 h-4 px-1" aria-label="Niveau sonore du microphone">
+                  {[18, 35, 55, 75, 92].map((threshold, idx) => (
+                    <span
+                      key={idx}
+                      className={`w-1 rounded-full transition-all duration-75 ${
+                        audioLevel >= threshold ? "bg-emerald-600" : "bg-red-200"
+                      }`}
+                      style={{ height: `${Math.min(16, 4 + idx * 3)}px` }}
+                    />
+                  ))}
+                </div>
+                {audioInputDevices.length > 1 && (
+                  <select
+                    value={selectedMicDeviceId}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      setSelectedMicDeviceId(nextId);
+                      void startAudioRecording(nextId);
+                    }}
+                    aria-label="Choisir le microphone"
+                    className="h-7 max-w-[160px] rounded-md border border-red-200 bg-white px-1.5 text-[11px] font-normal text-slate-700 truncate"
+                  >
+                    <option value="default">Micro par défaut</option>
+                    {audioInputDevices.map((d) => (
+                      <option key={d.deviceId} value={d.deviceId}>
+                        {d.label}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void stopAudioRecording(false)}
+                  className="h-7 px-2.5 text-xs whitespace-nowrap"
+                >
+                  Annuler
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => void stopAudioRecording(true)}
+                  className="h-7 px-2.5 text-xs bg-red-600 hover:bg-red-700 text-white gap-1 whitespace-nowrap"
+                >
+                  <Square className="h-3 w-3" />
+                  <span>Terminer</span>
+                </Button>
+              </div>
             </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => stopAudioRecording(false)}
-                className="h-7 px-2.5 text-xs"
-              >
-                Annuler
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => stopAudioRecording(true)}
-                className="h-7 px-2.5 text-xs bg-red-600 hover:bg-red-700 text-white gap-1"
-              >
-                <Square className="h-3 w-3" />
-                <span>Terminer</span>
-              </Button>
-            </div>
+            {silentMicWarning && (
+              <p className="text-[11px] text-amber-800 bg-amber-100/80 border border-amber-200 rounded px-2 py-0.5">
+                Aucun son détecté : vérifiez que votre microphone PC n&apos;est pas coupé ou sélectionnez une autre entrée audio.
+              </p>
+            )}
           </div>
         )}
 

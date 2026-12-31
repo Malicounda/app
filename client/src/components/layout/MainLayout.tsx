@@ -473,6 +473,8 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
             top: 'var(--fixed-top, 60px)',
             bottom: 0,
             height: 'auto',
+            paddingBottom: 'var(--app-safe-bottom, env(safe-area-inset-bottom, 0px))',
+            paddingLeft: 'var(--app-safe-left, env(safe-area-inset-left, 0px))',
           }}
           onClick={(e) => e.stopPropagation()} // Empêcher la fermeture lors d'un clic à l'intérieur
         >
@@ -526,6 +528,13 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
               WebkitOverflowScrolling: 'touch',
               overscrollBehaviorY: 'contain',
               touchAction: 'pan-x pan-y',
+              ...(!chromeless && !hideAmodiataireChrome && !location?.startsWith('/map')
+                ? {
+                    paddingBottom: 'var(--app-safe-bottom, env(safe-area-inset-bottom, 0px))',
+                    paddingLeft: 'var(--app-safe-left, env(safe-area-inset-left, 0px))',
+                    paddingRight: 'var(--app-safe-right, env(safe-area-inset-right, 0px))',
+                  }
+                : {}),
             }}
           >
             {/* Contenu principal */}

@@ -448,7 +448,7 @@ export default function InternalMessagingShell({
       {/* Modale Groupes de discussion Chasseurs (Agents et Chasseurs membres) */}
       {canUseHunterGroups && (
         <Dialog open={hunterGroupsOpen} onOpenChange={setHunterGroupsOpen}>
-          <DialogContent className="w-[calc(100vw-1.5rem)] max-w-5xl h-[86dvh] p-0 overflow-hidden rounded-2xl">
+          <DialogContent className="w-[calc(100vw-1.5rem)] max-w-5xl h-[86dvh] p-0 overflow-hidden rounded-2xl [&>button]:hidden">
             <HunterGroupsWhatsAppChat onClose={() => setHunterGroupsOpen(false)} />
           </DialogContent>
         </Dialog>

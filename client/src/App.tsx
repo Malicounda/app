@@ -1553,10 +1553,16 @@ function AppContent() {
     return () => document.removeEventListener('focusin', onFocusIn, true);
   }, []);
 
-  // Marquer la racine HTML sur APK natif Capacitor (utilisé par le CSS Toast safe-area et Sonar SIG APK)
+  // Marquer la racine HTML sur APK natif (Capacitor ou APK SCODI) pour les zones sûres, modales, toasts et Sonar SIG
   useEffect(() => {
     if (typeof document !== "undefined") {
-      document.documentElement.classList.toggle("scodi-apk-native", isCapacitorNative());
+      const ua = typeof navigator !== "undefined" ? navigator.userAgent || "" : "";
+      const isAnyApk =
+        isCapacitorNative() ||
+        isChasseAPK() ||
+        isCitesAPK() ||
+        /AlerteAPK|ReboisementAPK/i.test(ua);
+      document.documentElement.classList.toggle("scodi-apk-native", isAnyApk);
     }
   }, []);
 
