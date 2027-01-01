@@ -32,7 +32,7 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import { AgentGradeSelect } from "@/components/agents/AgentGradeSelect";
-import { regionEnum } from "@/lib/constants";
+import { useAdminDivisions } from "@/hooks/useAdminDivisions";
 
 function normalizeNom(raw: string) {
   return String(raw || "").trim().toUpperCase();
@@ -101,6 +101,7 @@ interface AddAgentFormProps {
 export default function AddAgentForm({ open, onClose }: AddAgentFormProps) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const { regions: regionEnum } = useAdminDivisions();
   const [isSaving, setIsSaving] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
@@ -147,7 +148,7 @@ export default function AddAgentForm({ open, onClose }: AddAgentFormProps) {
   const serviceLocationLabel = useMemo(() => {
     const regionLabel = regionEnum.find(r => r.value === selectedRegion)?.label;
     return regionLabel ? `IREF/${regionLabel}` : "IREF";
-  }, [selectedRegion]);
+  }, [selectedRegion, regionEnum]);
 
   const [matriculeLookupStatus, setMatriculeLookupStatus] = useState<"idle" | "found" | "not_found" | "error">("idle");
   const [matriculeLookupMessage, setMatriculeLookupMessage] = useState<string>("");

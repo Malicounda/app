@@ -531,26 +531,9 @@ export const insertHuntedSpeciesSchema = createInsertSchema(huntedSpecies).omit(
   quantity: z.number().or(z.string().transform(val => parseInt(val)))
 });
 
-// Enum pour les zones géographiques
-export const regionEnum = pgEnum('region', ['dakar', 'thies', 'saint-louis', 'louga', 'fatick', 'kaolack', 'kaffrine', 'matam', 'tambacounda', 'kedougou', 'kolda', 'sedhiou', 'ziguinchor', 'diourbel']);
-
-// Mapping pour l'affichage des régions en majuscules
-export const regionDisplayNames = {
-  'dakar': 'DAKAR',
-  'thies': 'THIÈS',
-  'saint-louis': 'SAINT-LOUIS',
-  'louga': 'LOUGA',
-  'fatick': 'FATICK',
-  'kaolack': 'KAOLACK',
-  'kaffrine': 'KAFFRINE',
-  'matam': 'MATAM',
-  'tambacounda': 'TAMBACOUNDA',
-  'kedougou': 'KÉDOUGOU',
-  'kolda': 'KOLDA',
-  'sedhiou': 'SÉDHIOU',
-  'ziguinchor': 'ZIGUINCHOR',
-  'diourbel': 'DIOURBEL'
-};
+// Les divisions administratives (régions, départements, arrondissements, communes, localités)
+// sont gérées dynamiquement par les tables référentielles PostgreSQL (`regions`, `departements`,
+// `arrondissements`, `communes`, `localites`) - aucun enum figé par pays.
 
 // History for tracking operations
 export const history = pgTable("history", {
@@ -1211,7 +1194,6 @@ export const messageType = messageTypeEnum
 export const niveauHierarchique = niveauHierarchiqueEnum
 export const permitRequestStatus = permitRequestStatusEnum
 export const profilCompteStatus = pgEnum("profil_compte_status", ['Actif', 'User', 'Inactif'])
-export const region = regionEnum
 export const regionStatus = pgEnum("region_status", ['open', 'closed', 'partially_open'])
 export const userRole = userRoleEnum
 export const weaponType = weaponTypeEnum

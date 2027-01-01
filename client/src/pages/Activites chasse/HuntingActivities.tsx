@@ -1133,6 +1133,7 @@ export default function HuntingActivities() {
             const catalogPhotoUrl = !hasLocalPhoto && !serverPhotoUrl ? getSpeciesCatalogPhotoUrl(activity) : '';
             return (
               <DialogContent
+                data-scodi-bottom-sheet="true"
                 style={
                   sheetDragY > 0 || sheetClosing
                     ? {
@@ -1394,7 +1395,12 @@ export default function HuntingActivities() {
                 </div>
 
                 {/* Pied de page fixe : navigation fluide entre prélèvements */}
-                <div className="bg-white px-3.5 py-2.5 pb-safe border-t border-stone-200 grid grid-cols-3 gap-2 shrink-0">
+                <div
+                  className="bg-white px-3.5 pt-2.5 border-t border-stone-200 grid grid-cols-3 gap-2 shrink-0"
+                  style={{
+                    paddingBottom: 'max(0.625rem, var(--app-safe-bottom, env(safe-area-inset-bottom, 0px)))',
+                  }}
+                >
                   <Button
                     variant="outline"
                     className="w-full border-amber-300 text-amber-900 bg-amber-50/60 hover:bg-amber-100 text-xs sm:text-sm h-10 px-2"

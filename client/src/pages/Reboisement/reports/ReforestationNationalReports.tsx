@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAuth } from "@/contexts/AuthContext";
+import { useAdminDivisions } from "@/hooks/useAdminDivisions";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -39,6 +40,7 @@ function monthSortIndex(monthKey: string) {
 
 export default function ReforestationNationalReports() {
   const { user } = useAuth();
+  const { regions: adminRegions } = useAdminDivisions();
   const [showForm, setShowForm] = useState(false);
   const [selectedReport, setSelectedReport] = useState<any>(null);
   const [selectedRegion, setSelectedRegion] = useState<string>("");
@@ -177,20 +179,11 @@ export default function ReforestationNationalReports() {
               onChange={(e) => setSelectedRegion(e.target.value)}
             >
               <option value="">Toutes les régions</option>
-              <option value="DAKAR">DAKAR</option>
-              <option value="THIES">THIES</option>
-              <option value="DIOURBEL">DIOURBEL</option>
-              <option value="FATICK">FATICK</option>
-              <option value="KAOLACK">KAOLACK</option>
-              <option value="KAFFRINE">KAFFRINE</option>
-              <option value="SAINT-LOUIS">SAINT-LOUIS</option>
-              <option value="LOUGA">LOUGA</option>
-              <option value="MATAM">MATAM</option>
-              <option value="TAMBACOUNDA">TAMBACOUNDA</option>
-              <option value="KEDOUGOU">KEDOUGOU</option>
-              <option value="KOLDA">KOLDA</option>
-              <option value="SEDHIOU">SEDHIOU</option>
-              <option value="ZIGUINCHOR">ZIGUINCHOR</option>
+              {adminRegions.map((reg) => (
+                <option key={reg.value} value={reg.label}>
+                  {reg.label}
+                </option>
+              ))}
             </select>
           </div>
           <Button

@@ -8,7 +8,7 @@ import {
 } from "@/components/dashboard/TerritoryDashboardView";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/contexts/AuthContext";
-import { departmentsByRegion } from "@/lib/constants";
+import { useAdminDivisions } from "@/hooks/useAdminDivisions";
 import { apiRequest } from "@/lib/queryClient";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
@@ -71,6 +71,8 @@ export default function RegionalStatsPage({ embedded = false }: RegionalStatsPag
       ? `Région ${rawRegion.toUpperCase()}`
       : "Région";
 
+  const { departmentsByRegion } = useAdminDivisions();
+
   const officialDepts = useMemo(() => {
     const regionSlug = rawRegion
       .toLowerCase()
@@ -83,7 +85,7 @@ export default function RegionalStatsPage({ embedded = false }: RegionalStatsPag
       key: normalizeKey(d.value),
       label: prettyDeptName(d.label),
     }));
-  }, [rawRegion]);
+  }, [rawRegion, departmentsByRegion]);
 
   const sectorRows = useMemo<TerritoryDepartementRow[]>(() => {
     const apiRows = dashboard?.byDepartement || [];

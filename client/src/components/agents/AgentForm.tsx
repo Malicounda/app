@@ -31,7 +31,7 @@ import {
     SelectTrigger,
     SelectValue,
 } from "@/components/ui/select";
-import { departmentsByRegion, regionEnum } from "@/lib/constants";
+import { useAdminDivisions } from "@/hooks/useAdminDivisions";
 
 // Schema de validation
 const agentFormSchema = z.object({
@@ -97,6 +97,7 @@ export default function AgentForm({ open, onClose, agent }: AgentFormProps) {
   }, [agent, form]);
 
   const isSectorAgent = agent.role === 'sub-agent';
+  const { regions: regionEnum, departmentsByRegion } = useAdminDivisions();
   const selectedRegion = form.watch("region");
   const departments = selectedRegion && departmentsByRegion[selectedRegion as keyof typeof departmentsByRegion]
     ? departmentsByRegion[selectedRegion as keyof typeof departmentsByRegion]

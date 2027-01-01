@@ -894,6 +894,9 @@ const startServer = async (): Promise<HttpServer> => {
       startSecurityMonitorTimers();
       startVpsSnapshotScheduler();
       initTtlCachePubSub();
+      import('./lib/adminDivisionsService.js')
+        .then((m) => m.warmAdminDivisionsCache())
+        .catch(() => {});
 
       // Démarrer le cron job pour l'auto-validation des déclarations (verrou distribué Redis anti-doublon)
       // Exécuter toutes les 30 minutes (désactivable sur instances secondaires via ENABLE_CRON=false)

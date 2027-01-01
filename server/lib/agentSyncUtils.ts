@@ -1,5 +1,7 @@
 import { and, eq, inArray } from 'drizzle-orm';
 import { affectations, agentGrades, agents, domaines, userDomains, users } from '../../shared/schema.js';
+import { slugifyAdminDivision } from '../../shared/adminDivisions.js';
+import { getAdminDivisions, getCachedAdminDivisionsSync } from './adminDivisionsService.js';
 import { invalidateUserDomainsCache } from './userDomainsCache.js';
 
 export type NiveauHierarchique = 'NATIONAL' | 'REGIONAL' | 'SECTEUR';
@@ -21,99 +23,23 @@ export function sanitizeZonePlaceholder(raw?: string | null): string | null {
   return trimmed;
 }
 
-const REGIONS: Array<{ value: string; label: string }> = [
-  { value: 'dakar', label: 'DAKAR' },
-  { value: 'thies', label: 'THIÈS' },
-  { value: 'saint-louis', label: 'SAINT-LOUIS' },
-  { value: 'louga', label: 'LOUGA' },
-  { value: 'fatick', label: 'FATICK' },
-  { value: 'kaolack', label: 'KAOLACK' },
-  { value: 'kaffrine', label: 'KAFFRINE' },
-  { value: 'matam', label: 'MATAM' },
-  { value: 'tambacounda', label: 'TAMBACOUNDA' },
-  { value: 'kedougou', label: 'KÉDOUGOU' },
-  { value: 'kolda', label: 'KOLDA' },
-  { value: 'sedhiou', label: 'SÉDHIOU' },
-  { value: 'ziguinchor', label: 'ZIGUINCHOR' },
-  { value: 'diourbel', label: 'DIOURBEL' },
-];
+function getDynamicRegionsSnapshot(): Array<{ value: string; label: string }> {
+  const cached = getCachedAdminDivisionsSync();
+  if (cached && cached.regions.length > 0) {
+    return cached.regions;
+  }
+  void getAdminDivisions().catch(() => {});
+  return [];
+}
 
-const DEPARTMENTS_BY_REGION: Record<string, Array<{ value: string; label: string }>> = {
-  dakar: [
-    { value: 'dakar', label: 'DAKAR' },
-    { value: 'pikine', label: 'PIKINE' },
-    { value: 'rufisque', label: 'RUFISQUE' },
-    { value: 'guediawaye', label: 'GUÉDIAWAYE' },
-    { value: 'keur-massar', label: 'KEUR MASSAR' },
-  ],
-  thies: [
-    { value: 'thies', label: 'THIÈS' },
-    { value: 'tivaouane', label: 'TIVAOUANE' },
-    { value: 'mbour', label: 'MBOUR' },
-  ],
-  'saint-louis': [
-    { value: 'saint-louis', label: 'SAINT-LOUIS' },
-    { value: 'dagana', label: 'DAGANA' },
-    { value: 'podor', label: 'PODOR' },
-  ],
-  louga: [
-    { value: 'louga', label: 'LOUGA' },
-    { value: 'kebemer', label: 'KÉBÉMER' },
-    { value: 'linguere', label: 'LINGUÈRE' },
-  ],
-  fatick: [
-    { value: 'fatick', label: 'FATICK' },
-    { value: 'foundiougne', label: 'FOUNDIOUGNE' },
-    { value: 'gossas', label: 'GOSSAS' },
-  ],
-  kaolack: [
-    { value: 'kaolack', label: 'KAOLACK' },
-    { value: 'guinguineo', label: 'GUINGUINÉO' },
-    { value: 'nioro-du-rip', label: 'NIORO DU RIP' },
-  ],
-  kaffrine: [
-    { value: 'kaffrine', label: 'KAFFRINE' },
-    { value: 'birkilane', label: 'BIRKILANE' },
-    { value: 'koungheul', label: 'KOUNGHEUL' },
-    { value: 'malem-hodar', label: 'MALEM HODDAR' },
-  ],
-  matam: [
-    { value: 'matam', label: 'MATAM' },
-    { value: 'kanel', label: 'KANEL' },
-    { value: 'ranerou', label: 'RANÉROU' },
-  ],
-  tambacounda: [
-    { value: 'tambacounda', label: 'TAMBACOUNDA' },
-    { value: 'bakel', label: 'BAKEL' },
-    { value: 'koumpentoum', label: 'KOUMPENTOUM' },
-    { value: 'goudiry', label: 'GOUDIRY' },
-  ],
-  kedougou: [
-    { value: 'kedougou', label: 'KÉDOUGOU' },
-    { value: 'salemata', label: 'SALÉMATA' },
-    { value: 'saraya', label: 'SARAYA' },
-  ],
-  kolda: [
-    { value: 'kolda', label: 'KOLDA' },
-    { value: 'medina-yoro-foulah', label: 'MÉDINA YORO FOULAH' },
-    { value: 'velingara', label: 'VÉLINGARA' },
-  ],
-  sedhiou: [
-    { value: 'sedhiou', label: 'SÉDHIOU' },
-    { value: 'bounkiling', label: 'BOUNKILING' },
-    { value: 'goudomp', label: 'GOUDOMP' },
-  ],
-  ziguinchor: [
-    { value: 'ziguinchor', label: 'ZIGUINCHOR' },
-    { value: 'bignona', label: 'BIGNONA' },
-    { value: 'oussouye', label: 'OUSSOUYE' },
-  ],
-  diourbel: [
-    { value: 'diourbel', label: 'DIOURBEL' },
-    { value: 'bambey', label: 'BAMBEY' },
-    { value: 'mbacke', label: 'MBACKÉ' },
-  ],
-};
+function getDynamicDepartmentsByRegionSnapshot(): Record<string, Array<{ value: string; label: string }>> {
+  const cached = getCachedAdminDivisionsSync();
+  if (cached && cached.departements.length > 0) {
+    return cached.departmentsByRegion;
+  }
+  void getAdminDivisions().catch(() => {});
+  return {};
+}
 
 export function normalizeKey(raw: string | null | undefined): string {
   return String(raw || '')
@@ -156,15 +82,20 @@ export async function resolveOfficialAgentGrade(
 export function resolveRegionEntry(rawRegion?: string | null): { value: string; label: string } | null {
   const cleaned = sanitizeZonePlaceholder(rawRegion);
   const norm = normalizeKey(cleaned);
-  if (!norm) return null;
+  if (!norm || !cleaned) return null;
   if (norm === 'national') return { value: 'national', label: 'NATIONAL' };
-  const exact = REGIONS.find((r) => normalizeKey(r.value) === norm || normalizeKey(r.label) === norm);
+  const dynamicRegions = getDynamicRegionsSnapshot();
+  const exact = dynamicRegions.find((r) => normalizeKey(r.value) === norm || normalizeKey(r.label) === norm);
   if (exact) return exact;
-  // Tolérer d'anciens codes tronqués comme "thi" -> "THIÈS"
-  const prefixMatches = REGIONS.filter(
+  // Tolérer d'anciens codes tronqués si correspondance unique dans le référentiel DB
+  const prefixMatches = dynamicRegions.filter(
     (r) => norm.length >= 3 && (normalizeKey(r.value).startsWith(norm) || normalizeKey(r.label).startsWith(norm))
   );
-  return prefixMatches.length === 1 ? prefixMatches[0] : null;
+  if (prefixMatches.length === 1) return prefixMatches[0];
+  // Si le référentiel DB n'est pas encore chargé ou contient une nouvelle région libre,
+  // normaliser proprement sans rejeter de nouveau territoire.
+  const slug = slugifyAdminDivision(cleaned);
+  return slug ? { value: slug, label: cleaned.toLocaleUpperCase('fr-FR') } : null;
 }
 
 export function resolveDepartmentEntry(
@@ -177,18 +108,21 @@ export function resolveDepartmentEntry(
   const norm = normalizeKey(stripped);
   if (!norm) return null;
 
-  const entries = Object.entries(DEPARTMENTS_BY_REGION);
-  const ordered = hintRegionValue
-    ? [...entries.filter(([k]) => k === hintRegionValue), ...entries.filter(([k]) => k !== hintRegionValue)]
+  const dynamicRegions = getDynamicRegionsSnapshot();
+  const dynamicDepsByRegion = getDynamicDepartmentsByRegionSnapshot();
+  const hintSlug = hintRegionValue ? slugifyAdminDivision(hintRegionValue) : null;
+  const entries = Object.entries(dynamicDepsByRegion);
+  const ordered = hintSlug
+    ? [...entries.filter(([k]) => k === hintSlug), ...entries.filter(([k]) => k !== hintSlug)]
     : entries;
 
   for (const [regKey, depts] of ordered) {
     const found = depts.find((d) => normalizeKey(d.value) === norm || normalizeKey(d.label) === norm);
     if (found) {
-      const regEntry = REGIONS.find((r) => r.value === regKey);
+      const regEntry = dynamicRegions.find((r) => r.value === regKey);
       return {
         regionValue: regKey,
-        regionLabel: regEntry ? regEntry.label : regKey.toUpperCase(),
+        regionLabel: regEntry ? regEntry.label : regKey.toLocaleUpperCase('fr-FR'),
         value: found.value,
         label: found.label,
       };

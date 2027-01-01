@@ -4,7 +4,7 @@ import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
-import { departmentsByRegion } from "@/lib/constants";
+import { useAdminDivisions } from "@/hooks/useAdminDivisions";
 import { apiRequest } from "@/lib/queryClient";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Check, Eye, EyeOff, Lock, MoreHorizontal, Trash2, User, UserPlus } from "lucide-react";
@@ -73,6 +73,7 @@ export default function SubAccounts() {
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const { departmentsByRegion } = useAdminDivisions();
   const { user } = useAuth();
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [isResetPasswordDialogOpen, setIsResetPasswordDialogOpen] = useState(false);

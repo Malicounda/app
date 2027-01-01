@@ -38,7 +38,7 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { departmentsByRegion } from "@/lib/constants";
+import { useAdminDivisions } from "@/hooks/useAdminDivisions";
 
 // Types d'aide pour les listes armes
 type WeaponOption = { id: string; code: string; label: string; isActive?: boolean; weaponTypeId?: string };
@@ -399,6 +399,7 @@ const SIMPLIFIED_ESSENTIAL_FIELDS = new Set([
 
 export default function HunterForm({ hunterId, open, onClose }: HunterFormProps) {
   const { toast } = useToast();
+  const { regions: adminRegions, departmentsByRegion } = useAdminDivisions();
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [successCredentials, setSuccessCredentials] = useState<{username: string, password: string} | null>(null);
   const isEditing = !!hunterId;
@@ -1875,20 +1876,11 @@ export default function HunterForm({ hunterId, open, onClose }: HunterFormProps)
                           </SelectTrigger>
                         </FormControl>
                         <SelectContent>
-                          <SelectItem value="dakar">DAKAR</SelectItem>
-                          <SelectItem value="thies">THIÈS</SelectItem>
-                          <SelectItem value="saint-louis">SAINT-LOUIS</SelectItem>
-                          <SelectItem value="louga">LOUGA</SelectItem>
-                          <SelectItem value="fatick">FATICK</SelectItem>
-                          <SelectItem value="kaolack">KAOLACK</SelectItem>
-                          <SelectItem value="kaffrine">KAFFRINE</SelectItem>
-                          <SelectItem value="matam">MATAM</SelectItem>
-                          <SelectItem value="tambacounda">TAMBACOUNDA</SelectItem>
-                          <SelectItem value="kedougou">KÉDOUGOU</SelectItem>
-                          <SelectItem value="kolda">KOLDA</SelectItem>
-                          <SelectItem value="sedhiou">SÉDHIOU</SelectItem>
-                          <SelectItem value="ziguinchor">ZIGUINCHOR</SelectItem>
-                          <SelectItem value="diourbel">DIOURBEL</SelectItem>
+                          {adminRegions.map((r) => (
+                            <SelectItem key={r.value} value={r.value}>
+                              {r.label}
+                            </SelectItem>
+                          ))}
                         </SelectContent>
                       </Select>
                       <FormMessage />

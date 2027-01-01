@@ -26,7 +26,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useToast } from "@/hooks/use-toast";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
-import { departmentsByRegion, regionEnum } from "@/lib/constants";
+import { getAdminDivisionsSnapshot, useAdminDivisions } from "@/hooks/useAdminDivisions";
 import { apiRequest } from "@/lib/queryClient";
 import { exportArrayToCsv } from "@/utils/export";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -127,11 +127,12 @@ function normalizeCompact(s: string | null | undefined): string {
 }
 
 function resolveRegionLabel(rawRegion?: string | null, rawDepartement?: string | null): string {
+  const { regions: dynamicRegions, departmentsByRegion: dynamicDeptsByReg } = getAdminDivisionsSnapshot();
   const cleanReg = String(rawRegion || "").trim();
   if (cleanReg) {
     const normReg = normalizeCompact(cleanReg);
     if (normReg === "national") return "NATIONAL";
-    const found = regionEnum.find(
+    const found = dynamicRegions.find(
       (r) => normalizeCompact(r.value) === normReg || normalizeCompact(r.label) === normReg
     );
     return found ? found.label : cleanReg.toUpperCase();
@@ -140,7 +141,7 @@ function resolveRegionLabel(rawRegion?: string | null, rawDepartement?: string |
   const cleanDep = String(rawDepartement || "").trim();
   if (cleanDep) {
     const normDep = normalizeCompact(cleanDep.replace(/^secteur\s+/i, ""));
-    const entries = Object.entries(departmentsByRegion) as [string, { value: string; label: string }[]][];
+    const entries = Object.entries(dynamicDeptsByReg);
     for (const [regKey, depts] of entries) {
       const foundDep = depts.find(
         (d) =>
@@ -149,7 +150,7 @@ function resolveRegionLabel(rawRegion?: string | null, rawDepartement?: string |
           normalizeCompact(d.label) === normDep
       );
       if (foundDep) {
-        const foundReg = regionEnum.find((r) => r.value === regKey);
+        const foundReg = dynamicRegions.find((r) => r.value === regKey);
         return foundReg ? foundReg.label : regKey.toUpperCase();
       }
     }
@@ -159,11 +160,12 @@ function resolveRegionLabel(rawRegion?: string | null, rawDepartement?: string |
 }
 
 function resolveSectorCode(rawDepartement?: string | null, rawRegion?: string | null): string {
+  const { departmentsByRegion: dynamicDeptsByReg } = getAdminDivisionsSnapshot();
   const cleanDep = String(rawDepartement || "").trim();
   if (cleanDep) {
     const stripped = cleanDep.replace(/^secteur\s+/i, "").trim();
     const normDep = normalizeCompact(stripped);
-    const entries = Object.entries(departmentsByRegion) as [string, { value: string; label: string }[]][];
+    const entries = Object.entries(dynamicDeptsByReg);
     for (const [, depts] of entries) {
       const foundDep = depts.find(
         (d) =>
@@ -179,23 +181,6 @@ function resolveSectorCode(rawDepartement?: string | null, rawRegion?: string | 
   }
   return resolveRegionLabel(rawRegion, null);
 }
-
-const ALL_SECTOR_OPTIONS = (() => {
-  const items: Array<{ code: string; label: string; regionLabel: string }> = [];
-  const entries = Object.entries(departmentsByRegion) as [string, { value: string; label: string }[]][];
-  for (const [regKey, depts] of entries) {
-    const regionLabel = regionEnum.find((r) => r.value === regKey)?.label || regKey.toUpperCase();
-    for (const d of depts) {
-      const cleanName = d.label.replace(/^secteur\s+/i, "").toUpperCase();
-      items.push({
-        code: cleanName,
-        label: `${cleanName} (${regionLabel})`,
-        regionLabel,
-      });
-    }
-  }
-  return items.sort((a, b) => a.code.localeCompare(b.code, "fr"));
-})();
 
 function inferNiveauFromRoleScope(rawScope?: string | null): NiveauHierarchique | null {
   const s = String(rawScope || "").trim().toLowerCase();
@@ -235,6 +220,23 @@ interface ZoneFieldProps {
 
 /** Sélecteur de zone territorial aligné sur le niveau hiérarchique choisi. */
 function ZoneSelector({ niveau, zone, onChange, disabled }: ZoneFieldProps) {
+  const { regions: regionEnum, departmentsByRegion } = useAdminDivisions();
+  const allSectorOptions = useMemo(() => {
+    const items: Array<{ code: string; label: string; regionLabel: string }> = [];
+    for (const [regKey, depts] of Object.entries(departmentsByRegion)) {
+      const regionLabel = regionEnum.find((r) => r.value === regKey)?.label || regKey.toUpperCase();
+      for (const d of depts) {
+        const cleanName = d.label.replace(/^secteur\s+/i, "").toUpperCase();
+        items.push({
+          code: cleanName,
+          label: `${cleanName} (${regionLabel})`,
+          regionLabel,
+        });
+      }
+    }
+    return items.sort((a, b) => a.code.localeCompare(b.code, "fr"));
+  }, [regionEnum, departmentsByRegion]);
+
   if (!niveau) {
     return (
       <Input
@@ -276,7 +278,7 @@ function ZoneSelector({ niveau, zone, onChange, disabled }: ZoneFieldProps) {
     );
   }
 
-  const hasExactSector = ALL_SECTOR_OPTIONS.some((s) => s.code === zone);
+  const hasExactSector = allSectorOptions.some((s) => s.code === zone);
   return (
     <Select value={zone} onValueChange={onChange} disabled={disabled}>
       <SelectTrigger className="h-10">
@@ -286,7 +288,7 @@ function ZoneSelector({ niveau, zone, onChange, disabled }: ZoneFieldProps) {
         {zone && !hasExactSector && (
           <SelectItem value={zone}>{zone}</SelectItem>
         )}
-        {ALL_SECTOR_OPTIONS.map((s) => (
+        {allSectorOptions.map((s) => (
           <SelectItem key={s.code} value={s.code}>
             {s.label}
           </SelectItem>
@@ -300,6 +302,7 @@ export default function AffectationsPage() {
   const qc = useQueryClient();
   const { toast } = useToast();
   const { showExportCsv, canExportCsv, guardExportCsv } = useActionPolicy("affectations");
+  useAdminDivisions();
 
   // ===== DATA QUERIES =====
   const { data: affectations = [], isLoading: isLoadingAffectations } = useQuery({

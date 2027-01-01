@@ -1,7 +1,7 @@
 import { CampaignStatusBanner } from "@/components/campaign/CampaignStatusBanner";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/contexts/AuthContext";
-import { departmentsByRegion } from "@/lib/constants";
+import { useAdminDivisions } from "@/hooks/useAdminDivisions";
 import { apiRequest } from "@/lib/queryClient";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
@@ -396,6 +396,7 @@ export function TerritoryDashboardView({
 }: TerritoryDashboardViewProps) {
   const { user } = useAuth();
   const [, setLocation] = useLocation();
+  const { departmentsByRegion } = useAdminDivisions();
   const isRegion = mode === "region";
 
   const [breakdownMode, setBreakdownMode] = useState<BreakdownMode>("categories");
@@ -447,7 +448,7 @@ export function TerritoryDashboardView({
       ? sectorValue.replace(/-/g, " ").replace(/\b\w/g, (c: string) => c.toUpperCase())
       : "";
     return `Secteur ${label || fallback || "Non spécifié"}`;
-  }, [isRegion, user, dashboard?.scope]);
+  }, [isRegion, user, dashboard?.scope, departmentsByRegion]);
 
   const permits = dashboard?.permits;
   const hunters = dashboard?.hunters;

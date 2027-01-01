@@ -7,7 +7,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, apiRequestBlob } from "@/lib/api";
-import { departmentsByRegion, regionEnum } from "@/lib/constants";
+import { useAdminDivisions } from "@/hooks/useAdminDivisions";
 import { useHunters } from "@/lib/hooks/useHunters";
 import { usePermits } from "@/lib/hooks/usePermits";
 import { Hunter } from "@/types/hunters";
@@ -126,6 +126,7 @@ export default function PermitDetails({ permitId, open, onClose }: PermitDetails
   const [validityDaysComputed, setValidityDaysComputed] = useState<number | undefined>(undefined);
   const [permitCategories, setPermitCategories] = useState<Array<any>>([]);
   const [campaignPeriods, setCampaignPeriods] = useState<Array<any>>([]);
+  const { regions: regionEnum, departmentsByRegion } = useAdminDivisions();
 
   // Helpers to compute Lieu de service string
   // Date helpers: normalize to UTC midnight and inclusive day diff

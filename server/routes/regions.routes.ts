@@ -11,12 +11,26 @@ import {
     setCachedGeoLayer
 } from '../controllers/regions.controller.js';
 import { detectDepartementFromPoint, detectRegionFromPoint } from '../controllers/statuses.controller.js';
+import { getAdminDivisions } from '../lib/adminDivisionsService.js';
 import { isAuthenticated, isAdmin } from './middlewares/auth.middleware.js';
 import { db } from '../db.js';
 import { sql } from 'drizzle-orm';
 
 
 const router = Router();
+
+// Endpoint référentiel léger (sans géométries) alimenté dynamiquement depuis les tables PostgreSQL
+// `regions` et `departements` (remplace tout enum figé par pays).
+router.get('/admin-divisions', async (_req, res) => {
+  try {
+    const payload = await getAdminDivisions();
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    return res.json(payload);
+  } catch (error) {
+    console.error('[GET /admin-divisions]', error);
+    return res.status(500).json({ message: 'Impossible de charger les divisions administratives' });
+  }
+});
 
 // Routes pour les régions et départements
 // Ces routes pourraient être protégées par authentification si nécessaire

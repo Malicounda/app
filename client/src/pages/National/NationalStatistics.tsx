@@ -8,7 +8,7 @@ import { PressureCrossAnalysisTab, type PressureHarvestInputRow } from "@/compon
 import { useAuth } from "@/contexts/AuthContext";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { apiRequest } from "@/lib/api";
-import { departmentsByRegion } from "@/lib/constants";
+import { useAdminDivisions } from "@/hooks/useAdminDivisions";
 import { exportArrayToCsv, exportMultiSheetXlsx } from "@/utils/export";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -193,6 +193,7 @@ export default function NationalStatistics({
   onRegisterExport,
 }: NationalStatisticsProps = {}) {
   const { showExportCsv, canExportCsv, guardExportCsv, canPrint, guardPrint } = useActionPolicy("statistics");
+  const { departmentsByRegion } = useAdminDivisions();
 
   const handlePrint = () => {
     if (!canPrint) {

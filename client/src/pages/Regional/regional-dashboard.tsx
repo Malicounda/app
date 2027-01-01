@@ -8,7 +8,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useAuth } from "@/contexts/AuthContext";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
-import { departmentsByRegion } from "@/lib/constants";
+import { useAdminDivisions } from "@/hooks/useAdminDivisions";
 import { apiRequest } from "@/lib/queryClient";
 import RegionalStatsPage from "@/pages/Regional/RegionalStats";
 import { exportMultiSheetXlsx, type ExcelSheetData } from "@/utils/export";
@@ -58,6 +58,8 @@ export default function RegionalDashboard() {
     staleTime: 15_000,
   });
 
+  const { departmentsByRegion } = useAdminDivisions();
+
   const officialDepts = useMemo(() => {
     const rawRegion = (user?.region || dashboard?.scope?.region || "").trim();
     const regionSlug = rawRegion
@@ -71,7 +73,7 @@ export default function RegionalDashboard() {
       key: normalizeKey(d.value),
       label: prettyDeptName(d.label),
     }));
-  }, [user?.region, dashboard?.scope?.region]);
+  }, [user?.region, dashboard?.scope?.region, departmentsByRegion]);
 
   const sectorRows = useMemo<TerritoryDepartementRow[]>(() => {
     const apiRows = dashboard?.byDepartement || [];

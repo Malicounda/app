@@ -39,7 +39,7 @@ import { useLocation } from "wouter";
 import AgentTopHeader from "@/components/layout/AgentTopHeader";
 import LicenseDialog from "@/components/layout/LicenseDialog";
 import { filterAlertsForSupervisor } from "@/utils/alertZoneScope";
-import { departmentsByRegion } from "@/lib/constants";
+import { useAdminDivisions } from "@/hooks/useAdminDivisions";
 import { useToast } from "@/hooks/use-toast";
 import {
   ALERT_RESOLUTION_PRESETS,
@@ -582,6 +582,7 @@ export default function SupervisorPage() {
   });
 
   // Données administratives pour la modale Carnet de suivi (chargées uniquement à l'ouverture de la modale)
+  const { departmentsByRegion } = useAdminDivisions();
   const { data: departementsGeoJSON } = useQuery({
     queryKey: ["/api/departements"],
     queryFn: async () => {
@@ -913,7 +914,7 @@ export default function SupervisorPage() {
       .sort((a, b) => b.count - a.count);
 
     return { typeStats, subEntityStats, totalAlerts: alerts.length };
-  }, [statsFilteredAlerts, adminScope, departementsGeoJSON, arrondissementsGeoJSON, communesGeoJSON]);
+  }, [statsFilteredAlerts, adminScope, departmentsByRegion, departementsGeoJSON, arrondissementsGeoJSON, communesGeoJSON]);
 
   const filterChips: {
     key: "all" | AlertTreatmentStatus;

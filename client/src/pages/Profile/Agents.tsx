@@ -40,7 +40,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { useVirtualTableWindow } from "@/hooks/useVirtualTableWindow";
 import { useToast } from "@/hooks/use-toast";
-import { departmentsByRegion, regionEnum } from "@/lib/constants";
+import { useAdminDivisions } from "@/hooks/useAdminDivisions";
 import { apiRequest } from "@/lib/queryClient";
 import { exportArrayToCsv } from "@/utils/export";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -73,6 +73,7 @@ export default function AgentsPage() {
   const { showExportCsv, canExportCsv, guardExportCsv } = useActionPolicy("agents");
   const queryClient = useQueryClient();
   const [selectedAgent, setSelectedAgent] = useState<Agent | null>(null);
+  const { regions: regionEnum, departmentsByRegion } = useAdminDivisions();
   const [showDetails, setShowDetails] = useState(false);
   const [detailsEditMode, setDetailsEditMode] = useState(false);
   const [detailsUsername, setDetailsUsername] = useState("");

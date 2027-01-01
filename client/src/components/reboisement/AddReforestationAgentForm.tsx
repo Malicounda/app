@@ -32,7 +32,7 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import { AgentGradeSelect } from "@/components/agents/AgentGradeSelect";
-import { regionEnum } from "@/lib/constants";
+import { useAdminDivisions } from "@/hooks/useAdminDivisions";
 
 // ─── Helpers de normalisation ──────────────────────────────────────────────────
 function normalizeNom(raw: string) {
@@ -102,6 +102,7 @@ interface AddReforestationAgentFormProps {
 export default function AddReforestationAgentForm({ open, onClose }: AddReforestationAgentFormProps) {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const { regions: regionEnum } = useAdminDivisions();
   const [isSaving, setIsSaving] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
@@ -141,7 +142,7 @@ export default function AddReforestationAgentForm({ open, onClose }: AddReforest
   const serviceLocationLabel = useMemo(() => {
     const regionLabel = regionEnum.find((r) => r.value === selectedRegion)?.label;
     return regionLabel ? `IREF-REBOISEMENT/${regionLabel}` : "IREF-REBOISEMENT";
-  }, [selectedRegion]);
+  }, [selectedRegion, regionEnum]);
 
   // ─── Lookup par matricule ────────────────────────────────────────────────────
   const [matriculeLookupStatus, setMatriculeLookupStatus] = useState<"idle" | "found" | "not_found" | "error">("idle");

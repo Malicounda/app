@@ -6,7 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useToast } from '@/hooks/use-toast';
-import { departmentsByRegion } from '@/lib/constants';
+import { useAdminDivisions } from '@/hooks/useAdminDivisions';
 import { apiRequest } from '@/lib/queryClient';
 import { MapPin, Plus, ShieldCheck, Trash2, UserCheck } from 'lucide-react';
 
@@ -70,11 +70,12 @@ export function AutoValidationRulesTab() {
   const territoryRules: TerritoryRule[] = config.territoryRules || [];
   const agents: EligibleAgent[] = config.agents || [];
 
-  const regionsList = useMemo(() => Object.keys(departmentsByRegion), []);
+  const { departmentsByRegion } = useAdminDivisions();
+  const regionsList = useMemo(() => Object.keys(departmentsByRegion), [departmentsByRegion]);
   const departmentsList = useMemo(() => {
     if (!region) return [];
     return (departmentsByRegion as Record<string, { value: string; label: string }[]>)[region] || [];
-  }, [region]);
+  }, [region, departmentsByRegion]);
 
   const filteredAgents = useMemo(() => {
     const q = agentSearch.trim().toLowerCase();

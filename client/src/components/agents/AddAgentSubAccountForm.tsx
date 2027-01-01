@@ -34,7 +34,7 @@ import {
     SelectValue,
 } from "@/components/ui/select";
 import { AgentGradeSelect } from "@/components/agents/AgentGradeSelect";
-import { departmentsByRegion, regionEnum } from "@/lib/constants";
+import { useAdminDivisions } from "@/hooks/useAdminDivisions";
 
 function normalizeNom(raw: string) {
   return String(raw || "").trim().toUpperCase();
@@ -107,6 +107,7 @@ export const AddAgentSubAccountForm: React.FC<AddSubAccountFormProps> = ({ open,
 
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const { regions: regionEnum, departmentsByRegion } = useAdminDivisions();
   const [isSaving, setIsSaving] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 

@@ -47,7 +47,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { usePagination } from "@/hooks/usePagination";
-import { departmentsByRegion, regionEnum } from "@/lib/constants";
+import { useAdminDivisions } from "@/hooks/useAdminDivisions";
 import { apiRequest } from "@/lib/queryClient";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, EyeOff, Flag, Info, MoreVertical, Pencil, Trash2, User, Download, Upload } from "lucide-react";
@@ -360,6 +360,7 @@ export default function SuperAdminAgentsPage() {
     return matched ? matched.label : "";
   };
 
+  const { regions: regionEnum, departmentsByRegion } = useAdminDivisions();
   const { data: departementsFeature } = useQuery({
     queryKey: ["/api/departements"],
     queryFn: () => apiRequest<any>({ url: "/api/departements", method: "GET" }),
