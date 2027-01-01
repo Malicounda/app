@@ -171,4 +171,26 @@ describe('Règle #19 : Enregistrement complet de /superadmin/profil', () => {
     expect(sidebarSrc).toContain('/superadmin/profil');
     expect(headerSrc).toContain('/superadmin/profil');
   });
+
+  test('11. Verrouillage Zero-Trust hors-bande : e-mail, identifiant, mot de passe et statut SuperAdmin bloqués sur le Web', () => {
+    const rootDir = process.cwd();
+    const authCtrlSrc = fs.readFileSync(path.join(rootDir, 'server/controllers/auth.controller.ts'), 'utf8');
+    const usersRouteSrc = fs.readFileSync(path.join(rootDir, 'server/routes/users.routes.ts'), 'utf8');
+    const profilePageSrc = fs.readFileSync(
+      path.join(rootDir, 'client/src/pages/SuperAdmin/SuperAdminProfilePage.tsx'),
+      'utf8',
+    );
+
+    expect(authCtrlSrc).toContain('SUPERADMIN_OUT_OF_BAND_ONLY');
+    expect(authCtrlSrc).toContain('account.is_super_admin !== true');
+    expect(authCtrlSrc).toContain('AND COALESCE(is_super_admin, FALSE) = FALSE');
+    expect(usersRouteSrc).toContain('SUPERADMIN_OUT_OF_BAND_ONLY');
+    expect(usersRouteSrc).toContain(
+      'targetIsSuperAdmin && (isChangingEmail || isChangingUsername || isChangingPassword || isChangingStatus)',
+    );
+    expect(profilePageSrc).not.toContain('/api/auth/request-email-change');
+    expect(profilePageSrc).not.toContain('/api/auth/confirm-email-change');
+    expect(profilePageSrc).not.toContain('/api/users/');
+    expect(profilePageSrc).toContain('Verrouillage Zero-Trust actif');
+  });
 });

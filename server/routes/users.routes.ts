@@ -1780,7 +1780,22 @@ router.put('/:id', isAuthenticated, async (req, res) => {
     const isChangingEmail =
       validatedData.email !== undefined &&
       String(validatedData.email).trim().toLowerCase() !== String((targetUser as any).email || '').trim().toLowerCase();
+    const isChangingUsername =
+      validatedData.username !== undefined &&
+      String(validatedData.username).trim() !== String((targetUser as any).username || '').trim();
     const isChangingPassword = Boolean(validatedData.password);
+    const isChangingStatus =
+      (rawBody?.isActive !== undefined && Boolean(rawBody.isActive) !== Boolean((targetUser as any).isActive)) ||
+      (rawBody?.isSuspended !== undefined && Boolean(rawBody.isSuspended) !== Boolean((targetUser as any).isSuspended));
+
+    // Politique Zero-Trust : identifiant, e-mail, mot de passe et statut du SuperAdmin
+    // sont modifiables uniquement hors-bande via la console locale SSH (AS000491_Fixi).
+    if (targetIsSuperAdmin && (isChangingEmail || isChangingUsername || isChangingPassword || isChangingStatus)) {
+      return res.status(403).json({
+        code: 'SUPERADMIN_OUT_OF_BAND_ONLY',
+        message: "La modification de l'identifiant, de l'adresse e-mail, du mot de passe ou du statut du compte SuperAdmin est verrouillée sur le Web. Utilisez la console locale hors-bande (AS000491_Fixi).",
+      });
+    }
 
     if (isSelfUpdate && isChangingEmail) {
       return res.status(400).json({
@@ -2038,6 +2053,13 @@ router.put('/:id/activate', isAuthenticated, async (req, res) => {
     if (isNaN(userId)) return res.status(400).json({ message: 'ID utilisateur invalide' });
 
     const currentUser = req.user as any;
+    const targetIsSuperAdmin = await storage.isSuperAdmin(userId).catch(() => false);
+    if (targetIsSuperAdmin) {
+      return res.status(403).json({
+        code: 'SUPERADMIN_OUT_OF_BAND_ONLY',
+        message: "L'activation ou la désactivation du compte SuperAdmin est verrouillée sur le Web. Utilisez la console locale hors-bande (AS000491_Fixi).",
+      });
+    }
     if (currentUser.role !== 'admin') {
       if (currentUser.role !== 'agent') {
         return res.status(403).json({ message: "Accès refusé" });
@@ -2084,6 +2106,13 @@ router.put('/:id/suspend', isAuthenticated, async (req, res) => {
     if (isNaN(userId)) return res.status(400).json({ message: 'ID utilisateur invalide' });
 
     const currentUser = req.user as any;
+    const targetIsSuperAdmin = await storage.isSuperAdmin(userId).catch(() => false);
+    if (targetIsSuperAdmin) {
+      return res.status(403).json({
+        code: 'SUPERADMIN_OUT_OF_BAND_ONLY',
+        message: "La suspension ou la désactivation du compte SuperAdmin est verrouillée sur le Web. Utilisez la console locale hors-bande (AS000491_Fixi).",
+      });
+    }
     if (currentUser.role !== 'admin') {
       if (currentUser.role !== 'agent') {
         return res.status(403).json({ message: "Accès refusé" });

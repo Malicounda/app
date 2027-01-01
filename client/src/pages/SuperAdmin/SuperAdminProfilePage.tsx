@@ -49,22 +49,9 @@ interface TwoFactorSetupResponse {
 }
 
 export default function SuperAdminProfilePage() {
-  const { user, refreshUser } = useAuth();
+  const { user } = useAuth();
   const { toast } = useToast();
   const qc = useQueryClient();
-
-  // ---- Formulaire Identité / E-mail / Mot de passe ----
-  const [newEmail, setNewEmail] = useState(user?.email || "");
-  const [phone, setPhone] = useState(user?.phone || "");
-  const [currentPasswordProfile, setCurrentPasswordProfile] = useState("");
-  const [emailTwoFactorCode, setEmailTwoFactorCode] = useState("");
-  const [pendingNewEmail, setPendingNewEmail] = useState<string | null>(null);
-  const [emailOtpCode, setEmailOtpCode] = useState("");
-  const [emailBusy, setEmailBusy] = useState(false);
-
-  const [pwdCurrent, setPwdCurrent] = useState("");
-  const [pwdNew, setPwdNew] = useState("");
-  const [pwdConfirm, setPwdConfirm] = useState("");
 
   // ---- Configuration 2FA ----
   const [selectedMethod, setSelectedMethod] = useState<"totp" | "email">("totp");
@@ -204,127 +191,6 @@ export default function SuperAdminProfilePage() {
     },
   });
 
-  const updatePasswordMutation = useMutation({
-    mutationFn: async () => {
-      if (!user?.id) throw new Error("Session introuvable");
-      return apiRequest({
-        url: `/api/users/${user.id}`,
-        method: "PUT",
-        data: {
-          phone: phone.trim(),
-          password: pwdNew,
-          currentPassword: pwdCurrent,
-        },
-        silent: true,
-      });
-    },
-    onSuccess: async () => {
-      setPwdCurrent("");
-      setPwdNew("");
-      setPwdConfirm("");
-      await refreshUser();
-      toast({
-        title: "Mot de passe mis à jour",
-        description: "Votre mot de passe SuperAdmin a été enregistré avec succès.",
-      });
-    },
-    onError: (err: any) => {
-      toast({
-        title: "Mise à jour impossible",
-        description: err?.message || "Vérifiez votre mot de passe actuel.",
-        variant: "destructive",
-      });
-    },
-  });
-
-  const handleRequestEmailChange = async () => {
-    const trimmedEmail = newEmail.trim().toLowerCase();
-    const currentEmail = String(user?.email || "").trim().toLowerCase();
-    if (!trimmedEmail || trimmedEmail === currentEmail) {
-      toast({
-        title: "Adresse identique",
-        description: "Saisissez une nouvelle adresse e-mail différente de votre adresse actuelle.",
-        variant: "destructive",
-      });
-      return;
-    }
-    if (!currentPasswordProfile.trim()) {
-      toast({
-        title: "Mot de passe requis",
-        description: "Saisissez votre mot de passe actuel pour demander ce changement.",
-        variant: "destructive",
-      });
-      return;
-    }
-    if (twoFactorStatus?.enabled && twoFactorStatus.method === "totp" && !emailTwoFactorCode.trim()) {
-      toast({
-        title: "Code 2FA requis",
-        description: "Saisissez votre code Authenticator ou un code de secours pour confirmer.",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    setEmailBusy(true);
-    try {
-      const res = await apiRequest<{ ok?: boolean; pendingEmail?: string; message?: string }>({
-        url: "/api/auth/request-email-change",
-        method: "POST",
-        data: {
-          newEmail: trimmedEmail,
-          currentPassword: currentPasswordProfile,
-          ...(emailTwoFactorCode.trim() ? { twoFactorCode: emailTwoFactorCode.trim() } : {}),
-        },
-        silent: true,
-      });
-      setPendingNewEmail(res?.pendingEmail || trimmedEmail);
-      setEmailOtpCode("");
-      toast({
-        title: "Code de confirmation envoyé",
-        description: res?.message || "Saisissez le code à 6 chiffres reçu sur votre nouvelle adresse.",
-      });
-    } catch (err: any) {
-      toast({
-        title: "Demande refusée",
-        description: err?.message || "Impossible d'envoyer le code de confirmation.",
-        variant: "destructive",
-      });
-    } finally {
-      setEmailBusy(false);
-    }
-  };
-
-  const handleConfirmEmailChange = async () => {
-    if (emailOtpCode.length !== 6) return;
-    setEmailBusy(true);
-    try {
-      const res = await apiRequest<{ ok?: boolean; email?: string; message?: string }>({
-        url: "/api/auth/confirm-email-change",
-        method: "POST",
-        data: { code: emailOtpCode },
-        silent: true,
-      });
-      await refreshUser();
-      setPendingNewEmail(null);
-      setEmailOtpCode("");
-      setCurrentPasswordProfile("");
-      setEmailTwoFactorCode("");
-      if (res?.email) setNewEmail(res.email);
-      toast({
-        title: "Adresse e-mail mise à jour",
-        description: res?.message || "Votre nouvelle adresse e-mail est maintenant active.",
-      });
-    } catch (err: any) {
-      toast({
-        title: "Code invalide",
-        description: err?.message || "Le code à 6 chiffres est invalide ou expiré.",
-        variant: "destructive",
-      });
-    } finally {
-      setEmailBusy(false);
-    }
-  };
-
   const handleDownloadBackupCodes = (codes: string[]) => {
     const content = [
       "SYSCoDi - Codes de secours 2FA SuperAdmin (usage unique)",
@@ -339,7 +205,7 @@ export default function SuperAdminProfilePage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `syscodi_superadmin_codes_secours_2fa.txt`;
+    a.download = "syscodi_superadmin_codes_secours_2fa.txt";
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -356,8 +222,8 @@ export default function SuperAdminProfilePage() {
   };
 
   return (
-    <div className="w-full max-w-5xl mx-auto py-2 space-y-4 min-w-0">
-      {/* Bandeau résumé identité (sans grande carte englobante) */}
+    <div className="w-full max-w-3xl mx-auto py-2 space-y-4 min-w-0">
+      {/* Bandeau résumé identité en lecture seule */}
       <div className="bg-card border border-border rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 shadow-2xs">
         <div className="flex items-center gap-3 min-w-0">
           <div className="h-11 w-11 rounded-xl bg-emerald-700/15 border border-emerald-600/30 flex items-center justify-center text-emerald-700 shrink-0">
@@ -368,7 +234,7 @@ export default function SuperAdminProfilePage() {
               {`${user?.firstName || ""} ${user?.lastName || ""}`.trim() || user?.username || "SuperAdmin"}
             </div>
             <div className="text-xs text-muted-foreground truncate">
-              Identifiant : <span className="font-mono font-medium text-foreground">{user?.username || "-"}</span> · E-mail actuel :{" "}
+              Identifiant : <span className="font-mono font-medium text-foreground">{user?.username || "-"}</span> - E-mail actif :{" "}
               <span className="font-medium text-foreground">{user?.email || "Non renseigné"}</span>
             </div>
           </div>
@@ -388,424 +254,261 @@ export default function SuperAdminProfilePage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        {/* COLONNE GAUCHE : DOUBLE AUTHENTIFICATION (2FA) */}
-        <div className="lg:col-span-7 bg-card border border-border rounded-xl p-4 sm:p-5 space-y-4 shadow-2xs min-w-0">
-          <div className="flex items-start justify-between gap-2 border-b border-border pb-3">
-            <div>
-              <h3 className="text-base font-bold text-foreground flex items-center gap-2">
-                <ShieldCheck className="h-4 w-4 text-emerald-700 shrink-0" />
-                <span>Double authentification (2FA SuperAdmin)</span>
-              </h3>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                Ajoute un code à 6 chiffres obligatoire à chaque connexion SuperAdmin (Application Authenticator ou E-mail + 8 codes de secours).
-              </p>
-            </div>
-          </div>
+      {/* Politique Zero-Trust hors-bande */}
+      <div className="bg-card border border-slate-200 rounded-xl px-4 py-3 flex items-start gap-3 shadow-2xs">
+        <div className="h-8 w-8 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-700 shrink-0 mt-0.5">
+          <Lock className="h-4 w-4" />
+        </div>
+        <div className="text-xs text-muted-foreground leading-relaxed min-w-0">
+          <span className="font-semibold text-foreground">Verrouillage Zero-Trust actif :</span> la modification de
+          l&apos;identifiant, de l&apos;adresse e-mail, du mot de passe et du statut du compte SuperAdmin est bloquée sur
+          l&apos;interface Web et sur les routes API publiques. Utilisez exclusivement l&apos;onglet{" "}
+          <strong className="text-foreground">Secours SuperAdmin</strong> de la console locale{" "}
+          <strong className="text-foreground">AS000491_Fixi</strong> (accès SSH hors-bande).
+        </div>
+      </div>
 
-          {loading2fa ? (
-            <div className="py-8 flex items-center justify-center gap-2 text-xs text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin text-emerald-700" />
-              <span>Chargement du statut 2FA...</span>
-            </div>
-          ) : twoFactorStatus?.enabled ? (
-            <div className="space-y-4">
-              <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 space-y-1.5">
-                <div className="flex items-center justify-between gap-2 flex-wrap">
-                  <span className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
-                    <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" />
-                    <span>Protection 2FA active</span>
-                  </span>
-                  <Badge variant="outline" className="bg-white border-emerald-300 text-emerald-900 text-[11px]">
-                    {twoFactorStatus.method === "totp"
-                      ? "Application Authenticator (TOTP)"
-                      : "Code OTP par e-mail"}
-                  </Badge>
-                </div>
-                <p className="text-xs text-emerald-900">
-                  Codes de secours restants : <strong>{twoFactorStatus.backupCodesRemaining} / 8</strong>
-                </p>
-                {twoFactorStatus.enabledAt && (
-                  <p className="text-[11px] text-emerald-800/80">
-                    Activé le{" "}
-                    {new Date(twoFactorStatus.enabledAt).toLocaleString("fr-FR", {
-                      day: "2-digit",
-                      month: "2-digit",
-                      year: "numeric",
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
-                  </p>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => {
-                    setActionPassword("");
-                    setActionCode("");
-                    setRegenDialogOpen(true);
-                  }}
-                  className="gap-1.5 whitespace-nowrap shrink-0"
-                >
-                  <RefreshCw className="h-3.5 w-3.5 shrink-0" />
-                  <span>Régénérer les codes de secours</span>
-                </Button>
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="sm"
-                  onClick={() => {
-                    setActionPassword("");
-                    setActionCode("");
-                    setDisableDialogOpen(true);
-                  }}
-                  className="gap-1.5 whitespace-nowrap shrink-0"
-                >
-                  <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-                  <span>Désactiver le 2FA</span>
-                </Button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {!setupData ? (
-                <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <button
-                      type="button"
-                      onClick={() => setSelectedMethod("totp")}
-                      className={`text-left rounded-xl border p-3 transition-all space-y-1 ${
-                        selectedMethod === "totp"
-                          ? "border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-600/30"
-                          : "border-border bg-background hover:bg-muted/40"
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-foreground">
-                        <Smartphone className="h-4 w-4 text-emerald-700 shrink-0" />
-                        <span>Application Authenticator</span>
-                      </div>
-                      <p className="text-[11px] text-muted-foreground leading-snug">
-                        Google Authenticator, Microsoft Authenticator ou Authy. Fonctionne même hors-ligne (recommandé).
-                      </p>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setSelectedMethod("email")}
-                      className={`text-left rounded-xl border p-3 transition-all space-y-1 ${
-                        selectedMethod === "email"
-                          ? "border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-600/30"
-                          : "border-border bg-background hover:bg-muted/40"
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-foreground">
-                        <Mail className="h-4 w-4 text-emerald-700 shrink-0" />
-                        <span>Code OTP par e-mail</span>
-                      </div>
-                      <p className="text-[11px] text-muted-foreground leading-snug">
-                        Un code à 6 chiffres valable 5 min est envoyé sur {user?.email || "votre e-mail"} à chaque connexion.
-                      </p>
-                    </button>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="sa-2fa-setup-pwd" className="text-xs font-semibold">
-                      Mot de passe actuel (confirmation requise)
-                    </Label>
-                    <div className="flex flex-col sm:flex-row gap-2">
-                      <Input
-                        id="sa-2fa-setup-pwd"
-                        type="password"
-                        value={setupPassword}
-                        onChange={(e) => setSetupPassword(e.target.value)}
-                        placeholder="Saisissez votre mot de passe actuel"
-                        className="h-9 text-xs flex-1"
-                      />
-                      <Button
-                        type="button"
-                        size="sm"
-                        disabled={setupMutation.isPending || !setupPassword.trim()}
-                        onClick={() => setupMutation.mutate()}
-                        className="h-9 bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap shrink-0 gap-1.5"
-                      >
-                        {setupMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />}
-                        <span>Configurer le 2FA</span>
-                      </Button>
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-3.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-bold text-emerald-950">
-                      {setupData.method === "totp"
-                        ? "Étape 2 : Scannez le QR code puis confirmez le premier code"
-                        : `Étape 2 : Saisissez le code envoyé à ${setupData.maskedEmail || user?.email}`}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSetupData(null);
-                        setSetupConfirmCode("");
-                      }}
-                      className="text-xs text-slate-600 hover:underline whitespace-nowrap"
-                    >
-                      Annuler
-                    </button>
-                  </div>
-
-                  {setupData.method === "totp" && setupData.qrDataUrl && (
-                    <div className="flex flex-col sm:flex-row items-center gap-4">
-                      <div className="rounded-xl border border-slate-200 bg-white p-2 shadow-2xs shrink-0">
-                        <img
-                          src={setupData.qrDataUrl}
-                          alt="QR code 2FA SuperAdmin"
-                          className="h-44 w-44 object-contain"
-                        />
-                      </div>
-                      <div className="space-y-2 text-xs min-w-0 flex-1">
-                        <p className="text-slate-700 leading-snug">
-                          Ouvrez votre application Authenticator, choisissez <strong>Ajouter un compte</strong> et scannez ce QR code.
-                        </p>
-                        {setupData.secretBase32 && (
-                          <div className="space-y-1">
-                            <span className="text-[11px] font-semibold text-slate-600 block">
-                              Ou saisissez cette clé manuellement :
-                            </span>
-                            <div className="flex items-center gap-1.5">
-                              <code className="flex-1 rounded border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[11px] break-all">
-                                {setupData.secretBase32}
-                              </code>
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="icon"
-                                className="h-8 w-8 shrink-0 bg-white"
-                                onClick={() => void copyText(setupData.secretBase32!, "Clé secrète 2FA")}
-                                title="Copier la clé"
-                              >
-                                <Copy className="h-3.5 w-3.5" />
-                              </Button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-2 pt-1">
-                    <div className="space-y-1 flex-1">
-                      <Label htmlFor="sa-2fa-enable-code" className="text-xs font-semibold">
-                        Code à 6 chiffres pour activer
-                      </Label>
-                      <Input
-                        id="sa-2fa-enable-code"
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={6}
-                        placeholder="000000"
-                        value={setupConfirmCode}
-                        onChange={(e) => setSetupConfirmCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                        className="h-10 bg-white text-center font-mono text-lg tracking-[0.35em]"
-                      />
-                    </div>
-                    <Button
-                      type="button"
-                      disabled={enableMutation.isPending || setupConfirmCode.length !== 6}
-                      onClick={() => enableMutation.mutate()}
-                      className="h-10 bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap shrink-0 gap-1.5"
-                    >
-                      {enableMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />}
-                      <span>Activer le 2FA</span>
-                    </Button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          <div className="rounded-lg border border-slate-200 bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">
-            Secours hors-bande : en cas de perte du téléphone ou de la boîte mail, utilisez l&apos;onglet <strong>Secours SuperAdmin</strong> de l&apos;outil local <strong>AS000491_Fixi</strong> sur votre poste.
+      {/* DOUBLE AUTHENTIFICATION (2FA) */}
+      <div className="bg-card border border-border rounded-xl p-4 sm:p-5 space-y-4 shadow-2xs min-w-0">
+        <div className="flex items-start justify-between gap-2 border-b border-border pb-3">
+          <div>
+            <h3 className="text-base font-bold text-foreground flex items-center gap-2">
+              <ShieldCheck className="h-4 w-4 text-emerald-700 shrink-0" />
+              <span>Double authentification (2FA SuperAdmin)</span>
+            </h3>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Ajoute un code à 6 chiffres obligatoire à chaque connexion SuperAdmin (Application Authenticator ou E-mail + 8 codes de secours).
+            </p>
           </div>
         </div>
 
-        {/* COLONNE DROITE : CHANGEMENT D'E-MAIL ET MOT DE PASSE */}
-        <div className="lg:col-span-5 space-y-4 min-w-0">
-          {/* Changement d'adresse e-mail sécurisé (OTP) */}
-          <div className="bg-card border border-border rounded-xl p-4 sm:p-5 space-y-3 shadow-2xs min-w-0">
-            <div className="border-b border-border pb-2.5">
-              <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
-                <Mail className="h-4 w-4 text-emerald-700 shrink-0" />
-                <span>Adresse e-mail SuperAdmin</span>
-              </h3>
-              <p className="text-[11px] text-muted-foreground mt-0.5">
-                Confirmation obligatoire par code OTP à 6 chiffres sur la nouvelle adresse + alerte sur l&apos;ancienne.
-              </p>
-            </div>
-
-            {!pendingNewEmail ? (
-              <div className="space-y-2.5">
-                <div className="space-y-1">
-                  <Label htmlFor="sa-new-email" className="text-xs font-semibold">
-                    Nouvelle adresse e-mail
-                  </Label>
-                  <Input
-                    id="sa-new-email"
-                    type="email"
-                    value={newEmail}
-                    onChange={(e) => setNewEmail(e.target.value)}
-                    placeholder="nouveau@domaine.com"
-                    className="h-9 text-xs"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label htmlFor="sa-email-pwd" className="text-xs font-semibold">
-                    Mot de passe actuel
-                  </Label>
-                  <Input
-                    id="sa-email-pwd"
-                    type="password"
-                    value={currentPasswordProfile}
-                    onChange={(e) => setCurrentPasswordProfile(e.target.value)}
-                    placeholder="Confirmez votre mot de passe"
-                    className="h-9 text-xs"
-                  />
-                </div>
-                {twoFactorStatus?.enabled && twoFactorStatus.method === "totp" && (
-                  <div className="space-y-1">
-                    <Label htmlFor="sa-email-2fa" className="text-xs font-semibold">
-                      Code 2FA Authenticator (ou code de secours)
-                    </Label>
-                    <Input
-                      id="sa-email-2fa"
-                      type="text"
-                      value={emailTwoFactorCode}
-                      onChange={(e) => setEmailTwoFactorCode(e.target.value)}
-                      placeholder="000000 ou ABCD-1234"
-                      className="h-9 text-xs font-mono"
-                    />
-                  </div>
-                )}
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={emailBusy}
-                  onClick={() => void handleRequestEmailChange()}
-                  className="w-full h-9 bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap gap-1.5"
-                >
-                  {emailBusy && <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />}
-                  <span>Envoyer le code de confirmation</span>
-                </Button>
-              </div>
-            ) : (
-              <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 space-y-2.5">
-                <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="font-semibold text-emerald-950 truncate">Code envoyé à {pendingNewEmail}</span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPendingNewEmail(null);
-                      setEmailOtpCode("");
-                    }}
-                    className="text-xs text-slate-600 hover:underline shrink-0"
-                  >
-                    Annuler
-                  </button>
-                </div>
-                <Input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  placeholder="000000"
-                  value={emailOtpCode}
-                  onChange={(e) => setEmailOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
-                  className="h-10 bg-white text-center font-mono text-lg tracking-[0.35em]"
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={emailBusy || emailOtpCode.length !== 6}
-                  onClick={() => void handleConfirmEmailChange()}
-                  className="w-full h-9 bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap"
-                >
-                  {emailBusy ? "Validation..." : "Confirmer la nouvelle adresse"}
-                </Button>
-              </div>
-            )}
+        {loading2fa ? (
+          <div className="py-8 flex items-center justify-center gap-2 text-xs text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin text-emerald-700" />
+            <span>Chargement du statut 2FA...</span>
           </div>
-
-          {/* Changement de mot de passe */}
-          <div className="bg-card border border-border rounded-xl p-4 sm:p-5 space-y-3 shadow-2xs min-w-0">
-            <div className="border-b border-border pb-2.5">
-              <h3 className="text-sm font-bold text-foreground flex items-center gap-2">
-                <Lock className="h-4 w-4 text-emerald-700 shrink-0" />
-                <span>Mot de passe SuperAdmin</span>
-              </h3>
+        ) : twoFactorStatus?.enabled ? (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 p-3.5 space-y-1.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-xs font-bold text-emerald-950 flex items-center gap-1.5">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-700 shrink-0" />
+                  <span>Protection 2FA active</span>
+                </span>
+                <Badge variant="outline" className="bg-white border-emerald-300 text-emerald-900 text-[11px]">
+                  {twoFactorStatus.method === "totp"
+                    ? "Application Authenticator (TOTP)"
+                    : "Code OTP par e-mail"}
+                </Badge>
+              </div>
+              <p className="text-xs text-emerald-900">
+                Codes de secours restants : <strong>{twoFactorStatus.backupCodesRemaining} / 8</strong>
+              </p>
+              {twoFactorStatus.enabledAt && (
+                <p className="text-[11px] text-emerald-800/80">
+                  Activé le{" "}
+                  {new Date(twoFactorStatus.enabledAt).toLocaleString("fr-FR", {
+                    day: "2-digit",
+                    month: "2-digit",
+                    year: "numeric",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </p>
+              )}
             </div>
-            <div className="space-y-2.5">
-              <div className="space-y-1">
-                <Label htmlFor="sa-pwd-current" className="text-xs font-semibold">
-                  Mot de passe actuel
-                </Label>
-                <Input
-                  id="sa-pwd-current"
-                  type="password"
-                  value={pwdCurrent}
-                  onChange={(e) => setPwdCurrent(e.target.value)}
-                  className="h-9 text-xs"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="sa-pwd-new" className="text-xs font-semibold">
-                  Nouveau mot de passe (min. 8 caractères)
-                </Label>
-                <Input
-                  id="sa-pwd-new"
-                  type="password"
-                  value={pwdNew}
-                  onChange={(e) => setPwdNew(e.target.value)}
-                  className="h-9 text-xs"
-                />
-              </div>
-              <div className="space-y-1">
-                <Label htmlFor="sa-pwd-confirm" className="text-xs font-semibold">
-                  Confirmer le nouveau mot de passe
-                </Label>
-                <Input
-                  id="sa-pwd-confirm"
-                  type="password"
-                  value={pwdConfirm}
-                  onChange={(e) => setPwdConfirm(e.target.value)}
-                  className="h-9 text-xs"
-                />
-              </div>
+
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
-                disabled={updatePasswordMutation.isPending || !pwdCurrent || pwdNew.length < 8}
                 onClick={() => {
-                  if (pwdNew !== pwdConfirm) {
-                    toast({
-                      title: "Mots de passe différents",
-                      description: "La confirmation ne correspond pas au nouveau mot de passe.",
-                      variant: "destructive",
-                    });
-                    return;
-                  }
-                  updatePasswordMutation.mutate();
+                  setActionPassword("");
+                  setActionCode("");
+                  setRegenDialogOpen(true);
                 }}
-                className="w-full h-9 whitespace-nowrap gap-1.5"
+                className="gap-1.5 whitespace-nowrap shrink-0"
               >
-                {updatePasswordMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />}
-                <span>Mettre à jour le mot de passe</span>
+                <RefreshCw className="h-3.5 w-3.5 shrink-0" />
+                <span>Régénérer les codes de secours</span>
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                onClick={() => {
+                  setActionPassword("");
+                  setActionCode("");
+                  setDisableDialogOpen(true);
+                }}
+                className="gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                <span>Désactiver le 2FA</span>
               </Button>
             </div>
           </div>
+        ) : (
+          <div className="space-y-4">
+            {!setupData ? (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMethod("totp")}
+                    className={`text-left rounded-xl border p-3 transition-all space-y-1 ${
+                      selectedMethod === "totp"
+                        ? "border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-600/30"
+                        : "border-border bg-background hover:bg-muted/40"
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-foreground">
+                      <Smartphone className="h-4 w-4 text-emerald-700 shrink-0" />
+                      <span>Application Authenticator</span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground leading-snug">
+                      Google Authenticator, Microsoft Authenticator ou Authy. Fonctionne même hors-ligne (recommandé).
+                    </p>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedMethod("email")}
+                    className={`text-left rounded-xl border p-3 transition-all space-y-1 ${
+                      selectedMethod === "email"
+                        ? "border-emerald-600 bg-emerald-50/70 ring-1 ring-emerald-600/30"
+                        : "border-border bg-background hover:bg-muted/40"
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 text-xs font-bold text-foreground">
+                      <Mail className="h-4 w-4 text-emerald-700 shrink-0" />
+                      <span>Code OTP par e-mail</span>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground leading-snug">
+                      Un code à 6 chiffres valable 5 min est envoyé sur {user?.email || "votre e-mail"} à chaque connexion.
+                    </p>
+                  </button>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="sa-2fa-setup-pwd" className="text-xs font-semibold">
+                    Mot de passe actuel (confirmation requise)
+                  </Label>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <Input
+                      id="sa-2fa-setup-pwd"
+                      type="password"
+                      value={setupPassword}
+                      onChange={(e) => setSetupPassword(e.target.value)}
+                      placeholder="Saisissez votre mot de passe actuel"
+                      className="h-9 text-xs flex-1"
+                    />
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={setupMutation.isPending || !setupPassword.trim()}
+                      onClick={() => setupMutation.mutate()}
+                      className="h-9 bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap shrink-0 gap-1.5"
+                    >
+                      {setupMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />}
+                      <span>Configurer le 2FA</span>
+                    </Button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-4 space-y-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-emerald-950">
+                    {setupData.method === "totp"
+                      ? "Étape 2 : Scannez le QR code puis confirmez le premier code"
+                      : `Étape 2 : Saisissez le code envoyé à ${setupData.maskedEmail || user?.email}`}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSetupData(null);
+                      setSetupConfirmCode("");
+                    }}
+                    className="text-xs text-slate-600 hover:underline whitespace-nowrap"
+                  >
+                    Annuler
+                  </button>
+                </div>
+
+                {setupData.method === "totp" && setupData.qrDataUrl && (
+                  <div className="flex flex-col sm:flex-row items-center gap-4">
+                    <div className="rounded-xl border border-slate-200 bg-white p-2 shadow-2xs shrink-0">
+                      <img
+                        src={setupData.qrDataUrl}
+                        alt="QR code 2FA SuperAdmin"
+                        className="h-44 w-44 object-contain"
+                      />
+                    </div>
+                    <div className="space-y-2 text-xs min-w-0 flex-1">
+                      <p className="text-slate-700 leading-snug">
+                        Ouvrez votre application Authenticator, choisissez <strong>Ajouter un compte</strong> et scannez ce QR code.
+                      </p>
+                      {setupData.secretBase32 && (
+                        <div className="space-y-1">
+                          <span className="text-[11px] font-semibold text-slate-600 block">
+                            Ou saisissez cette clé manuellement :
+                          </span>
+                          <div className="flex items-center gap-1.5">
+                            <code className="flex-1 rounded border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-[11px] break-all">
+                              {setupData.secretBase32}
+                            </code>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="icon"
+                              className="h-8 w-8 shrink-0 bg-white"
+                              onClick={() => void copyText(setupData.secretBase32!, "Clé secrète 2FA")}
+                              title="Copier la clé"
+                            >
+                              <Copy className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-end gap-2 pt-1">
+                  <div className="space-y-1 flex-1">
+                    <Label htmlFor="sa-2fa-enable-code" className="text-xs font-semibold">
+                      Code à 6 chiffres pour activer
+                    </Label>
+                    <Input
+                      id="sa-2fa-enable-code"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={6}
+                      placeholder="000000"
+                      value={setupConfirmCode}
+                      onChange={(e) => setSetupConfirmCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                      className="h-10 bg-white text-center font-mono text-lg tracking-[0.35em]"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    disabled={enableMutation.isPending || setupConfirmCode.length !== 6}
+                    onClick={() => enableMutation.mutate()}
+                    className="h-10 bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap shrink-0 gap-1.5"
+                  >
+                    {enableMutation.isPending && <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />}
+                    <span>Activer le 2FA</span>
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="rounded-lg border border-slate-200 bg-muted/40 px-3 py-2 text-[11px] text-muted-foreground">
+          Secours hors-bande : en cas de perte du téléphone, utilisez le bouton <strong>Désactiver et réinitialiser 2FA</strong> de l&apos;onglet <strong>Secours SuperAdmin</strong> dans <strong>AS000491_Fixi</strong>.
         </div>
       </div>
 

@@ -1658,6 +1658,7 @@ async function lookupAccountForPasswordReset(rawIdentifierOrEmail: string): Prom
     last_name: string | null;
     is_active: boolean | null;
     is_suspended: boolean | null;
+    is_super_admin: boolean | null;
     password_reset_count: number | null;
 } | undefined> {
     const norm = normalizeResetEmail(rawIdentifierOrEmail);
@@ -1665,7 +1666,7 @@ async function lookupAccountForPasswordReset(rawIdentifierOrEmail: string): Prom
     const isEmailLike = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(norm);
     const res = isEmailLike
         ? await pg.query(
-              `SELECT id, email, username, first_name, last_name, is_active, is_suspended, COALESCE(password_reset_count, 0) AS password_reset_count
+              `SELECT id, email, username, first_name, last_name, is_active, is_suspended, COALESCE(is_super_admin, FALSE) AS is_super_admin, COALESCE(password_reset_count, 0) AS password_reset_count
                FROM users
                WHERE LOWER(TRIM(email)) = $1
                ORDER BY id ASC
@@ -1673,7 +1674,7 @@ async function lookupAccountForPasswordReset(rawIdentifierOrEmail: string): Prom
               [norm],
           )
         : await pg.query(
-              `SELECT id, email, username, first_name, last_name, is_active, is_suspended, COALESCE(password_reset_count, 0) AS password_reset_count
+              `SELECT id, email, username, first_name, last_name, is_active, is_suspended, COALESCE(is_super_admin, FALSE) AS is_super_admin, COALESCE(password_reset_count, 0) AS password_reset_count
                FROM users
                WHERE LOWER(TRIM(username)) = $1
                   OR LOWER(TRIM(COALESCE(matricule, ''))) = $1
@@ -1733,7 +1734,13 @@ export const forgotPassword = async (req: Request, res: Response) => {
             ? maskEmailForAlert(normalizedKey)
             : 'votre adresse e-mail enregistrée';
 
-        if (account && account.email && account.is_active !== false && account.is_suspended !== true) {
+        if (
+            account &&
+            account.email &&
+            account.is_active !== false &&
+            account.is_suspended !== true &&
+            account.is_super_admin !== true
+        ) {
             maskedEmail = maskEmailForAlert(account.email);
             const otp = await issuePasswordResetOtp({
                 userId: account.id,
@@ -1817,12 +1824,13 @@ export const verifyResetOtp = async (req: Request, res: Response) => {
         const account = await lookupAccountForPasswordReset(rawInput);
         const targetEmail = account?.email ? normalizeResetEmail(account.email) : normalizedKey;
 
-        const otpResult = account?.email
-            ? await verifyAndConsumePasswordResetOtp({
-                  email: targetEmail,
-                  code: parsed.data.code,
-              })
-            : ({ ok: false, reason: 'INVALID_CODE' } as const);
+        const otpResult =
+            account?.email && account.is_super_admin !== true
+                ? await verifyAndConsumePasswordResetOtp({
+                      email: targetEmail,
+                      code: parsed.data.code,
+                  })
+                : ({ ok: false, reason: 'INVALID_CODE' } as const);
 
         const elapsedMs = Date.now() - startedAt;
         if (elapsedMs < 180) {
@@ -1974,6 +1982,14 @@ export const resetPassword = async (req: Request, res: Response) => {
             resetUserId = 'userId' in otpResult ? otpResult.userId : 0;
         }
 
+        const targetIsSuperAdmin = await storage.isSuperAdmin(resetUserId).catch(() => false);
+        if (targetIsSuperAdmin) {
+            return res.status(403).json({
+                code: 'SUPERADMIN_OUT_OF_BAND_ONLY',
+                message: 'La réinitialisation du mot de passe SuperAdmin est verrouillée sur le Web. Utilisez la console locale hors-bande (SSH).',
+            });
+        }
+
         const hashedPassword = await hashPassword(parsed.data.newPassword);
         await ensureNavMenuAndPasswordAuditSchema();
         const updatedUserRes =
@@ -1984,6 +2000,7 @@ export const resetPassword = async (req: Request, res: Response) => {
                            password_reset_count = COALESCE(password_reset_count, 0) + 1,
                            updated_at = NOW()
                        WHERE id = $2
+                         AND COALESCE(is_super_admin, FALSE) = FALSE
                          AND COALESCE(password_reset_count, 0) = $3
                        RETURNING username, email, first_name, last_name, matricule`,
                       [hashedPassword, resetUserId, expectedPrc],
@@ -1994,6 +2011,7 @@ export const resetPassword = async (req: Request, res: Response) => {
                            password_reset_count = COALESCE(password_reset_count, 0) + 1,
                            updated_at = NOW()
                        WHERE id = $2
+                         AND COALESCE(is_super_admin, FALSE) = FALSE
                        RETURNING username, email, first_name, last_name, matricule`,
                       [hashedPassword, resetUserId],
                   );
@@ -2082,6 +2100,15 @@ export const requestEmailChange = async (req: Request, res: Response) => {
             });
         }
 
+        // Politique Zero-Trust : l'adresse e-mail du SuperAdmin est gérée exclusivement hors-bande (SSH / AS000491_Fixi).
+        const isSaRequest = Boolean(sessionUser?.isSuperAdmin) || (await storage.isSuperAdmin(userId).catch(() => false));
+        if (isSaRequest) {
+            return res.status(403).json({
+                code: 'SUPERADMIN_OUT_OF_BAND_ONLY',
+                message: "La modification de l'adresse e-mail SuperAdmin est verrouillée sur le Web. Utilisez la console locale hors-bande (AS000491_Fixi).",
+            });
+        }
+
         const clientIp = extractClientIp(req);
         const [userLimit, ipLimit] = await Promise.all([
             checkDistributedRateLimit(`email-change-req:user:${userId}`, 3, 15 * 60),
@@ -2118,23 +2145,6 @@ export const requestEmailChange = async (req: Request, res: Response) => {
                 code: 'INVALID_CURRENT_PASSWORD',
                 message: 'Mot de passe actuel incorrect.',
             });
-        }
-
-        // Garde-fou supplémentaire SuperAdmin : si le 2FA TOTP est actif, exiger aussi un code 2FA ou code de secours
-        if (Boolean(sessionUser?.isSuperAdmin)) {
-            const saTwoFactor = await getSuperAdminTwoFactorRecord(userId).catch(() => null);
-            if (saTwoFactor?.enabled && saTwoFactor.method === 'totp') {
-                const check = await verifySuperAdminSensitiveActionCode({
-                    userId,
-                    code: parsed.data.twoFactorCode || '',
-                });
-                if (!check.ok) {
-                    return res.status(403).json({
-                        code: 'TWO_FACTOR_REQUIRED',
-                        message: "Veuillez saisir un code 2FA valide (application Authenticator ou code de secours) pour modifier l'adresse e-mail du SuperAdmin.",
-                    });
-                }
-            }
         }
 
         const currentNorm = normalizeResetEmail(account.email);
@@ -2206,6 +2216,15 @@ export const confirmEmailChange = async (req: Request, res: Response) => {
         if (!parsed.success) {
             return res.status(400).json({
                 message: parsed.error.issues[0]?.message || 'Code de confirmation invalide',
+            });
+        }
+
+        // Politique Zero-Trust : refus strict hors-bande pour le compte SuperAdmin.
+        const isSaConfirm = Boolean(sessionUser?.isSuperAdmin) || (await storage.isSuperAdmin(userId).catch(() => false));
+        if (isSaConfirm) {
+            return res.status(403).json({
+                code: 'SUPERADMIN_OUT_OF_BAND_ONLY',
+                message: "La modification de l'adresse e-mail SuperAdmin est verrouillée sur le Web. Utilisez la console locale hors-bande (AS000491_Fixi).",
             });
         }
 
