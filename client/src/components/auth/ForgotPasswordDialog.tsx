@@ -18,11 +18,11 @@ import { Label } from "@/components/ui/label";
 import { Spinner } from "@/components/ui/spinner";
 import { toast } from "@/hooks/use-toast";
 import {
-  fetchChasseOtpAnimationStyle,
-  readCachedChasseOtpAnimationStyle,
+  fetchChasseOtpDesignConfig,
+  readCachedChasseOtpDesignConfig,
 } from "@/lib/otpAnimationConfig";
 import { apiRequest } from "@/lib/queryClient";
-import type { CitesOtpAnimationStyle } from "@shared/cites";
+import type { OtpDialogDesignConfig } from "@shared/cites";
 import { ArrowLeft, Eye, EyeOff, KeyRound, Lock, User } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 
@@ -66,16 +66,16 @@ export default function ForgotPasswordDialog({
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [animationStyle, setAnimationStyle] = useState<CitesOtpAnimationStyle>(
-    readCachedChasseOtpAnimationStyle
+  const [otpDesignConfig, setOtpDesignConfig] = useState<OtpDialogDesignConfig>(
+    readCachedChasseOtpDesignConfig
   );
 
-  // Charger le modèle d'animation dynamique dès l'ouverture (avec cache local 0 ms)
+  // Charger le modèle d'animation et le design OTP dynamiques dès l'ouverture (avec cache local 0 ms)
   useEffect(() => {
     if (!open) return;
     let active = true;
-    fetchChasseOtpAnimationStyle().then((style) => {
-      if (active) setAnimationStyle(style);
+    fetchChasseOtpDesignConfig().then((cfg) => {
+      if (active) setOtpDesignConfig(cfg);
     });
     return () => {
       active = false;
@@ -350,7 +350,8 @@ export default function ForgotPasswordDialog({
         <CitesOtpVerificationView
           state={otpState}
           maskedEmail={maskedEmail || identifier}
-          animationStyle={animationStyle}
+          animationStyle={otpDesignConfig.style}
+          designConfig={otpDesignConfig}
           errorMessage={otpErrorMsg}
           resendCooldownSeconds={otpCooldown}
           resending={otpResending}
@@ -484,7 +485,8 @@ export default function ForgotPasswordDialog({
         <CitesOtpVerificationView
           state="verified"
           maskedEmail={maskedEmail || identifier}
-          animationStyle={animationStyle}
+          animationStyle={otpDesignConfig.style}
+          designConfig={otpDesignConfig}
           resendCooldownSeconds={0}
           verifiedTitle="Mot de passe mis à jour"
           verifiedSubtitle="Votre nouveau mot de passe est actif. Vous pouvez vous connecter."

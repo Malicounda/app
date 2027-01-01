@@ -24,7 +24,10 @@ import {
 } from '../../shared/carnetDesign.js';
 import {
   CITES_OTP_ANIMATION_IDS,
+  DEFAULT_OTP_DIALOG_DESIGN_CONFIG,
+  sanitizeOtpDialogDesignConfig,
   type CitesOtpAnimationStyle,
+  type OtpDialogDesignConfig,
 } from '../../shared/cites.js';
 import {
   DEFAULT_MAP_SYSTEM_MENU_ITEMS,
@@ -2044,9 +2047,14 @@ let declarationGpsToleranceCache: { maxAgeMinutes: number; expiresAt: number } |
 // ============ MODÈLES D'ANIMATION OTP (VÉRIFICATION PAR E-MAIL CHASSE / SCODI) ============
 
 const CHASSE_OTP_ANIMATION_SETTING_KEY = 'chasse_otp_animation_style';
+const CHASSE_OTP_DESIGN_SETTING_KEY = 'chasse_otp_dialog_design';
 const DEFAULT_CHASSE_OTP_ANIMATION_STYLE: CitesOtpAnimationStyle = 'petals';
 const CHASSE_OTP_ANIMATION_CACHE_TTL_MS = 60_000;
-let chasseOtpAnimationCache: { style: CitesOtpAnimationStyle; expiresAt: number } | null = null;
+let chasseOtpAnimationCache: {
+  style: CitesOtpAnimationStyle;
+  designConfig: OtpDialogDesignConfig;
+  expiresAt: number;
+} | null = null;
 
 function sanitizeOtpAnimationStyle(raw: unknown): CitesOtpAnimationStyle {
   const val = String(raw || '').trim();
@@ -2055,33 +2063,58 @@ function sanitizeOtpAnimationStyle(raw: unknown): CitesOtpAnimationStyle {
     : DEFAULT_CHASSE_OTP_ANIMATION_STYLE;
 }
 
-// GET /api/settings/public/otp-animation -> { otpAnimationStyle } (public pour écrans de connexion APK et Web)
+// GET /api/settings/public/otp-animation -> { otpAnimationStyle, designConfig } (public pour écrans de connexion APK et Web)
 router.get('/public/otp-animation', async (_req, res) => {
   try {
     const now = Date.now();
     if (chasseOtpAnimationCache && chasseOtpAnimationCache.expiresAt > now) {
-      return res.json({ otpAnimationStyle: chasseOtpAnimationCache.style });
+      return res.json({
+        otpAnimationStyle: chasseOtpAnimationCache.style,
+        designConfig: chasseOtpAnimationCache.designConfig,
+      });
     }
-    const rows = extractRows<{ setting_value?: string | null }>(
+    const rows = extractRows<{ setting_key?: string | null; setting_value?: string | null }>(
       await db.execute(sql`
-        SELECT setting_value FROM system_settings
-        WHERE setting_key = ${CHASSE_OTP_ANIMATION_SETTING_KEY}
-        LIMIT 1
+        SELECT setting_key, setting_value FROM system_settings
+        WHERE setting_key IN (${CHASSE_OTP_ANIMATION_SETTING_KEY}, ${CHASSE_OTP_DESIGN_SETTING_KEY})
       `)
     );
-    const style =
-      rows.length > 0 && rows[0]?.setting_value
-        ? sanitizeOtpAnimationStyle(rows[0].setting_value)
-        : DEFAULT_CHASSE_OTP_ANIMATION_STYLE;
-    chasseOtpAnimationCache = { style, expiresAt: now + CHASSE_OTP_ANIMATION_CACHE_TTL_MS };
-    return res.json({ otpAnimationStyle: style });
+    const byKey = new Map<string, string>();
+    for (const r of rows) {
+      if (r.setting_key && r.setting_value) {
+        byKey.set(r.setting_key, r.setting_value);
+      }
+    }
+    const fallbackStyle = byKey.has(CHASSE_OTP_ANIMATION_SETTING_KEY)
+      ? sanitizeOtpAnimationStyle(byKey.get(CHASSE_OTP_ANIMATION_SETTING_KEY))
+      : DEFAULT_CHASSE_OTP_ANIMATION_STYLE;
+
+    let parsedDesign: unknown = null;
+    if (byKey.has(CHASSE_OTP_DESIGN_SETTING_KEY)) {
+      try {
+        parsedDesign = JSON.parse(byKey.get(CHASSE_OTP_DESIGN_SETTING_KEY) || '{}');
+      } catch {
+        parsedDesign = null;
+      }
+    }
+    const designConfig = sanitizeOtpDialogDesignConfig(parsedDesign, fallbackStyle);
+    const style = designConfig.style;
+    chasseOtpAnimationCache = {
+      style,
+      designConfig,
+      expiresAt: now + CHASSE_OTP_ANIMATION_CACHE_TTL_MS,
+    };
+    return res.json({ otpAnimationStyle: style, designConfig });
   } catch (error) {
     console.error('[GET /api/settings/public/otp-animation] error', error);
-    return res.json({ otpAnimationStyle: DEFAULT_CHASSE_OTP_ANIMATION_STYLE });
+    return res.json({
+      otpAnimationStyle: DEFAULT_CHASSE_OTP_ANIMATION_STYLE,
+      designConfig: DEFAULT_OTP_DIALOG_DESIGN_CONFIG,
+    });
   }
 });
 
-// PUT /api/settings/otp-animation -> { ok, otpAnimationStyle } (Admin / SuperAdmin)
+// PUT /api/settings/otp-animation -> { ok, otpAnimationStyle, designConfig } (Admin / SuperAdmin)
 router.put('/otp-animation', isAuthenticated, async (req, res) => {
   try {
     const role = (req as any)?.user?.role;
@@ -2089,13 +2122,34 @@ router.put('/otp-animation', isAuthenticated, async (req, res) => {
     if (role !== 'admin' && !isSuper) {
       return res.status(403).json({ ok: false, message: 'Accès refusé.' });
     }
-    const rawStyle = String((req.body || {})?.otpAnimationStyle || '').trim();
+    const body = (req.body || {}) as Record<string, unknown>;
+    const rawStyle = String(
+      body.otpAnimationStyle ||
+        (body.designConfig && typeof body.designConfig === 'object'
+          ? (body.designConfig as Record<string, unknown>).style
+          : '') ||
+        ''
+    ).trim();
     if (!(CITES_OTP_ANIMATION_IDS as readonly string[]).includes(rawStyle)) {
       return res.status(400).json({ ok: false, message: "Modèle d'animation OTP invalide." });
     }
     const nextStyle = rawStyle as CitesOtpAnimationStyle;
+    const nextDesign = sanitizeOtpDialogDesignConfig(
+      body.designConfig ? { ...(body.designConfig as Record<string, unknown>), style: nextStyle } : { style: nextStyle },
+      nextStyle
+    );
+    const serializedDesign = JSON.stringify(nextDesign);
+    if (serializedDesign.length > 2_200_000) {
+      return res.status(413).json({
+        ok: false,
+        message: 'La galerie des animations OTP dépasse la taille maximale autorisée (2 Mo).',
+      });
+    }
+
     const descriptionText =
       "Modèle d'animation affiché lors de la vérification par e-mail (OTP) sur les écrans de connexion Chasse et SCODI";
+    const designDescriptionText =
+      'Configuration visuelle et animations personnalisées de la boîte de vérification par e-mail (OTP)';
 
     await db.execute(sql`
       INSERT INTO system_settings(setting_key, setting_value, description)
@@ -2106,11 +2160,21 @@ router.put('/otp-animation', isAuthenticated, async (req, res) => {
         updated_at = CURRENT_TIMESTAMP
     `);
 
+    await db.execute(sql`
+      INSERT INTO system_settings(setting_key, setting_value, description)
+      VALUES (${CHASSE_OTP_DESIGN_SETTING_KEY}, ${serializedDesign}, ${designDescriptionText})
+      ON CONFLICT (setting_key) DO UPDATE SET
+        setting_value = EXCLUDED.setting_value,
+        description = EXCLUDED.description,
+        updated_at = CURRENT_TIMESTAMP
+    `);
+
     chasseOtpAnimationCache = {
       style: nextStyle,
+      designConfig: nextDesign,
       expiresAt: Date.now() + CHASSE_OTP_ANIMATION_CACHE_TTL_MS,
     };
-    return res.json({ ok: true, otpAnimationStyle: nextStyle });
+    return res.json({ ok: true, otpAnimationStyle: nextStyle, designConfig: nextDesign });
   } catch (error) {
     console.error('[PUT /api/settings/otp-animation] error', error);
     return res.status(500).json({ ok: false, message: "Impossible d'enregistrer le modèle d'animation." });

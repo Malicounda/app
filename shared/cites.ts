@@ -320,6 +320,26 @@ export const CITES_OTP_ANIMATION_STYLES = [
     label: 'Points fluides minimalistes',
     description: 'Animation sobre à trois points rebondissants.',
   },
+  {
+    id: 'wave-bars',
+    label: 'Barres ondulantes',
+    description: 'Cinq barres verticales synchronisées au rythme fluide.',
+  },
+  {
+    id: 'radar-scan',
+    label: 'Radar de contrôle',
+    description: 'Balayage radar circulaire institutionnel haute précision.',
+  },
+  {
+    id: 'progress-arc',
+    label: 'Arc épuré continu',
+    description: 'Anneau minimaliste ultra fin de style moderne.',
+  },
+  {
+    id: 'morph-squares',
+    label: 'Grille géométrique',
+    description: 'Quatre tuiles animées en cadence croisée.',
+  },
 ] as const;
 
 export type CitesOtpAnimationStyle = (typeof CITES_OTP_ANIMATION_STYLES)[number]['id'];
@@ -328,6 +348,213 @@ export const CITES_OTP_ANIMATION_IDS = CITES_OTP_ANIMATION_STYLES.map((s) => s.i
   CitesOtpAnimationStyle,
   ...CitesOtpAnimationStyle[],
 ];
+
+export type OtpAnimationSpeed = 'slow' | 'normal' | 'fast';
+export type OtpDigitBoxStyle = 'rounded' | 'underline' | 'soft' | 'pill';
+export type OtpHeaderIconMode = 'envelope' | 'shield' | 'custom-media' | 'none';
+export type OtpCustomAssetKind = 'image' | 'lottie';
+
+export interface OtpCustomAsset {
+  id: string;
+  name: string;
+  kind: OtpCustomAssetKind;
+  /** Pour 'image' : data:image/webp|gif|png|jpeg|svg+xml;base64,... */
+  dataUrl?: string;
+  /** Pour 'lottie' : objet JSON Lottie (LottieFiles) */
+  lottieJson?: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface OtpDialogDesignConfig {
+  style: CitesOtpAnimationStyle;
+  activeCustomAssetId: string | null;
+  primaryColor: string;
+  accentColor: string;
+  digitBoxStyle: OtpDigitBoxStyle;
+  speed: OtpAnimationSpeed;
+  headerIconMode: OtpHeaderIconMode;
+  customHeaderImageDataUrl: string | null;
+  titleInput: string;
+  checkingText: string;
+  errorTitle: string;
+  verifiedTitle: string;
+  verifiedSubtitle: string;
+  customAssets: OtpCustomAsset[];
+}
+
+export const OTP_MAX_CUSTOM_ASSETS = 8;
+export const OTP_MAX_ASSET_BYTES = 400_000;
+
+export const DEFAULT_OTP_DIALOG_DESIGN_CONFIG: OtpDialogDesignConfig = {
+  style: 'petals',
+  activeCustomAssetId: null,
+  primaryColor: '#0f766e',
+  accentColor: '#10b981',
+  digitBoxStyle: 'rounded',
+  speed: 'normal',
+  headerIconMode: 'envelope',
+  customHeaderImageDataUrl: null,
+  titleInput: 'Vérifiez votre e-mail',
+  checkingText: 'Vérification du code...',
+  errorTitle: 'Réessayons',
+  verifiedTitle: 'Compte vérifié',
+  verifiedSubtitle: 'Votre adresse e-mail est confirmée.',
+  customAssets: [],
+};
+
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+const SAFE_IMG_DATA_URL_RE = /^data:image\/(webp|gif|png|jpeg|jpg|svg\+xml);base64,[A-Za-z0-9+/=]+$/i;
+
+function isUnsafeSvgBase64(dataUrl: string): boolean {
+  if (!/^data:image\/svg\+xml;base64,/i.test(dataUrl)) return false;
+  try {
+    const b64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
+    const decoded =
+      typeof Buffer !== 'undefined'
+        ? Buffer.from(b64, 'base64').toString('utf8')
+        : typeof atob === 'function'
+          ? atob(b64)
+          : '';
+    return /<\s*script\b|javascript:|on[a-z]+\s*=|<\s*foreignObject\b|<\s*iframe\b/i.test(decoded);
+  } catch {
+    return true;
+  }
+}
+
+export function sanitizeOtpImageDataUrl(raw: unknown, maxLen = OTP_MAX_ASSET_BYTES): string | null {
+  if (typeof raw !== 'string') return null;
+  const val = raw.trim();
+  if (!val || val.length > maxLen) return null;
+  if (!SAFE_IMG_DATA_URL_RE.test(val)) return null;
+  if (isUnsafeSvgBase64(val)) return null;
+  return val;
+}
+
+export function isValidLottieAnimationJson(raw: unknown): raw is Record<string, unknown> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const obj = raw as Record<string, unknown>;
+  const hasLayers = Array.isArray(obj.layers) && obj.layers.length > 0;
+  const hasDims = typeof obj.w === 'number' && obj.w > 0 && typeof obj.h === 'number' && obj.h > 0;
+  const hasFrames = typeof obj.fr === 'number' && obj.fr > 0 && typeof obj.op === 'number';
+  if (!hasLayers || !hasDims || !hasFrames) return false;
+  try {
+    const serialized = JSON.stringify(obj);
+    if (serialized.length > OTP_MAX_ASSET_BYTES) return false;
+    if (/<\s*script\b|javascript:/i.test(serialized)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function clampLabel(raw: unknown, fallback: string, maxLen: number): string {
+  const s = typeof raw === 'string' ? raw.trim() : '';
+  return s ? s.slice(0, maxLen) : fallback;
+}
+
+export function sanitizeOtpDialogDesignConfig(
+  raw: unknown,
+  fallbackStyle: CitesOtpAnimationStyle = 'petals'
+): OtpDialogDesignConfig {
+  const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const rawStyle = typeof obj.style === 'string' ? obj.style.trim() : '';
+  const style: CitesOtpAnimationStyle = (CITES_OTP_ANIMATION_IDS as readonly string[]).includes(rawStyle)
+    ? (rawStyle as CitesOtpAnimationStyle)
+    : fallbackStyle;
+
+  const primaryColor =
+    typeof obj.primaryColor === 'string' && HEX_COLOR_RE.test(obj.primaryColor.trim())
+      ? obj.primaryColor.trim()
+      : DEFAULT_OTP_DIALOG_DESIGN_CONFIG.primaryColor;
+  const accentColor =
+    typeof obj.accentColor === 'string' && HEX_COLOR_RE.test(obj.accentColor.trim())
+      ? obj.accentColor.trim()
+      : DEFAULT_OTP_DIALOG_DESIGN_CONFIG.accentColor;
+
+  const digitBoxStyle: OtpDigitBoxStyle =
+    obj.digitBoxStyle === 'underline' || obj.digitBoxStyle === 'soft' || obj.digitBoxStyle === 'pill'
+      ? obj.digitBoxStyle
+      : 'rounded';
+  const speed: OtpAnimationSpeed =
+    obj.speed === 'slow' || obj.speed === 'fast' ? obj.speed : 'normal';
+  const headerIconMode: OtpHeaderIconMode =
+    obj.headerIconMode === 'shield' ||
+    obj.headerIconMode === 'custom-media' ||
+    obj.headerIconMode === 'none'
+      ? obj.headerIconMode
+      : 'envelope';
+
+  const customHeaderImageDataUrl = sanitizeOtpImageDataUrl(obj.customHeaderImageDataUrl, 220_000);
+
+  const rawAssets = Array.isArray(obj.customAssets) ? obj.customAssets : [];
+  const customAssets: OtpCustomAsset[] = [];
+  const seenIds = new Set<string>();
+  for (const item of rawAssets) {
+    if (customAssets.length >= OTP_MAX_CUSTOM_ASSETS) break;
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    const id = typeof rec.id === 'string' ? rec.id.trim().slice(0, 64) : '';
+    const name = typeof rec.name === 'string' ? rec.name.trim().slice(0, 60) : '';
+    if (!id || !name || seenIds.has(id)) continue;
+    const createdAt =
+      typeof rec.createdAt === 'string' && rec.createdAt.trim()
+        ? rec.createdAt.trim().slice(0, 40)
+        : new Date().toISOString();
+
+    if (rec.kind === 'lottie') {
+      if (isValidLottieAnimationJson(rec.lottieJson)) {
+        seenIds.add(id);
+        customAssets.push({
+          id,
+          name,
+          kind: 'lottie',
+          lottieJson: rec.lottieJson,
+          createdAt,
+        });
+      }
+    } else if (rec.kind === 'image') {
+      const safeDataUrl = sanitizeOtpImageDataUrl(rec.dataUrl, OTP_MAX_ASSET_BYTES);
+      if (safeDataUrl) {
+        seenIds.add(id);
+        customAssets.push({
+          id,
+          name,
+          kind: 'image',
+          dataUrl: safeDataUrl,
+          createdAt,
+        });
+      }
+    }
+  }
+
+  const rawActiveCustomId =
+    typeof obj.activeCustomAssetId === 'string' ? obj.activeCustomAssetId.trim() : null;
+  const activeCustomAssetId =
+    rawActiveCustomId && customAssets.some((a) => a.id === rawActiveCustomId)
+      ? rawActiveCustomId
+      : null;
+
+  return {
+    style,
+    activeCustomAssetId,
+    primaryColor,
+    accentColor,
+    digitBoxStyle,
+    speed,
+    headerIconMode,
+    customHeaderImageDataUrl,
+    titleInput: clampLabel(obj.titleInput, DEFAULT_OTP_DIALOG_DESIGN_CONFIG.titleInput, 64),
+    checkingText: clampLabel(obj.checkingText, DEFAULT_OTP_DIALOG_DESIGN_CONFIG.checkingText, 64),
+    errorTitle: clampLabel(obj.errorTitle, DEFAULT_OTP_DIALOG_DESIGN_CONFIG.errorTitle, 48),
+    verifiedTitle: clampLabel(obj.verifiedTitle, DEFAULT_OTP_DIALOG_DESIGN_CONFIG.verifiedTitle, 64),
+    verifiedSubtitle: clampLabel(
+      obj.verifiedSubtitle,
+      DEFAULT_OTP_DIALOG_DESIGN_CONFIG.verifiedSubtitle,
+      140
+    ),
+    customAssets,
+  };
+}
 
 export const CITES_IDENTITY_DOC_TYPES: readonly {
   code: string;

@@ -18,14 +18,23 @@ import {
 } from "@/components/ui/dialog";
 import {
   Archive,
+  ArrowLeft,
   BarChart3,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Database,
   Download,
   FileSpreadsheet,
+  Folder,
+  FolderKanban,
+  LayoutGrid,
+  List,
   Pencil,
   Plus,
+  Search,
   Trash2,
+  TrendingUp,
   Upload,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -188,6 +197,20 @@ function fmtMillions(v: number | null | undefined): string {
   return `${m.toLocaleString("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} M`;
 }
 
+function fmtCompactFcfa(v: number | null | undefined): string {
+  if (v === null || v === undefined || !Number.isFinite(v)) return "-";
+  const abs = Math.abs(v);
+  if (abs >= 1_000_000_000) {
+    const bn = v / 1_000_000_000;
+    return `${bn.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} Md FCFA`;
+  }
+  if (abs >= 1_000_000) {
+    const m = v / 1_000_000;
+    return `${m.toLocaleString("fr-FR", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} M FCFA`;
+  }
+  return `${Math.round(v).toLocaleString("fr-FR")} FCFA`;
+}
+
 function fmtPct(v: number | null | undefined): string {
   if (v === null || v === undefined || !Number.isFinite(v)) return "-";
   return `${v.toLocaleString("fr-FR", { maximumFractionDigits: 1 })}%`;
@@ -255,6 +278,13 @@ export default function ArchivesPage() {
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [viewMode, setViewMode] = useState<"explorer" | "consolidated" | "folder">("explorer");
+  const [selectedFolderYear, setSelectedFolderYear] = useState<number | null>(null);
+  const [explorerLayout, setExplorerLayout] = useState<"grid" | "list">("grid");
+  const [explorerSort, setExplorerSort] = useState<
+    "year_desc" | "year_asc" | "recettes_desc" | "hunters_desc"
+  >("year_desc");
+  const [explorerSearch, setExplorerSearch] = useState("");
   const [activeTab, setActiveTab] = useState("hunters-permits");
   const [editOpen, setEditOpen] = useState(false);
   const [editingYear, setEditingYear] = useState<number | null>(null);
@@ -503,9 +533,13 @@ export default function ArchivesPage() {
       }
       return resp;
     },
-    onSuccess: () => {
+    onSuccess: (_data, deletedYear) => {
       toast.success("Archive supprimée");
       setDeleteTarget(null);
+      if (selectedFolderYear === deletedYear) {
+        setSelectedFolderYear(null);
+        setViewMode("explorer");
+      }
       invalidateArchives();
     },
     onError: (err: any) => {
@@ -879,228 +913,728 @@ export default function ArchivesPage() {
     });
   };
 
-  const huntersPermitsRows = useMemo(
-    () => rows.filter((r) => r.huntersTotal !== null || r.permitsTotal !== null),
+  const sortedExplorerRows = useMemo(() => {
+    const q = explorerSearch.trim().toLowerCase();
+    const filtered = q
+      ? rows.filter((r) => {
+          const hay = `${r.campaignLabel} ${r.year} ${r.source || ""} ${r.notes || ""}`.toLowerCase();
+          return hay.includes(q);
+        })
+      : [...rows];
+
+    filtered.sort((a, b) => {
+      if (explorerSort === "year_asc") return a.year - b.year;
+      if (explorerSort === "recettes_desc") return (b.recettesFcfa ?? -1) - (a.recettesFcfa ?? -1);
+      if (explorerSort === "hunters_desc") return (b.huntersTotal ?? -1) - (a.huntersTotal ?? -1);
+      return b.year - a.year;
+    });
+    return filtered;
+  }, [rows, explorerSearch, explorerSort]);
+
+  const sortedByYearDesc = useMemo(
+    () => [...rows].sort((a, b) => b.year - a.year),
     [rows]
+  );
+
+  const latestCampaignYear = sortedByYearDesc[0]?.year ?? null;
+
+  const activeFolderRow = useMemo(
+    () =>
+      viewMode === "folder" && selectedFolderYear !== null
+        ? rows.find((r) => r.year === selectedFolderYear) ?? null
+        : null,
+    [viewMode, selectedFolderYear, rows]
+  );
+
+  const activeFolderIndex = useMemo(
+    () =>
+      activeFolderRow
+        ? sortedByYearDesc.findIndex((r) => r.year === activeFolderRow.year)
+        : -1,
+    [activeFolderRow, sortedByYearDesc]
+  );
+
+  const openCampaignFolder = (year: number) => {
+    setSelectedFolderYear(year);
+    setViewMode("folder");
+    setPressureSelectedYear(String(year));
+    setSelectedLinesYear(String(year));
+  };
+
+  const openConsolidatedView = () => {
+    setSelectedFolderYear(null);
+    setViewMode("consolidated");
+    setPressureSelectedYear("all");
+  };
+
+  const backToExplorer = () => {
+    setSelectedFolderYear(null);
+    setViewMode("explorer");
+  };
+
+  const navigateAdjacentFolder = (delta: -1 | 1) => {
+    if (activeFolderIndex < 0) return;
+    const nextIdx = activeFolderIndex + delta;
+    if (nextIdx < 0 || nextIdx >= sortedByYearDesc.length) return;
+    openCampaignFolder(sortedByYearDesc[nextIdx].year);
+  };
+
+  const consolidatedTotals = useMemo(() => {
+    return {
+      hunters: sumOf(rows, (r) => r.huntersTotal),
+      permits: sumOf(rows, (r) => r.permitsTotal),
+      prelevements: sumOf(rows, (r) => r.prelevTotal),
+      recettes: sumOf(rows, (r) => r.recettesFcfa),
+    };
+  }, [rows]);
+
+  const scopedRows = useMemo(
+    () => (viewMode === "folder" && activeFolderRow ? [activeFolderRow] : rows),
+    [viewMode, activeFolderRow, rows]
+  );
+
+  const isSingleFolderView = viewMode === "folder" && Boolean(activeFolderRow);
+
+  const huntersPermitsRows = useMemo(
+    () => scopedRows.filter((r) => r.huntersTotal !== null || r.permitsTotal !== null),
+    [scopedRows]
   );
   const prelevRows = useMemo(
-    () => rows.filter((r) => r.prelevTotal !== null || r.prelevColumbides !== null),
-    [rows]
+    () => scopedRows.filter((r) => r.prelevTotal !== null || r.prelevColumbides !== null),
+    [scopedRows]
   );
   const falemeRows = useMemo(
-    () => rows.filter((r) => r.falemeQuota !== null || r.falemeExecute !== null),
-    [rows]
+    () => scopedRows.filter((r) => r.falemeQuota !== null || r.falemeExecute !== null),
+    [scopedRows]
   );
   const recettesRows = useMemo(
-    () => rows.filter((r) => r.recettesFcfa !== null),
-    [rows]
+    () => scopedRows.filter((r) => r.recettesFcfa !== null),
+    [scopedRows]
   );
 
+  const pressureCountByYear = useMemo(() => {
+    const map = new Map<number, number>();
+    for (const r of pressureArchiveData?.archivedRows || []) {
+      map.set(r.year, (map.get(r.year) || 0) + 1);
+    }
+    return map;
+  }, [pressureArchiveData]);
+
   return (
-    <div className="p-4 sm:p-5 space-y-4 max-w-[1440px] mx-auto text-slate-950">
-      {/* Barre supérieure compacte : contexte à gauche + actions sur une seule ligne à droite */}
-      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-        <p className="text-xs font-medium text-slate-700 leading-snug">
-          Table dédiée aux bilans pluriannuels DEFCCS (isolée des données opérationnelles de la campagne en cours).
-          {data?.yearRange && (
-            <span className="ml-1.5 font-bold text-slate-950 whitespace-nowrap">
-              Période archivée : {data.yearRange.min} - {data.yearRange.max} ({data.count} années)
-            </span>
+    <div className="scodi-table-page p-3 sm:p-4 max-w-[1440px] mx-auto w-full text-slate-950 gap-3">
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".xlsx,.csv"
+        className="hidden"
+        onChange={handleFileChange}
+      />
+
+      {/* Barre supérieure fixe : Fil d'Ariane + Recherche + Bouton Vue consolidée */}
+      <div className="shrink-0 bg-white border border-slate-200/90 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
+        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+          <div className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-950 min-w-0">
+            <Folder className="h-4 w-4 text-emerald-700 fill-emerald-100 shrink-0" />
+            {viewMode === "explorer" ? (
+              <span className="truncate">Archives / Toutes les campagnes (Explorateur)</span>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={backToExplorer}
+                  className="text-slate-600 hover:text-emerald-800 hover:underline whitespace-nowrap"
+                >
+                  Archives
+                </button>
+                <span className="text-slate-400">/</span>
+                <span className="truncate text-slate-950">
+                  {isSingleFolderView
+                    ? `Campagne ${activeFolderRow?.campaignLabel}`
+                    : data?.yearRange
+                      ? `Vue consolidée (${data.yearRange.min} - ${data.yearRange.max})`
+                      : "Vue consolidée"}
+                </span>
+              </>
+            )}
+          </div>
+
+          {isSingleFolderView && sortedByYearDesc.length > 1 && (
+            <div className="inline-flex items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-50 p-0.5 shrink-0">
+              <button
+                type="button"
+                disabled={activeFolderIndex <= 0}
+                onClick={() => navigateAdjacentFolder(-1)}
+                title="Campagne plus récente"
+                className="p-1 rounded hover:bg-white text-slate-700 disabled:opacity-35"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={activeFolderIndex < 0 || activeFolderIndex >= sortedByYearDesc.length - 1}
+                onClick={() => navigateAdjacentFolder(1)}
+                title="Campagne plus ancienne"
+                className="p-1 rounded hover:bg-white text-slate-700 disabled:opacity-35"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
           )}
-        </p>
-
-        <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5 shrink-0">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".xlsx,.csv"
-            className="hidden"
-            onChange={handleFileChange}
-          />
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isParsingFile}
-            className="border-slate-300 bg-white text-slate-900 hover:bg-slate-50 text-xs font-semibold h-8 px-3 whitespace-nowrap"
-          >
-            <Upload className="h-3.5 w-3.5 mr-1.5 text-slate-700 shrink-0" />
-            {isParsingFile ? "Analyse..." : "Importer CSV / Excel"}
-          </Button>
-
-          <Button
-            type="button"
-            variant="outline"
-            onClick={handleDownloadTemplateExcel}
-            className="border-slate-300 bg-white text-slate-900 hover:bg-slate-50 text-xs font-semibold h-8 px-2.5 whitespace-nowrap"
-          >
-            <FileSpreadsheet className="h-3.5 w-3.5 mr-1.5 text-emerald-800 shrink-0" />
-            {rows.length > 0 ? "Exporter Excel" : "Modèle Excel"}
-          </Button>
-
-          <Button
-            type="button"
-            variant="outline"
-            onClick={handleDownloadCsv}
-            className="border-slate-300 bg-white text-slate-900 hover:bg-slate-50 text-xs font-semibold h-8 px-2.5 whitespace-nowrap"
-          >
-            <Download className="h-3.5 w-3.5 mr-1.5 text-slate-700 shrink-0" />
-            {rows.length > 0 ? "CSV" : "Modèle CSV"}
-          </Button>
-
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => setSeedConfirmOpen(true)}
-            className="border-slate-300 bg-white text-slate-900 hover:bg-slate-50 text-xs font-semibold h-8 px-2.5 whitespace-nowrap"
-          >
-            <Database className="h-3.5 w-3.5 mr-1.5 text-sky-800 shrink-0" />
-            Données DEFCCS (2014-2026)
-          </Button>
         </div>
-      </div>
 
-      {/* Tableaux DEFCCS par onglet */}
-      <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-        <div className="bg-white border border-slate-300 p-1 rounded-xl flex flex-wrap items-center justify-between gap-2">
-          <TabsList className="bg-transparent p-0 h-auto flex flex-wrap gap-1 justify-start">
-            <TabsTrigger
-              value="hunters-permits"
-              className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none px-3 py-1.5 rounded-lg"
-            >
-              Chasseurs et Permis
-            </TabsTrigger>
-            <TabsTrigger
-              value="prelevements"
-              className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none px-3 py-1.5 rounded-lg"
-            >
-              Prélèvements par famille
-            </TabsTrigger>
-            <TabsTrigger
-              value="faleme"
-              className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none px-3 py-1.5 rounded-lg"
-            >
-              Plan de tir Falémé
-            </TabsTrigger>
-            <TabsTrigger
-              value="recettes"
-              className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none px-3 py-1.5 rounded-lg"
-            >
-              Recettes encaissées
-            </TabsTrigger>
-            <TabsTrigger
-              value="pression-regionale"
-              className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none px-3 py-1.5 rounded-lg"
-            >
-              Suivi régional (Tab. 3)
-            </TabsTrigger>
-          </TabsList>
+        {viewMode === "explorer" && (
+          <div className="relative flex-1 min-w-[200px] max-w-sm">
+            <Search className="h-3.5 w-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Input
+              value={explorerSearch}
+              onChange={(e) => setExplorerSearch(e.target.value)}
+              placeholder="Rechercher une campagne..."
+              className="h-8 pl-8 pr-3 text-xs bg-slate-50 border-slate-200 rounded-lg"
+            />
+          </div>
+        )}
 
-          <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {viewMode !== "explorer" && (
             <Button
               type="button"
               variant="outline"
-              onClick={() => setStatsModalOpen(true)}
-              className="border-slate-300 bg-white hover:bg-emerald-50 text-slate-950 text-xs font-semibold h-8 px-3 rounded-lg whitespace-nowrap"
+              onClick={backToExplorer}
+              className="border-slate-300 bg-white text-slate-900 hover:bg-slate-50 text-xs font-semibold h-8 px-3 rounded-lg whitespace-nowrap shrink-0"
             >
-              <BarChart3 className="h-3.5 w-3.5 mr-1.5 text-emerald-800 shrink-0" />
-              Stats
+              <ArrowLeft className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+              Dossiers
             </Button>
+          )}
 
+          {viewMode !== "consolidated" && (
             <Button
               type="button"
-              onClick={openAddModal}
-              className="bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold h-8 px-3 rounded-lg whitespace-nowrap"
+              onClick={openConsolidatedView}
+              className="bg-[#15803d] hover:bg-[#166534] text-white text-xs font-semibold h-8 px-3 rounded-lg whitespace-nowrap shrink-0 shadow-2xs"
             >
-              <Plus className="h-3.5 w-3.5 mr-1.5 shrink-0" />
-              Ajouter une année
+              <TrendingUp className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+              Vue consolidée (Toutes les campagnes)
             </Button>
-          </div>
+          )}
         </div>
+      </div>
 
-        {/* Onglet 1 : Chasseurs & Permis (Tableaux 12 & 13) */}
-        <TabsContent value="hunters-permits">
-          <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden">
-            <CardHeader className="py-3.5 px-4 border-b border-slate-200">
-              <CardTitle className="text-sm font-bold text-slate-950">
-                Historique des chasseurs enregistrés et des permis délivrés
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="p-0">
-              {isLoading ? (
-                <div className="py-10 text-center text-sm text-slate-700">Chargement...</div>
-              ) : huntersPermitsRows.length === 0 ? (
-                <EmptyArchiveState onSeed={() => setSeedConfirmOpen(true)} onImport={() => fileInputRef.current?.click()} />
-              ) : (
-                <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
-                  <table className="w-full text-xs text-slate-950 border-collapse">
-                    <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-300">
-                      <tr className="text-[11px] font-bold uppercase tracking-wide text-slate-800">
-                        <th className="py-2.5 px-3 text-left">Campagne</th>
-                        <th className="py-2.5 px-3 text-right">Ch. Touristes</th>
-                        <th className="py-2.5 px-3 text-right">Ch. Rés./Cout.</th>
-                        <th className="py-2.5 px-3 text-right">Total Chasseurs</th>
-                        <th className="py-2.5 px-3 text-right border-l border-slate-300">Permis Touristes</th>
-                        <th className="py-2.5 px-3 text-right">Permis Résidents</th>
-                        <th className="py-2.5 px-3 text-right">Permis Coutumiers</th>
-                        <th className="py-2.5 px-3 text-right">Total Permis</th>
-                        <th className="py-2.5 px-3 text-center w-20">Actions</th>
+      {/* Mode 1 : Explorateur de dossiers par campagne (style Windows / Mac) */}
+      {viewMode === "explorer" && (
+        <>
+          {/* Barre d'outils fixe de l'explorateur */}
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              {/* Basculeur Grille / Liste */}
+              <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setExplorerLayout("grid")}
+                  title="Vue en dossiers (grille)"
+                  className={`p-1.5 rounded-md transition-colors ${
+                    explorerLayout === "grid"
+                      ? "bg-emerald-50 text-emerald-800"
+                      : "text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  <LayoutGrid className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setExplorerLayout("list")}
+                  title="Vue en liste"
+                  className={`p-1.5 rounded-md transition-colors ${
+                    explorerLayout === "list"
+                      ? "bg-emerald-50 text-emerald-800"
+                      : "text-slate-500 hover:text-slate-800"
+                  }`}
+                >
+                  <List className="h-3.5 w-3.5" />
+                </button>
+              </div>
+
+              {/* Tri */}
+              <select
+                value={explorerSort}
+                onChange={(e) => setExplorerSort(e.target.value as any)}
+                aria-label="Trier les dossiers de campagnes"
+                className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-600"
+              >
+                <option value="year_desc">Trier par : Année (Décroissant)</option>
+                <option value="year_asc">Trier par : Année (Croissant)</option>
+                <option value="recettes_desc">Trier par : Recettes (Décroissant)</option>
+                <option value="hunters_desc">Trier par : Chasseurs (Décroissant)</option>
+              </select>
+
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={isParsingFile}
+                className="border-slate-200 bg-white text-slate-900 hover:bg-slate-50 text-xs font-semibold h-8 px-2.5 rounded-lg whitespace-nowrap shrink-0"
+              >
+                <Upload className="h-3.5 w-3.5 mr-1.5 text-slate-700 shrink-0" />
+                {isParsingFile ? "Analyse..." : "Importer"}
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleDownloadTemplateExcel}
+                className="border-slate-200 bg-white text-slate-900 hover:bg-slate-50 text-xs font-semibold h-8 px-2.5 rounded-lg whitespace-nowrap shrink-0"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 mr-1.5 text-emerald-800 shrink-0" />
+                {rows.length > 0 ? "Exporter" : "Modèle Excel"}
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleDownloadCsv}
+                className="border-slate-200 bg-white text-slate-900 hover:bg-slate-50 text-xs font-semibold h-8 px-2.5 rounded-lg whitespace-nowrap shrink-0"
+              >
+                <Download className="h-3.5 w-3.5 mr-1.5 text-slate-700 shrink-0" />
+                CSV
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setStatsModalOpen(true)}
+                className="border-slate-200 bg-white hover:bg-emerald-50 text-slate-950 text-xs font-semibold h-8 px-2.5 rounded-lg whitespace-nowrap shrink-0"
+              >
+                <BarChart3 className="h-3.5 w-3.5 mr-1.5 text-emerald-800 shrink-0" />
+                Stats
+              </Button>
+
+              <Button
+                type="button"
+                onClick={openAddModal}
+                className="bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold h-8 px-3 rounded-lg whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+                Nouveau dossier
+              </Button>
+            </div>
+
+            <span className="text-xs font-medium text-slate-500 whitespace-nowrap">
+              {sortedExplorerRows.length} dossier{sortedExplorerRows.length > 1 ? "s" : ""}
+              {data?.yearRange ? ` · Période ${data.yearRange.min} - ${data.yearRange.max}` : ""}
+            </span>
+          </div>
+
+          {/* Zone scrollable interne des dossiers */}
+          {isLoading ? (
+            <div className="flex-1 min-h-0 flex items-center justify-center bg-white rounded-xl border border-slate-200 text-sm text-slate-600">
+              Chargement des dossiers de campagnes...
+            </div>
+          ) : rows.length === 0 ? (
+            <div className="flex-1 min-h-0 flex items-center justify-center bg-white rounded-xl border border-slate-200">
+              <EmptyArchiveState
+                onImport={() => fileInputRef.current?.click()}
+                onCreate={openAddModal}
+              />
+            </div>
+          ) : explorerLayout === "grid" ? (
+            <div className="flex-1 min-h-0 overflow-y-auto pr-1 pb-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+                {/* Dossier spécial Synthèse Globale / Vue consolidée (vert clair) */}
+                <button
+                  type="button"
+                  onClick={openConsolidatedView}
+                  className="group text-left rounded-xl bg-emerald-50 hover:bg-emerald-100/80 text-emerald-950 p-4 shadow-2xs hover:shadow-md transition-all border border-emerald-300 hover:border-emerald-500 flex flex-col justify-between min-h-[188px]"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="h-10 w-10 rounded-lg bg-emerald-100 border border-emerald-300/80 flex items-center justify-center shrink-0 group-hover:bg-emerald-200/70 transition-colors">
+                      <FolderKanban className="h-5 w-5 text-emerald-700" />
+                    </div>
+                    <span className="inline-flex items-center rounded-full bg-emerald-200/70 border border-emerald-300/80 px-2.5 py-0.5 text-[10.5px] font-semibold text-emerald-900 whitespace-nowrap">
+                      Synthèse Globale
+                    </span>
+                  </div>
+
+                  <div className="mt-3 space-y-2.5">
+                    <h3 className="text-sm font-bold text-emerald-950 leading-tight">
+                      Vue consolidée{" "}
+                      {data?.yearRange ? `(${data.yearRange.min} - ${data.yearRange.max})` : ""}
+                    </h3>
+                    <div className="space-y-1 text-xs text-emerald-900">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-emerald-800/85">Chasseurs :</span>
+                        <span className="font-bold text-emerald-950 tabular-nums">
+                          {fmtInt(consolidatedTotals.hunters)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-emerald-800/85">Permis :</span>
+                        <span className="font-bold text-emerald-950 tabular-nums">
+                          {fmtInt(consolidatedTotals.permits)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-emerald-800/85">Prélèvements :</span>
+                        <span className="font-bold text-emerald-950 tabular-nums">
+                          {fmtInt(consolidatedTotals.prelevements)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-emerald-800/85">Recettes :</span>
+                        <span className="font-extrabold text-emerald-800 tabular-nums">
+                          {fmtCompactFcfa(consolidatedTotals.recettes)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </button>
+
+                {/* Un dossier cliquable par année de campagne */}
+                {sortedExplorerRows.map((r) => {
+                  const isLatest = r.year === latestCampaignYear;
+                  const tab3Count = pressureCountByYear.get(r.year) || 0;
+                  const customLinesCount = r.recettesLignes?.length || 0;
+                  return (
+                    <div
+                      key={r.year}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => openCampaignFolder(r.year)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          openCampaignFolder(r.year);
+                        }
+                      }}
+                      className={`group text-left rounded-xl bg-white p-4 border transition-all cursor-pointer flex flex-col justify-between min-h-[188px] shadow-2xs hover:shadow-md ${
+                        isLatest
+                          ? "border-emerald-400/90 ring-1 ring-emerald-500/20 hover:border-emerald-600"
+                          : "border-slate-200/90 hover:border-emerald-500"
+                      }`}
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="h-9 w-9 rounded-lg bg-amber-50 border border-amber-200/80 flex items-center justify-center shrink-0 group-hover:bg-amber-100/80 transition-colors">
+                            <Folder className="h-5 w-5 text-amber-500 fill-amber-300/75" />
+                          </div>
+                          <span
+                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap ${
+                              isLatest
+                                ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                : "bg-slate-50 text-slate-600 border-slate-200"
+                            }`}
+                          >
+                            {isLatest ? "Dernière campagne" : "Archivée"}
+                          </span>
+                        </div>
+
+                        <h3 className="mt-2.5 text-sm font-bold text-slate-950 group-hover:text-emerald-900 transition-colors">
+                          Campagne {r.campaignLabel}
+                        </h3>
+
+                        <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-2 text-xs">
+                          <div className="min-w-0">
+                            <div className="text-[10.5px] text-slate-500">Chasseurs</div>
+                            <div className="font-bold text-slate-950 tabular-nums truncate">
+                              {fmtInt(r.huntersTotal)}
+                            </div>
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[10.5px] text-slate-500">Permis</div>
+                            <div className="font-bold text-slate-950 tabular-nums truncate">
+                              {fmtInt(r.permitsTotal)}
+                            </div>
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[10.5px] text-slate-500">Prélèvements</div>
+                            <div className="font-bold text-slate-950 tabular-nums truncate">
+                              {fmtInt(r.prelevTotal)}
+                            </div>
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[10.5px] text-slate-500">Recettes</div>
+                            <div className="font-bold text-slate-950 tabular-nums truncate">
+                              {fmtCompactFcfa(r.recettesFcfa)}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="mt-3 pt-2.5 border-t border-slate-100 flex items-center justify-between gap-2 text-[10.5px] text-slate-500">
+                        <span className="truncate">
+                          {r.source || "DEFCCS"}
+                          {tab3Count > 0 ? ` · ${tab3Count} lignes Tab. 3` : ""}
+                          {customLinesCount > 0 ? ` · ${customLinesCount} recettes` : ""}
+                        </span>
+                        <div
+                          className="inline-flex items-center gap-0.5 shrink-0 opacity-75 group-hover:opacity-100"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(r)}
+                            title={`Modifier la campagne ${r.campaignLabel}`}
+                            className="p-1 rounded hover:bg-slate-100 text-slate-600 hover:text-slate-950"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeleteTarget(r)}
+                            title={`Supprimer le dossier ${r.campaignLabel}`}
+                            className="p-1 rounded hover:bg-rose-50 text-slate-500 hover:text-rose-700"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            /* Vue Explorateur en mode Liste plein cadre */
+            <div className="scodi-table-card">
+              <div className="scodi-table-scroll">
+                <table className="w-full text-xs text-slate-950 border-collapse">
+                  <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-200">
+                    <tr className="text-[11px] font-bold uppercase tracking-wide text-slate-700">
+                      <th className="py-2.5 px-3 text-left">Dossier de campagne</th>
+                      <th className="py-2.5 px-3 text-right">Chasseurs</th>
+                      <th className="py-2.5 px-3 text-right">Permis</th>
+                      <th className="py-2.5 px-3 text-right">Prélèvements</th>
+                      <th className="py-2.5 px-3 text-right">Recettes</th>
+                      <th className="py-2.5 px-3 text-left">Source</th>
+                      <th className="py-2.5 px-3 text-center w-24">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200">
+                    <tr
+                      onClick={openConsolidatedView}
+                      className="bg-emerald-50/90 hover:bg-emerald-100/80 cursor-pointer font-bold text-emerald-950"
+                    >
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <span className="inline-flex items-center gap-2">
+                          <FolderKanban className="h-4 w-4 text-emerald-700 shrink-0" />
+                          Vue consolidée {data?.yearRange ? `(${data.yearRange.min} - ${data.yearRange.max})` : ""}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(consolidatedTotals.hunters)}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(consolidatedTotals.permits)}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(consolidatedTotals.prelevements)}</td>
+                      <td className="py-2.5 px-3 text-right tabular-nums">{fmtCompactFcfa(consolidatedTotals.recettes)}</td>
+                      <td className="py-2.5 px-3 text-emerald-800">Synthèse Globale ({rows.length} dossiers)</td>
+                      <td className="py-2.5 px-3 text-center text-[11px] text-emerald-800">Ouvrir</td>
+                    </tr>
+                    {sortedExplorerRows.map((r) => (
+                      <tr
+                        key={r.year}
+                        onClick={() => openCampaignFolder(r.year)}
+                        className="hover:bg-slate-50 cursor-pointer"
+                      >
+                        <td className="py-2.5 px-3 font-bold whitespace-nowrap">
+                          <span className="inline-flex items-center gap-2">
+                            <Folder className="h-4 w-4 text-amber-500 fill-amber-300/70 shrink-0" />
+                            Campagne {r.campaignLabel}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(r.huntersTotal)}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(r.permitsTotal)}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(r.prelevTotal)}</td>
+                        <td className="py-2.5 px-3 text-right tabular-nums font-semibold">{fmtCompactFcfa(r.recettesFcfa)}</td>
+                        <td className="py-2.5 px-3 text-slate-600 truncate max-w-[200px]">{r.source || "DEFCCS"}</td>
+                        <td
+                          className="py-2.5 px-3 text-center"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
+                        </td>
                       </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200">
-                      {huntersPermitsRows.map((r) => (
-                        <tr key={r.year} className="hover:bg-slate-50">
-                          <td className="py-2 px-3 font-bold text-slate-950 whitespace-nowrap">
-                            {r.campaignLabel}
-                          </td>
-                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.huntersTouristes)}</td>
-                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.huntersResidentsCoutumiers)}</td>
-                          <td className="py-2 px-3 text-right tabular-nums font-bold">{fmtInt(r.huntersTotal)}</td>
-                          <td className="py-2 px-3 text-right tabular-nums border-l border-slate-200">{fmtInt(r.permitsTouristes)}</td>
-                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.permitsResidents)}</td>
-                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.permitsCoutumiers)}</td>
-                          <td className="py-2 px-3 text-right tabular-nums font-bold">{fmtInt(r.permitsTotal)}</td>
-                          <td className="py-2 px-3 text-center">
-                            <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                    <tfoot className="sticky bottom-0 z-10 border-t-2 border-slate-300 font-bold text-slate-950">
-                      <tr className="bg-emerald-50">
-                        <td className="py-2.5 px-3">MOYENNE ANNUELLE</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(huntersPermitsRows, (r) => r.huntersTouristes))}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(huntersPermitsRows, (r) => r.huntersResidentsCoutumiers))}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(huntersPermitsRows, (r) => r.huntersTotal))}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums border-l border-slate-300">{fmtInt(avgOf(huntersPermitsRows, (r) => r.permitsTouristes))}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(huntersPermitsRows, (r) => r.permitsResidents))}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(huntersPermitsRows, (r) => r.permitsCoutumiers))}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(huntersPermitsRows, (r) => r.permitsTotal))}</td>
-                        <td className="py-2.5 px-3" />
-                      </tr>
-                    </tfoot>
-                  </table>
-                </div>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* Mode 2 & 3 : Vue Consolidée OU Vue Dossier spécifique (5 onglets plein cadre, défilement interne uniquement) */}
+      {viewMode !== "explorer" && (
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="scodi-table-tabs gap-3">
+          <div className="shrink-0 bg-white border border-slate-300 p-1 rounded-xl flex flex-wrap items-center justify-between gap-2">
+            <TabsList className="bg-transparent p-0 h-auto flex flex-wrap gap-1 justify-start">
+              <TabsTrigger
+                value="hunters-permits"
+                className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none px-3 py-1.5 rounded-lg"
+              >
+                Chasseurs et Permis
+              </TabsTrigger>
+              <TabsTrigger
+                value="prelevements"
+                className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none px-3 py-1.5 rounded-lg"
+              >
+                Prélèvements par famille
+              </TabsTrigger>
+              <TabsTrigger
+                value="faleme"
+                className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none px-3 py-1.5 rounded-lg"
+              >
+                Plan de tir Falémé
+              </TabsTrigger>
+              <TabsTrigger
+                value="recettes"
+                className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none px-3 py-1.5 rounded-lg"
+              >
+                Recettes encaissées
+              </TabsTrigger>
+              <TabsTrigger
+                value="pression-regionale"
+                className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none px-3 py-1.5 rounded-lg"
+              >
+                Suivi régional (Tab. 3)
+              </TabsTrigger>
+            </TabsList>
+
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {isSingleFolderView && activeFolderRow && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => openEditModal(activeFolderRow)}
+                  className="border-slate-300 bg-white hover:bg-slate-50 text-slate-950 text-xs font-semibold h-8 px-2.5 rounded-lg whitespace-nowrap"
+                >
+                  <Pencil className="h-3.5 w-3.5 mr-1.5 text-slate-700 shrink-0" />
+                  Modifier {activeFolderRow.campaignLabel}
+                </Button>
               )}
-            </CardContent>
-          </Card>
-        </TabsContent>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleDownloadTemplateExcel}
+                className="border-slate-300 bg-white hover:bg-slate-50 text-slate-900 text-xs font-semibold h-8 px-2.5 rounded-lg whitespace-nowrap"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 mr-1.5 text-emerald-800 shrink-0" />
+                Excel
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setStatsModalOpen(true)}
+                className="border-slate-300 bg-white hover:bg-emerald-50 text-slate-950 text-xs font-semibold h-8 px-3 rounded-lg whitespace-nowrap"
+              >
+                <BarChart3 className="h-3.5 w-3.5 mr-1.5 text-emerald-800 shrink-0" />
+                Stats
+              </Button>
+
+              <Button
+                type="button"
+                onClick={openAddModal}
+                className="bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold h-8 px-3 rounded-lg whitespace-nowrap"
+              >
+                <Plus className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+                Ajouter une année
+              </Button>
+            </div>
+          </div>
+
+          {/* Onglet 1 : Chasseurs et Permis (Tableaux 12 et 13) */}
+          <TabsContent value="hunters-permits" className="scodi-table-tab-panel">
+            <Card className="scodi-table-card bg-white border border-slate-300 shadow-none rounded-xl">
+              <CardHeader className="shrink-0 py-3 px-4 border-b border-slate-200 flex flex-row items-center justify-between gap-2">
+                <CardTitle className="text-sm font-bold text-slate-950">
+                  {isSingleFolderView
+                    ? `Chasseurs enregistrés et permis délivrés - Campagne ${activeFolderRow?.campaignLabel}`
+                    : "Historique des chasseurs enregistrés et des permis délivrés"}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="p-0 flex-1 min-h-0 flex flex-col">
+                {isLoading ? (
+                  <div className="py-10 text-center text-sm text-slate-700">Chargement...</div>
+                ) : huntersPermitsRows.length === 0 ? (
+                  <EmptyArchiveState
+                    campaignLabel={isSingleFolderView ? activeFolderRow?.campaignLabel : undefined}
+                    onEditFolder={isSingleFolderView && activeFolderRow ? () => openEditModal(activeFolderRow) : undefined}
+                    onImport={() => fileInputRef.current?.click()}
+                  />
+                ) : (
+                  <div className="scodi-table-scroll">
+                    <table className="w-full text-xs text-slate-950 border-collapse">
+                      <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-300">
+                        <tr className="text-[11px] font-bold uppercase tracking-wide text-slate-800">
+                          <th className="py-2.5 px-3 text-left">Campagne</th>
+                          <th className="py-2.5 px-3 text-right">Ch. Touristes</th>
+                          <th className="py-2.5 px-3 text-right">Ch. Rés./Cout.</th>
+                          <th className="py-2.5 px-3 text-right">Total Chasseurs</th>
+                          <th className="py-2.5 px-3 text-right border-l border-slate-300">Permis Touristes</th>
+                          <th className="py-2.5 px-3 text-right">Permis Résidents</th>
+                          <th className="py-2.5 px-3 text-right">Permis Coutumiers</th>
+                          <th className="py-2.5 px-3 text-right">Total Permis</th>
+                          <th className="py-2.5 px-3 text-center w-20">Actions</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-200">
+                        {huntersPermitsRows.map((r) => (
+                          <tr key={r.year} className="hover:bg-slate-50">
+                            <td className="py-2 px-3 font-bold text-slate-950 whitespace-nowrap">
+                              {r.campaignLabel}
+                            </td>
+                            <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.huntersTouristes)}</td>
+                            <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.huntersResidentsCoutumiers)}</td>
+                            <td className="py-2 px-3 text-right tabular-nums font-bold">{fmtInt(r.huntersTotal)}</td>
+                            <td className="py-2 px-3 text-right tabular-nums border-l border-slate-200">{fmtInt(r.permitsTouristes)}</td>
+                            <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.permitsResidents)}</td>
+                            <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.permitsCoutumiers)}</td>
+                            <td className="py-2 px-3 text-right tabular-nums font-bold">{fmtInt(r.permitsTotal)}</td>
+                            <td className="py-2 px-3 text-center">
+                              <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      {!isSingleFolderView && (
+                        <tfoot className="sticky bottom-0 z-10 border-t-2 border-slate-300 font-bold text-slate-950">
+                          <tr className="bg-emerald-50">
+                            <td className="py-2.5 px-3">MOYENNE ANNUELLE</td>
+                            <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(huntersPermitsRows, (r) => r.huntersTouristes))}</td>
+                            <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(huntersPermitsRows, (r) => r.huntersResidentsCoutumiers))}</td>
+                            <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(huntersPermitsRows, (r) => r.huntersTotal))}</td>
+                            <td className="py-2.5 px-3 text-right tabular-nums border-l border-slate-300">{fmtInt(avgOf(huntersPermitsRows, (r) => r.permitsTouristes))}</td>
+                            <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(huntersPermitsRows, (r) => r.permitsResidents))}</td>
+                            <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(huntersPermitsRows, (r) => r.permitsCoutumiers))}</td>
+                            <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(huntersPermitsRows, (r) => r.permitsTotal))}</td>
+                            <td className="py-2.5 px-3" />
+                          </tr>
+                        </tfoot>
+                      )}
+                    </table>
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+          </TabsContent>
 
         {/* Onglet 2 : Prélèvements par grande famille (Tableau 14) */}
-        <TabsContent value="prelevements">
-          <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden">
-            <CardHeader className="py-3.5 px-4 border-b border-slate-200">
+        <TabsContent value="prelevements" className="scodi-table-tab-panel">
+          <Card className="scodi-table-card bg-white border border-slate-300 shadow-none rounded-xl">
+            <CardHeader className="shrink-0 py-3 px-4 border-b border-slate-200">
               <CardTitle className="text-sm font-bold text-slate-950">
-                Prélèvements de gibier enregistrés par grande famille cynégétique
+                {isSingleFolderView
+                  ? `Prélèvements par grande famille cynégétique - Campagne ${activeFolderRow?.campaignLabel}`
+                  : "Prélèvements de gibier enregistrés par grande famille cynégétique"}
               </CardTitle>
             </CardHeader>
-            <CardContent className="p-0">
+            <CardContent className="p-0 flex-1 min-h-0 flex flex-col">
               {isLoading ? (
                 <div className="py-10 text-center text-sm text-slate-700">Chargement...</div>
               ) : prelevRows.length === 0 ? (
-                <EmptyArchiveState onSeed={() => setSeedConfirmOpen(true)} onImport={() => fileInputRef.current?.click()} />
+                <EmptyArchiveState
+                  campaignLabel={isSingleFolderView ? activeFolderRow?.campaignLabel : undefined}
+                  onEditFolder={isSingleFolderView && activeFolderRow ? () => openEditModal(activeFolderRow) : undefined}
+                  onImport={() => fileInputRef.current?.click()}
+                />
               ) : (
-                <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
+                <div className="scodi-table-scroll">
                   <table className="w-full text-xs text-slate-950 border-collapse">
                     <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-300">
                       <tr className="text-[11px] font-bold uppercase tracking-wide text-slate-800">
@@ -1132,30 +1666,32 @@ export default function ArchivesPage() {
                         </tr>
                       ))}
                     </tbody>
-                    <tfoot className="sticky bottom-0 z-10 border-t-2 border-slate-300 font-bold text-slate-950">
-                      <tr className="bg-emerald-50">
-                        <td className="py-2.5 px-3">MOYENNE ANNUELLE</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevCanards))}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevColumbides))}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevFrancolins))}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevGangas))}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevPhacocheres))}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevPintades))}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevTotal))}</td>
-                        <td className="py-2.5 px-3" />
-                      </tr>
-                      <tr className="bg-emerald-100/70">
-                        <td className="py-2 px-3">TOTAL CUMULÉ</td>
-                        <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevCanards))}</td>
-                        <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevColumbides))}</td>
-                        <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevFrancolins))}</td>
-                        <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevGangas))}</td>
-                        <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevPhacocheres))}</td>
-                        <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevPintades))}</td>
-                        <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevTotal))}</td>
-                        <td className="py-2 px-3" />
-                      </tr>
-                    </tfoot>
+                    {!isSingleFolderView && (
+                      <tfoot className="sticky bottom-0 z-10 border-t-2 border-slate-300 font-bold text-slate-950">
+                        <tr className="bg-emerald-50">
+                          <td className="py-2.5 px-3">MOYENNE ANNUELLE</td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevCanards))}</td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevColumbides))}</td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevFrancolins))}</td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevGangas))}</td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevPhacocheres))}</td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevPintades))}</td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevTotal))}</td>
+                          <td className="py-2.5 px-3" />
+                        </tr>
+                        <tr className="bg-emerald-100/70">
+                          <td className="py-2 px-3">TOTAL CUMULÉ</td>
+                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevCanards))}</td>
+                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevColumbides))}</td>
+                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevFrancolins))}</td>
+                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevGangas))}</td>
+                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevPhacocheres))}</td>
+                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevPintades))}</td>
+                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevTotal))}</td>
+                          <td className="py-2 px-3" />
+                        </tr>
+                      </tfoot>
+                    )}
                   </table>
                 </div>
               )}
@@ -1164,20 +1700,26 @@ export default function ArchivesPage() {
         </TabsContent>
 
         {/* Onglet 3 : Plan de tir ZIC de la Falémé (Tableau 15) */}
-        <TabsContent value="faleme">
-          <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden">
-            <CardHeader className="py-3.5 px-4 border-b border-slate-200">
+        <TabsContent value="faleme" className="scodi-table-tab-panel">
+          <Card className="scodi-table-card bg-white border border-slate-300 shadow-none rounded-xl">
+            <CardHeader className="shrink-0 py-3 px-4 border-b border-slate-200">
               <CardTitle className="text-sm font-bold text-slate-950">
-                Exécution du plan de tir de la ZIC de la Falémé
+                {isSingleFolderView
+                  ? `Plan de tir de la ZIC de la Falémé - Campagne ${activeFolderRow?.campaignLabel}`
+                  : "Exécution du plan de tir de la ZIC de la Falémé"}
               </CardTitle>
             </CardHeader>
-            <CardContent className="p-0">
+            <CardContent className="p-0 flex-1 min-h-0 flex flex-col">
               {isLoading ? (
                 <div className="py-10 text-center text-sm text-slate-700">Chargement...</div>
               ) : falemeRows.length === 0 ? (
-                <EmptyArchiveState onSeed={() => setSeedConfirmOpen(true)} onImport={() => fileInputRef.current?.click()} />
+                <EmptyArchiveState
+                  campaignLabel={isSingleFolderView ? activeFolderRow?.campaignLabel : undefined}
+                  onEditFolder={isSingleFolderView && activeFolderRow ? () => openEditModal(activeFolderRow) : undefined}
+                  onImport={() => fileInputRef.current?.click()}
+                />
               ) : (
-                <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
+                <div className="scodi-table-scroll">
                   <table className="w-full text-xs text-slate-950 border-collapse">
                     <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-300">
                       <tr className="text-[11px] font-bold uppercase tracking-wide text-slate-800">
@@ -1201,15 +1743,17 @@ export default function ArchivesPage() {
                         </tr>
                       ))}
                     </tbody>
-                    <tfoot className="sticky bottom-0 z-10 border-t-2 border-slate-300 font-bold text-slate-950">
-                      <tr className="bg-emerald-50">
-                        <td className="py-2.5 px-4">MOYENNE ANNUELLE</td>
-                        <td className="py-2.5 px-4 text-right tabular-nums">{fmtInt(avgOf(falemeRows, (r) => r.falemeQuota))}</td>
-                        <td className="py-2.5 px-4 text-right tabular-nums">{fmtInt(avgOf(falemeRows, (r) => r.falemeExecute))}</td>
-                        <td className="py-2.5 px-4 text-right tabular-nums">{fmtPct(summary?.falemeTauxMean ?? null)}</td>
-                        <td className="py-2.5 px-4" />
-                      </tr>
-                    </tfoot>
+                    {!isSingleFolderView && (
+                      <tfoot className="sticky bottom-0 z-10 border-t-2 border-slate-300 font-bold text-slate-950">
+                        <tr className="bg-emerald-50">
+                          <td className="py-2.5 px-4">MOYENNE ANNUELLE</td>
+                          <td className="py-2.5 px-4 text-right tabular-nums">{fmtInt(avgOf(falemeRows, (r) => r.falemeQuota))}</td>
+                          <td className="py-2.5 px-4 text-right tabular-nums">{fmtInt(avgOf(falemeRows, (r) => r.falemeExecute))}</td>
+                          <td className="py-2.5 px-4 text-right tabular-nums">{fmtPct(summary?.falemeTauxMean ?? null)}</td>
+                          <td className="py-2.5 px-4" />
+                        </tr>
+                      </tfoot>
+                    )}
                   </table>
                 </div>
               )}
@@ -1218,15 +1762,17 @@ export default function ArchivesPage() {
         </TabsContent>
 
         {/* Onglet 4 : Recettes encaissées (Tableaux 8, 11 et 16 DEFCCS + lignes dynamiques) */}
-        <TabsContent value="recettes" className="space-y-4">
+        <TabsContent value="recettes" className="scodi-table-tab-scroll space-y-4">
           <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden">
             <CardHeader className="py-3 px-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <CardTitle className="text-sm font-bold text-slate-950">
-                Recettes annuelles encaissées de la chasse (FCFA)
+                {isSingleFolderView
+                  ? `Recettes encaissées (FCFA) - Campagne ${activeFolderRow?.campaignLabel}`
+                  : "Recettes annuelles encaissées de la chasse (FCFA)"}
               </CardTitle>
               <Button
                 type="button"
-                onClick={() => openAddRevenueLineModal()}
+                onClick={() => openAddRevenueLineModal(activeFolderRow?.year)}
                 className="bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold h-8 px-3 self-start sm:self-auto"
               >
                 <Plus className="h-3.5 w-3.5 mr-1.5" />
@@ -1237,7 +1783,11 @@ export default function ArchivesPage() {
               {isLoading ? (
                 <div className="py-10 text-center text-sm text-slate-700">Chargement...</div>
               ) : recettesRows.length === 0 ? (
-                <EmptyArchiveState onSeed={() => setSeedConfirmOpen(true)} onImport={() => fileInputRef.current?.click()} />
+                <EmptyArchiveState
+                  campaignLabel={isSingleFolderView ? activeFolderRow?.campaignLabel : undefined}
+                  onEditFolder={isSingleFolderView && activeFolderRow ? () => openEditModal(activeFolderRow) : undefined}
+                  onImport={() => fileInputRef.current?.click()}
+                />
               ) : (
                 <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
                   <table className="w-full text-xs text-slate-950 border-collapse">
@@ -1317,7 +1867,7 @@ export default function ArchivesPage() {
                         </tr>
                       ))}
                     </tbody>
-                    {summary && summary.recettes.count > 0 && (
+                    {!isSingleFolderView && summary && summary.recettes.count > 0 && (
                       <tfoot className="sticky bottom-0 z-10 border-t-2 border-slate-300 font-bold text-slate-950">
                         <tr className="bg-emerald-50">
                           <td className="py-2.5 px-2.5 whitespace-nowrap">MOYENNE</td>
@@ -1481,12 +2031,14 @@ export default function ArchivesPage() {
         </TabsContent>
 
         {/* Onglet 5 : Pression régionale archivée (Tableau 3 Régions x Espèces) */}
-        <TabsContent value="pression-regionale">
-          <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden">
-            <CardHeader className="py-3.5 px-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <TabsContent value="pression-regionale" className="scodi-table-tab-panel">
+          <Card className="scodi-table-card bg-white border border-slate-300 shadow-none rounded-xl">
+            <CardHeader className="shrink-0 py-3 px-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div>
                 <CardTitle className="text-sm font-bold text-slate-950">
-                  Archives Régions × Espèces (Tableau 3 DEFCCS)
+                  {isSingleFolderView
+                    ? `Suivi régional (Tableau 3 DEFCCS) - Campagne ${activeFolderRow?.campaignLabel}`
+                    : "Archives Régions × Espèces (Tableau 3 DEFCCS)"}
                 </CardTitle>
                 <p className="text-xs text-slate-700 mt-0.5">
                   Alimente le croisement dynamique Suivi cynégétique dans Statistiques Nationales -&gt; Vue d'ensemble
@@ -1521,56 +2073,66 @@ export default function ArchivesPage() {
                 </Button>
               </div>
             </CardHeader>
-            <CardContent className="p-0">
+            <CardContent className="p-0 flex-1 min-h-0 flex flex-col">
               {pressureLoading ? (
                 <div className="py-10 text-center text-sm text-slate-700">Chargement...</div>
               ) : !(pressureArchiveData?.archivedYears?.length) ? (
                 <EmptyArchiveState
-                  onSeed={() => setSeedConfirmOpen(true)}
+                  campaignLabel={isSingleFolderView ? activeFolderRow?.campaignLabel : undefined}
                   onImport={() => pressureFileRef.current?.click()}
                 />
               ) : (() => {
                 const years = [...pressureArchiveData.archivedYears].sort((a, b) => a.year - b.year);
+                const effectivePressureYear =
+                  isSingleFolderView && activeFolderRow
+                    ? String(activeFolderRow.year)
+                    : pressureSelectedYear;
                 const filtered =
-                  pressureSelectedYear === "all"
+                  effectivePressureYear === "all"
                     ? pressureArchiveData.archivedRows
-                    : pressureArchiveData.archivedRows.filter((r) => String(r.year) === pressureSelectedYear);
+                    : pressureArchiveData.archivedRows.filter((r) => String(r.year) === effectivePressureYear);
                 const totalQty = filtered.reduce((s, r) => s + r.quantity, 0);
                 return (
                   <>
-                    <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
-                      <div className="inline-flex flex-wrap items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => setPressureSelectedYear("all")}
-                          className={`px-2.5 py-1 rounded-md text-xs font-semibold border ${
-                            pressureSelectedYear === "all"
-                              ? "bg-emerald-100 text-emerald-950 border-emerald-300"
-                              : "bg-white text-slate-800 border-slate-300"
-                          }`}
-                        >
-                          Toutes ({years.length} camp.)
-                        </button>
-                        {years.map((y) => (
+                    <div className="shrink-0 px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+                      {!isSingleFolderView ? (
+                        <div className="inline-flex flex-wrap items-center gap-1">
                           <button
-                            key={y.year}
                             type="button"
-                            onClick={() => setPressureSelectedYear(String(y.year))}
+                            onClick={() => setPressureSelectedYear("all")}
                             className={`px-2.5 py-1 rounded-md text-xs font-semibold border ${
-                              pressureSelectedYear === String(y.year)
+                              pressureSelectedYear === "all"
                                 ? "bg-emerald-100 text-emerald-950 border-emerald-300"
                                 : "bg-white text-slate-800 border-slate-300"
                             }`}
                           >
-                            {y.campaignLabel} ({y.total.toLocaleString("fr-FR")})
+                            Toutes ({years.length} camp.)
                           </button>
-                        ))}
-                      </div>
-                      {pressureSelectedYear !== "all" && (
+                          {years.map((y) => (
+                            <button
+                              key={y.year}
+                              type="button"
+                              onClick={() => setPressureSelectedYear(String(y.year))}
+                              className={`px-2.5 py-1 rounded-md text-xs font-semibold border ${
+                                pressureSelectedYear === String(y.year)
+                                  ? "bg-emerald-100 text-emerald-950 border-emerald-300"
+                                  : "bg-white text-slate-800 border-slate-300"
+                              }`}
+                            >
+                              {y.campaignLabel} ({y.total.toLocaleString("fr-FR")})
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-xs font-semibold text-slate-700">
+                          Campagne {activeFolderRow?.campaignLabel} ({filtered.length} lignes régionales)
+                        </span>
+                      )}
+                      {effectivePressureYear !== "all" && filtered.length > 0 && (
                         <Button
                           type="button"
                           variant="outline"
-                          onClick={() => setDeletePressureYear(Number(pressureSelectedYear))}
+                          onClick={() => setDeletePressureYear(Number(effectivePressureYear))}
                           className="h-7 px-2.5 text-xs text-rose-800 border-rose-300 hover:bg-rose-50"
                         >
                           <Trash2 className="h-3.5 w-3.5 mr-1" />
@@ -1578,48 +2140,54 @@ export default function ArchivesPage() {
                         </Button>
                       )}
                     </div>
-                    <div className="overflow-x-auto max-h-[460px] overflow-y-auto">
-                      <table className="w-full text-xs text-slate-950 border-collapse">
-                        <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-300">
-                          <tr className="text-[11px] font-bold uppercase tracking-wide text-slate-800">
-                            <th className="py-2.5 px-3 text-left">Campagne</th>
-                            <th className="py-2.5 px-3 text-left">Région</th>
-                            <th className="py-2.5 px-3 text-left">Espèce</th>
-                            <th className="py-2.5 px-3 text-left">Catégorie</th>
-                            <th className="py-2.5 px-3 text-right">Pièces abattues</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-200">
-                          {filtered.map((r, i) => (
-                            <tr key={`${r.year}-${r.region}-${r.speciesName}-${i}`} className="hover:bg-slate-50">
-                              <td className="py-2 px-3 font-semibold">{r.campaignLabel}</td>
-                              <td className="py-2 px-3 font-bold">{r.region}</td>
-                              <td className="py-2 px-3">{r.speciesName}</td>
-                              <td className="py-2 px-3 text-slate-800">
-                                {r.category === "gibier_eau"
-                                  ? "Gibier d'eau"
-                                  : r.category === "grande_chasse"
-                                  ? "Grande chasse"
-                                  : "Petite chasse"}
+                    {filtered.length === 0 ? (
+                      <div className="py-10 px-4 text-center text-xs text-slate-600">
+                        Aucune donnée régionale (Tableau 3) enregistrée pour cette campagne. Utilisez « Importer Tab. 3 (CSV/Excel) » pour l&apos;alimenter.
+                      </div>
+                    ) : (
+                      <div className="scodi-table-scroll">
+                        <table className="w-full text-xs text-slate-950 border-collapse">
+                          <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-300">
+                            <tr className="text-[11px] font-bold uppercase tracking-wide text-slate-800">
+                              <th className="py-2.5 px-3 text-left">Campagne</th>
+                              <th className="py-2.5 px-3 text-left">Région</th>
+                              <th className="py-2.5 px-3 text-left">Espèce</th>
+                              <th className="py-2.5 px-3 text-left">Catégorie</th>
+                              <th className="py-2.5 px-3 text-right">Pièces abattues</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-200">
+                            {filtered.map((r, i) => (
+                              <tr key={`${r.year}-${r.region}-${r.speciesName}-${i}`} className="hover:bg-slate-50">
+                                <td className="py-2 px-3 font-semibold">{r.campaignLabel}</td>
+                                <td className="py-2 px-3 font-bold">{r.region}</td>
+                                <td className="py-2 px-3">{r.speciesName}</td>
+                                <td className="py-2 px-3 text-slate-800">
+                                  {r.category === "gibier_eau"
+                                    ? "Gibier d'eau"
+                                    : r.category === "grande_chasse"
+                                    ? "Grande chasse"
+                                    : "Petite chasse"}
+                                </td>
+                                <td className="py-2 px-3 text-right tabular-nums font-bold">
+                                  {r.quantity.toLocaleString("fr-FR")}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                          <tfoot className="sticky bottom-0 z-10 border-t-2 border-slate-300 font-bold text-slate-950">
+                            <tr className="bg-emerald-50">
+                              <td colSpan={4} className="py-2.5 px-3">
+                                TOTAL ({filtered.length} lignes)
                               </td>
-                              <td className="py-2 px-3 text-right tabular-nums font-bold">
-                                {r.quantity.toLocaleString("fr-FR")}
+                              <td className="py-2.5 px-3 text-right tabular-nums">
+                                {totalQty.toLocaleString("fr-FR")}
                               </td>
                             </tr>
-                          ))}
-                        </tbody>
-                        <tfoot className="sticky bottom-0 z-10 border-t-2 border-slate-300 font-bold text-slate-950">
-                          <tr className="bg-emerald-50">
-                            <td colSpan={4} className="py-2.5 px-3">
-                              TOTAL ({filtered.length} lignes)
-                            </td>
-                            <td className="py-2.5 px-3 text-right tabular-nums">
-                              {totalQty.toLocaleString("fr-FR")}
-                            </td>
-                          </tr>
-                        </tfoot>
-                      </table>
-                    </div>
+                          </tfoot>
+                        </table>
+                      </div>
+                    )}
                   </>
                 );
               })()}
@@ -1627,6 +2195,7 @@ export default function ArchivesPage() {
           </Card>
         </TabsContent>
       </Tabs>
+      )}
 
       {/* Modale aperçu import Pression régionale */}
       <Dialog open={pressurePreviewOpen} onOpenChange={setPressurePreviewOpen}>
@@ -2426,32 +2995,62 @@ function RowActions({ onEdit, onDelete }: { onEdit: () => void; onDelete: () => 
   );
 }
 
-function EmptyArchiveState({ onSeed, onImport }: { onSeed: () => void; onImport: () => void }) {
+function EmptyArchiveState({
+  onImport,
+  onEditFolder,
+  onCreate,
+  campaignLabel,
+}: {
+  onImport: () => void;
+  onEditFolder?: () => void;
+  onCreate?: () => void;
+  campaignLabel?: string;
+}) {
   return (
     <div className="py-12 px-4 flex flex-col items-center justify-center text-center gap-3">
-      <Archive className="h-8 w-8 text-slate-400" />
+      <div className="h-11 w-11 rounded-xl bg-amber-50 border border-amber-200/80 flex items-center justify-center">
+        <Folder className="h-6 w-6 text-amber-500 fill-amber-200/80" />
+      </div>
       <div className="space-y-1 max-w-md">
-        <p className="text-sm font-bold text-slate-950">Aucune archive pluriannuelle enregistrée</p>
+        <p className="text-sm font-bold text-slate-950">
+          {campaignLabel
+            ? `Aucune donnée enregistrée pour la campagne ${campaignLabel}`
+            : "Aucune archive enregistrée"}
+        </p>
         <p className="text-xs text-slate-700">
-          Importez un fichier CSV ou Excel (.xlsx), ou chargez directement les données officielles DEFCCS 2014-2026 pour alimenter les courbes de la Vue d'ensemble.
+          {campaignLabel
+            ? "Importez un fichier CSV ou Excel (.xlsx), ou complétez directement les chiffres de ce dossier."
+            : "Importez un fichier CSV ou Excel (.xlsx), ou créez un nouveau dossier de campagne."}
         </p>
       </div>
       <div className="flex flex-wrap items-center justify-center gap-2">
-        <Button
-          type="button"
-          onClick={onSeed}
-          className="bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-semibold h-9"
-        >
-          <Database className="h-3.5 w-3.5 mr-1.5" />
-          Charger les données DEFCCS (2014-2026)
-        </Button>
+        {onEditFolder && (
+          <Button
+            type="button"
+            onClick={onEditFolder}
+            className="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold h-9 whitespace-nowrap"
+          >
+            <Pencil className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+            Compléter cette campagne
+          </Button>
+        )}
+        {!onEditFolder && onCreate && (
+          <Button
+            type="button"
+            onClick={onCreate}
+            className="bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold h-9 whitespace-nowrap"
+          >
+            <Plus className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+            Nouveau dossier
+          </Button>
+        )}
         <Button
           type="button"
           variant="outline"
           onClick={onImport}
-          className="border-slate-300 text-slate-900 text-xs font-semibold h-9"
+          className="border-slate-300 text-slate-900 text-xs font-semibold h-9 whitespace-nowrap"
         >
-          <Upload className="h-3.5 w-3.5 mr-1.5" />
+          <Upload className="h-3.5 w-3.5 mr-1.5 shrink-0" />
           Importer CSV / Excel
         </Button>
       </div>

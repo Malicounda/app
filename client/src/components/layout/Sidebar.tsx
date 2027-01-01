@@ -35,7 +35,7 @@ import { useNavMenuPolicy } from '@/hooks/useNavMenuPolicy';
 import { cn } from '@/lib/utils';
 import { getUserSubType, isUserSuperAdmin } from '@/utils/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { FileText, Activity, Server, Database, Archive, SlidersHorizontal, Globe, Lock, MonitorSmartphone, Sparkles, Rocket, ShieldCheck } from 'lucide-react';
+import { FileText, Activity, Server, Database, Folder, FolderOpen, SlidersHorizontal, Globe, Lock, MonitorSmartphone, Sparkles, Rocket, ShieldCheck } from 'lucide-react';
 import { useAppearanceStore } from '@/stores/useAppearanceStore';
 import { resolvePageIconForPath, usePageIcons } from '@/lib/domainIcons';
 import { Children, cloneElement, isValidElement, type ComponentProps, type ReactElement, useCallback, useEffect, useState } from 'react';
@@ -591,7 +591,11 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
               className={location === '/archives' ? activeLinkStyle : linkStyle}
             >
               <span className={iconWrapCls}>
-                <Archive className={cn('text-emerald-700', iconSize)} />
+                {location === '/archives' ? (
+                  <FolderOpen className={cn('text-emerald-700', iconSize)} />
+                ) : (
+                  <Folder className={cn('text-emerald-700', iconSize)} />
+                )}
               </span>
               <span className={labelCls}>Archives</span>
             </Link>

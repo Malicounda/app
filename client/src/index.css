@@ -719,6 +719,16 @@ button, a, [role="button"], input, select, textarea {
   40% { transform: scale(1.1); opacity: 1; }
 }
 
+@keyframes cites-otp-wave {
+  0%, 100% { transform: scaleY(0.35); opacity: 0.55; }
+  50% { transform: scaleY(1); opacity: 1; }
+}
+
+@keyframes cites-otp-morph {
+  0%, 100% { transform: scale(0.72) rotate(0deg); opacity: 0.55; border-radius: 6px; }
+  50% { transform: scale(1.06) rotate(45deg); opacity: 1; border-radius: 999px; }
+}
+
 .animate-cites-shake {
   animation: cites-otp-shake 0.38s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
