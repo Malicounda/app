@@ -849,6 +849,7 @@ interface RawAiClassification {
   isFraudOrScreen?: boolean;
   invalidCategory?: string | null;
   invalidLabelFr?: string | null;
+  invalidConfidencePct?: number | null;
   primarySpeciesFr: string;
   primaryScientificName: string;
   confidencePct: number;
@@ -877,7 +878,7 @@ function buildVisionPrompt(catalog: CatalogSpeciesEntry[], declaredSpeciesName: 
     'Catalogue officiel des espèces chassables enregistrées dans SCODI :',
     catalogList || '(catalogue non renseigné)',
     'Règles strictes :',
-    '1. Contrôle anti-objet et anti-humain : si la photo montre un humain / selfie sans gibier, un objet (téléphone, chaise, voiture, mur, vêtement, nourriture), un document ou un paysage vide/flou sans animal -> mets impérativement has_animal = false, is_fraud_or_screen = true si objet/humain/document, invalid_category ("human" | "object" | "screen_or_document" | "empty_scene") et invalid_label_fr explicite + top3 = [].',
+    '1. Contrôle anti-objet, anti-flore, anti-animal domestique et anti-humain : si la photo montre un humain / selfie sans gibier, un animal domestique ou d élevage (chien, chat, mouton, chèvre, vache, cheval, âne, chameau, poule domestique, coq, porc d élevage), un arbre / plante / végétation sans animal, un objet (téléphone, chaise, voiture, mur, vêtement, nourriture), un document ou un paysage vide/flou sans faune sauvage -> mets impérativement has_animal = false, is_fraud_or_screen = true si objet/humain/document, invalid_category ("domestic_animal" | "flora_vegetation" | "human" | "object" | "screen_or_document" | "empty_scene") et invalid_label_fr explicite + invalid_confidence_pct (60-99) + top3 = [].',
     "2. Contrôle anti-interposition (très important) : inspecte attentivement les bords, reflets, grille de pixels RGB, effet moiré, barre de statut téléphone (heure/batterie), interface Galerie/WhatsApp/Google Images, bordures d écran, bords blancs de papier, plis ou grain d encre. Si la photo est manifestement prise d un écran ou d une photo imprimée sur papier -> mets has_animal = false, is_fraud_or_screen = true, invalid_category = \"recapture_screen\" (ou \"recapture_print\"), invalid_label_fr = \"Photo d'écran détectée (interposition)\" (ou \"Photo imprimée / papier détectée (interposition)\"), recapture_suspect = true, recapture_type = \"recapture_screen\" ou \"recapture_print\", recapture_score_pct (75-99) et top3 = []. Si tu observes seulement un doute modéré d écran ou de papier sans certitude absolue -> identifie l espèce mais mets recapture_suspect = true, recapture_type, recapture_score_pct (50-74) et recapture_reason_fr.",
     '3. Si un animal sauvage authentique est visible et correspond au catalogue ci-dessus, utilise son nom français exact et son nom scientifique latin exact.',
     '4. Si l espèce animale réelle n est PAS dans le catalogue (ex. espèce protégée ou autre faune), identifie quand même la vraie espèce biologique (nom français officiel et nom scientifique latin exact).',
@@ -907,6 +908,10 @@ function normalizeRawJsonResult(
   const isFraudOrScreen = Boolean(parsed?.is_fraud_or_screen);
   const invalidCategory = parsed?.invalid_category ? String(parsed.invalid_category).trim() : null;
   const invalidLabelFr = parsed?.invalid_label_fr ? String(parsed.invalid_label_fr).trim() : null;
+  const rawInvalidConf = Number(parsed?.invalid_confidence_pct ?? parsed?.invalidConfidencePct ?? parsed?.recapture_score_pct ?? 0);
+  const invalidConfidencePct = Number.isFinite(rawInvalidConf) && rawInvalidConf > 0
+    ? Math.max(0, Math.min(100, Math.round(rawInvalidConf)))
+    : null;
   const rawTop3 = Array.isArray(parsed?.top3) ? parsed.top3 : [];
   const top3 = rawTop3
     .slice(0, 3)
@@ -957,6 +962,7 @@ function normalizeRawJsonResult(
     isFraudOrScreen,
     invalidCategory,
     invalidLabelFr,
+    invalidConfidencePct,
     primarySpeciesFr: hasAnimal ? primarySpeciesFr : '',
     primaryScientificName: hasAnimal ? primaryScientificName : '',
     confidencePct: hasAnimal ? confidencePct : 0,
@@ -1400,6 +1406,7 @@ function finalizeClassification(
   matchStatus: AiMatchStatus;
   invalidCategory: string | null;
   invalidLabelFr: string | null;
+  invalidConfidencePct: number | null;
   recaptureSuspect: boolean;
   recaptureType: string | null;
   recaptureScorePct: number;
@@ -1472,6 +1479,7 @@ function finalizeClassification(
     matchStatus,
     invalidCategory: raw.invalidCategory || null,
     invalidLabelFr: raw.invalidLabelFr || null,
+    invalidConfidencePct: raw.invalidConfidencePct ?? null,
     recaptureSuspect: Boolean(raw.recaptureSuspect),
     recaptureType: raw.recaptureType || null,
     recaptureScorePct: Number(raw.recaptureScorePct || 0),

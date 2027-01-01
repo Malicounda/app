@@ -192,11 +192,11 @@ const EspecesFauniques: React.FC = () => {
         if (resp.ok && body?.ok && body.suggestion) {
           setAiSuggestion(body.suggestion);
         } else {
-          setAiSuggestError(body?.error || resp.error || "Aucune proposition IA disponible pour cette photo.");
+          setAiSuggestError(body?.error || resp.error || "Aucune proposition de l'Assistant disponible pour cette photo.");
         }
       } catch (err: any) {
         if (aiSuggestSeqRef.current !== seq) return;
-        setAiSuggestError(err?.message || "Le service d'identification IA est momentanément indisponible.");
+        setAiSuggestError(err?.message || "Le service Assistant est momentanément indisponible.");
       } finally {
         if (aiSuggestSeqRef.current === seq) {
           setAiSuggestLoading(false);
@@ -994,10 +994,10 @@ const EspecesFauniques: React.FC = () => {
                           disabled={aiSuggestLoading}
                           title={
                             aiSuggestLoading
-                              ? 'Analyse IA de la photo en cours...'
+                              ? "Analyse de l'Assistant en cours..."
                               : aiSuggestion
-                                ? 'Voir la proposition IA (nom et nom scientifique)'
-                                : aiSuggestError || 'Information IA'
+                                ? "Voir la proposition de l'Assistant (nom et nom scientifique)"
+                                : aiSuggestError || "Information de l'Assistant"
                           }
                           className={`relative inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
                             aiSuggestLoading
@@ -1214,10 +1214,10 @@ const EspecesFauniques: React.FC = () => {
                             disabled={aiSuggestLoading}
                             title={
                               aiSuggestLoading
-                                ? 'Analyse IA de la photo en cours...'
+                                ? "Analyse de l'Assistant en cours..."
                                 : aiSuggestion
-                                  ? 'Voir la proposition IA (nom et nom scientifique)'
-                                  : aiSuggestError || 'Information IA'
+                                  ? "Voir la proposition de l'Assistant (nom et nom scientifique)"
+                                  : aiSuggestError || "Information de l'Assistant"
                             }
                             className={`relative inline-flex items-center gap-1 h-9 px-2.5 rounded-lg border text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
                               aiSuggestLoading
@@ -1410,7 +1410,7 @@ const EspecesFauniques: React.FC = () => {
                 <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-amber-100 border border-amber-300 text-amber-700 shrink-0">
                   <Lightbulb className="h-4 w-4 fill-amber-400 text-amber-600" />
                 </span>
-                <span>Avis IA sur la photo</span>
+                <span>Avis de l&apos;Assistant sur la photo</span>
               </DialogTitle>
               <DialogDescription className="text-xs">
                 Sélectionnez une proposition pour remplir automatiquement le Nom et le Nom scientifique, ou fermez pour conserver votre saisie.
@@ -1423,16 +1423,13 @@ const EspecesFauniques: React.FC = () => {
               </div>
             ) : !aiSuggestion ? (
               <div className="py-6 text-center text-xs text-slate-500">
-                Aucune analyse IA disponible pour cette photo.
+                Aucune analyse de l&apos;Assistant disponible pour cette photo.
               </div>
             ) : aiSuggestion.matchStatus === 'no_animal' ? (
-              <div className="rounded-lg border border-red-200 bg-red-50 p-3 space-y-1.5">
+              <div className="rounded-lg border border-red-200 bg-red-50 p-3 flex items-center">
                 <Badge className="bg-red-600 text-white text-[11px]">
-                  {aiSuggestion.invalidLabelFr || 'Photo non conforme'}
+                  Photo non conforme
                 </Badge>
-                <p className="text-xs text-red-900">
-                  {aiSuggestion.reasoningFr || "L'IA n'a pas reconnu d'animal sauvage exploitable sur cette image."}
-                </p>
               </div>
             ) : (() => {
               const candidates: SpeciesPhotoAiCandidate[] =
@@ -1453,7 +1450,7 @@ const EspecesFauniques: React.FC = () => {
                 <div className="space-y-3">
                   {candidates.length === 0 ? (
                     <p className="text-xs text-slate-600">
-                      L&apos;IA n&apos;a pas pu identifier d&apos;espèce avec suffisamment de certitude.
+                      L&apos;Assistant n&apos;a pas pu identifier d&apos;espèce avec suffisamment de certitude.
                     </p>
                   ) : (
                     <div className="space-y-2">
@@ -1550,7 +1547,7 @@ const EspecesFauniques: React.FC = () => {
                         }
                         setAiSuggestModalOpen(false);
                         toast({
-                          title: 'Proposition IA appliquée',
+                          title: "Proposition de l'Assistant appliquée",
                           description: `${activeCand.speciesFr}${activeCand.scientificName ? ` (${activeCand.scientificName})` : ''} renseigné. Complétez les autres champs si nécessaire.`,
                         });
                       }}

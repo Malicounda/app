@@ -788,7 +788,7 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
                     )}
                   >
                     <Sparkles className="h-5 w-5 text-amber-400" />
-                    <div className="mt-1 text-[10px] leading-tight text-slate-300 font-medium">IA Espèces</div>
+                    <div className="mt-1 text-[10px] leading-tight text-slate-300 font-medium">Assistant Espèces</div>
                   </Link>
                   <Link
                     href="/superadmin/mises-a-jour"
@@ -823,12 +823,12 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
                   href="/superadmin/ia-especes"
                   onClick={handleLinkClick}
                   className={location === '/superadmin/ia-especes' ? activeLinkStyle : linkStyle}
-                  title="IA Espèces"
+                  title="Assistant Espèces"
                 >
                   <span className={iconWrapCls}>
                     <Sparkles className={cn('text-amber-400', iconSize)} />
                   </span>
-                  <span className={labelCls}>IA Espèces</span>
+                  <span className={labelCls}>Assistant Espèces</span>
                 </Link>
                 <Link
                   href="/superadmin/mises-a-jour"

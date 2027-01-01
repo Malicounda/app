@@ -473,12 +473,12 @@ export default function AiSpeciesPage() {
       await queryClient.invalidateQueries({ queryKey: ['/api/superadmin/ai-species/config'] });
       toast({
         title: 'Configuration enregistrée',
-        description: 'Les paramètres IA de vérification des espèces sont actifs.',
+        description: 'Les paramètres Assistant de vérification des espèces sont actifs.',
       });
     } catch (err: any) {
       toast({
         title: 'Erreur de sauvegarde',
-        description: err?.message || 'Impossible de sauvegarder la configuration IA.',
+        description: err?.message || 'Impossible de sauvegarder la configuration Assistant.',
         variant: 'destructive',
       });
     } finally {
@@ -699,7 +699,7 @@ export default function AiSpeciesPage() {
       });
       setConnResult(res);
       toast({
-        title: res.ok ? 'Connexion IA réussie' : 'Échec de connexion IA',
+        title: res.ok ? 'Connexion Assistant réussie' : 'Échec de connexion Assistant',
         description: `${res.details} (${res.latencyMs} ms)`,
         variant: res.ok ? 'default' : 'destructive',
       });
@@ -817,10 +817,10 @@ export default function AiSpeciesPage() {
       'Permis',
       'Déclaré initialement',
       'Qté initiale',
-      'Statut alerte IA',
-      'Proposition IA',
-      'Nom scientifique IA',
-      'Confiance IA (%)',
+      'Statut alerte Assistant',
+      'Proposition Assistant',
+      'Nom scientifique Assistant',
+      'Confiance Assistant (%)',
       'Correction retenue',
       'Nom scientifique retenu',
       'Corrigé par',
@@ -863,7 +863,7 @@ export default function AiSpeciesPage() {
 
       const title = singleLog
         ? `SYSCoDi - Fiche de correction Avant / Après (#${singleLog.id})`
-        : 'SYSCoDi - Journal IA des alertes et corrections de prélèvements';
+        : 'SYSCoDi - Journal Assistant des alertes et corrections de prélèvements';
       doc.setFontSize(13);
       doc.setTextColor(11, 93, 63);
       doc.text(title, 14, 15);
@@ -907,7 +907,7 @@ export default function AiSpeciesPage() {
 
         autoTable(doc, {
           startY: 104,
-          head: [['Champ', 'Avant (Déclaré)', 'Proposition IA', 'Après (Retenu)']],
+          head: [['Champ', 'Avant (Déclaré)', 'Proposition Assistant', 'Après (Retenu)']],
           body: [
             [
               'Espèce',
@@ -970,7 +970,7 @@ export default function AiSpeciesPage() {
             'Avant',
             'Après',
             'Déclaré',
-            'Alerte / IA',
+            'Alerte / Assistant',
             'Corrigé',
             'Agent',
           ]],
@@ -1055,7 +1055,7 @@ export default function AiSpeciesPage() {
       {/* En-tête épuré directement sur le fond neutre */}
       <div className="shrink-0 flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground min-w-0">
-          Pilotage des moteurs IA, catalogue dynamique des modèles, suivi des alertes régionales et journal des corrections Avant / Après.
+          Pilotage des moteurs Assistant, catalogue dynamique des modèles, suivi des alertes régionales et journal des corrections Avant / Après.
         </p>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -1087,7 +1087,7 @@ export default function AiSpeciesPage() {
                 size="sm"
                 onClick={() => setResetDefaultsOpen(true)}
                 className="whitespace-nowrap shrink-0"
-                title="Restaurer les paramètres IA par défaut"
+                title="Restaurer les paramètres Assistant par défaut"
               >
                 <RotateCcw className="w-3.5 h-3.5 mr-1.5" />
                 Valeurs par défaut
@@ -1167,7 +1167,7 @@ export default function AiSpeciesPage() {
             <div className="bg-card border border-border rounded-lg p-4 space-y-4 min-w-0">
               <div className="flex items-center justify-between gap-3 pb-3 border-b border-border">
                 <div className="min-w-0">
-                  <div className="text-sm font-semibold text-foreground">Activation du module IA</div>
+                  <div className="text-sm font-semibold text-foreground">Activation du module Assistant</div>
                   <p className="text-xs text-muted-foreground">
                     Visible uniquement pour les Agents, Administrateurs et SuperAdmin (jamais côté chasseur).
                   </p>
@@ -1318,7 +1318,7 @@ export default function AiSpeciesPage() {
                 <div className="flex items-center gap-2 min-w-0">
                   <KeyRound className="w-4 h-4 text-emerald-700 shrink-0" />
                   <span className="text-sm font-semibold text-foreground truncate">
-                    Connecteurs IA (clés chiffrées AES-256-GCM)
+                    Connecteurs Assistant (clés chiffrées AES-256-GCM)
                   </span>
                 </div>
                 <Button
@@ -1554,7 +1554,7 @@ export default function AiSpeciesPage() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-sm font-semibold text-foreground">
-                  Modèles IA disponibles ({allCatalogModels.length})
+                  Modèles Assistant disponibles ({allCatalogModels.length})
                 </div>
                 <p className="text-xs text-muted-foreground">
                   Ajoutez un modèle par clé API (Gemini, OpenAI, OpenRouter) ou détectez directement vos modèles locaux Ollama / BioCLIP.
@@ -1727,7 +1727,7 @@ export default function AiSpeciesPage() {
                 <div className="flex flex-col items-center gap-2">
                   <img
                     src={testPhotoPreview}
-                    alt="Aperçu test IA"
+                    alt="Aperçu test Assistant"
                     className="max-h-56 w-auto rounded-lg border border-border object-contain"
                   />
                   <Button
@@ -1742,34 +1742,34 @@ export default function AiSpeciesPage() {
                     ) : (
                       <Sparkles className="w-4 h-4 mr-1.5" />
                     )}
-                    Lancer l&apos;identification IA
+                    Lancer l&apos;identification Assistant
                   </Button>
                 </div>
               )}
             </div>
 
             <div className="bg-card border border-border rounded-lg p-4 space-y-3 min-w-0">
-              <div className="text-sm font-semibold text-foreground">Verdict du moteur IA</div>
+              <div className="text-sm font-semibold text-foreground">Verdict du moteur Assistant</div>
               {!testPhotoResult ? (
                 <p className="text-xs text-muted-foreground">
-                  Sélectionnez une photo puis cliquez sur « Lancer l&apos;identification IA » pour vérifier la reconnaissance en direct.
+                  Sélectionnez une photo puis cliquez sur « Lancer l&apos;identification Assistant » pour vérifier la reconnaissance en direct.
                 </p>
               ) : (
                 <div className="space-y-3">
                   {testPhotoResult.matchStatus === 'no_animal' ? (
-                    <div className="rounded-lg border border-red-300 bg-red-50 px-3 py-2.5 space-y-1">
+                    <div className="rounded-lg border border-red-300 bg-red-50 px-3 py-2.5 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
                         <Badge className="bg-red-600 text-white">Photo non conforme</Badge>
-                        {testPhotoResult.invalidLabelFr && (
-                          <Badge variant="outline" className="border-red-300 text-red-900 bg-white">
-                            {testPhotoResult.invalidLabelFr}
-                          </Badge>
-                        )}
                       </div>
-                      <p className="text-xs text-red-900 font-medium">
-                        {testPhotoResult.reasoningFr ||
-                          'Aucun animal sauvage détecté sur cette photo (objet, humain, écran ou image vide).'}
-                      </p>
+                      {testPhotoResult.invalidLabelFr && (
+                        <p className="text-xs text-slate-700">
+                          Selon le modèle, l&apos;image ressemble à :{' '}
+                          <span className="font-semibold text-foreground">{testPhotoResult.invalidLabelFr}</span>
+                          {typeof testPhotoResult.invalidConfidencePct === 'number' && testPhotoResult.invalidConfidencePct > 0
+                            ? ` (${testPhotoResult.invalidConfidencePct} %)`
+                            : ''}
+                        </p>
+                      )}
                     </div>
                   ) : (
                     <>
@@ -1912,15 +1912,15 @@ export default function AiSpeciesPage() {
               value={alertFilter}
               onChange={(e) => setAlertFilter(e.target.value)}
               className="h-8 rounded-md border border-input bg-background px-2 text-xs"
-              aria-label="Filtrer par alerte IA"
+              aria-label="Filtrer par alerte Assistant"
             >
               <option value="all">Toutes les alertes</option>
-              <option value="alerts_only">Alertes IA uniquement</option>
+              <option value="alerts_only">Alertes Assistant uniquement</option>
               <option value="no_animal">Photo non conforme</option>
               <option value="mismatch">Écart détecté</option>
               <option value="unknown_identified">Inconnue identifiée</option>
               <option value="match">Conforme</option>
-              <option value="none">Sans analyse IA</option>
+              <option value="none">Sans analyse Assistant</option>
             </select>
 
             <select
@@ -1998,7 +1998,7 @@ export default function AiSpeciesPage() {
                     <th className="text-left px-2.5 py-2 font-semibold">Région</th>
                     <th className="text-left px-2.5 py-2 font-semibold">Chasseur / Permis</th>
                     <th className="text-left px-2.5 py-2 font-semibold">Déclaré initialement</th>
-                    <th className="text-left px-2.5 py-2 font-semibold">Proposition IA</th>
+                    <th className="text-left px-2.5 py-2 font-semibold">Proposition Assistant</th>
                     <th className="text-left px-2.5 py-2 font-semibold">Correction retenue</th>
                     <th className="text-left px-2.5 py-2 font-semibold">Corrigé par</th>
                     <th className="text-right px-2.5 py-2 font-semibold">Détails</th>
@@ -2073,7 +2073,7 @@ export default function AiSpeciesPage() {
                               <span className="truncate">{log.correctedSpeciesName || '-'}</span>
                               {log.appliedAiSuggestion && (
                                 <Badge variant="secondary" className="text-[9px] px-1 py-0 shrink-0">
-                                  IA
+                                  Assistant
                                 </Badge>
                               )}
                             </div>
@@ -2217,7 +2217,7 @@ export default function AiSpeciesPage() {
                           <div className="h-full w-full rounded-full bg-red-600" />
                         </div>
                         <div className="text-[10px] font-medium text-red-700">
-                          Image classée non conforme par le contrôle IA avant remplacement
+                          Image classée non conforme par le contrôle Assistant avant remplacement
                         </div>
                       </div>
                     )}
@@ -2280,7 +2280,7 @@ export default function AiSpeciesPage() {
                         <span>{previewLog.correctedSpeciesName || '-'}</span>
                         {previewLog.appliedAiSuggestion && (
                           <Badge variant="secondary" className="text-[10px]">
-                            Assistée IA
+                            Assistée
                           </Badge>
                         )}
                       </div>
@@ -2292,7 +2292,7 @@ export default function AiSpeciesPage() {
                     {/* Barre de progression professionnelle de correspondance IA */}
                     <div className="rounded-lg border border-emerald-200/80 bg-white/90 p-2.5 space-y-1.5">
                       <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="font-medium text-slate-600">Correspondance IA</span>
+                        <span className="font-medium text-slate-600">Correspondance Assistant</span>
                         {previewLog.aiMatchStatus === 'no_animal' ? (
                           <Badge className="bg-red-100 text-red-800 border border-red-200 text-[10px] px-1.5 py-0">
                             Photo non conforme (0 %)
@@ -2352,7 +2352,7 @@ export default function AiSpeciesPage() {
 
               <div className="rounded-lg border border-border bg-card p-3 grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                 <div>
-                  <span className="text-[10.5px] text-muted-foreground block">Verdict IA</span>
+                  <span className="text-[10.5px] text-muted-foreground block">Verdict Assistant</span>
                   <span className="font-medium text-foreground">
                     {previewLog.aiMatchStatus === 'no_animal'
                       ? 'Photo non conforme'
@@ -2411,7 +2411,7 @@ export default function AiSpeciesPage() {
               <span className="truncate">{detailModel?.name}</span>
             </DialogTitle>
             <DialogDescription className="text-xs">
-              Informations techniques et état de connexion de ce modèle IA.
+              Informations techniques et état de connexion de ce modèle Assistant.
             </DialogDescription>
           </DialogHeader>
 
@@ -2503,7 +2503,7 @@ export default function AiSpeciesPage() {
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Bot className="w-4 h-4 text-emerald-700 shrink-0" />
-              <span>Ajouter un modèle IA</span>
+              <span>Ajouter un modèle Assistant</span>
             </DialogTitle>
             <DialogDescription className="text-xs">
               Détectez automatiquement les modèles installés sur Ollama (sans clé) ou ajoutez un fournisseur par clé API chiffrée.
@@ -2707,7 +2707,7 @@ export default function AiSpeciesPage() {
       <Dialog open={analysisOpen} onOpenChange={setAnalysisOpen}>
         <DialogContent className="w-[calc(100%-2rem)] sm:max-w-xl max-h-[85vh] overflow-y-auto rounded-xl">
           <DialogHeader>
-            <DialogTitle>Synthèse IA Espèces et Alertes par région</DialogTitle>
+            <DialogTitle>Synthèse Assistant Espèces et Alertes par région</DialogTitle>
             <DialogDescription>
               Indicateurs temps réel d&apos;identification photo, alertes régionales et journal des corrections.
             </DialogDescription>
@@ -2736,7 +2736,7 @@ export default function AiSpeciesPage() {
               <span className="text-[11px] text-muted-foreground">Corrections journal</span>
               <span className="text-xl font-bold text-blue-600 mt-1">{stats?.totalCorrections ?? 0}</span>
               <span className="text-[10.5px] text-muted-foreground">
-                {stats?.aiAssistedCorrections ?? 0} assistées IA
+                {stats?.aiAssistedCorrections ?? 0} assistées
               </span>
             </div>
           </div>
@@ -2744,7 +2744,7 @@ export default function AiSpeciesPage() {
           <div className="pt-3 border-t border-border space-y-2">
             <div className="text-xs font-semibold text-foreground flex items-center gap-1.5">
               <MapPin className="w-3.5 h-3.5 text-emerald-700" />
-              <span>Régions avec le plus d&apos;alertes IA</span>
+              <span>Régions avec le plus d&apos;alertes Assistant</span>
             </div>
             {stats?.topAlertRegions && stats.topAlertRegions.length > 0 ? (
               <div className="space-y-1.5">

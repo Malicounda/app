@@ -610,19 +610,19 @@ export default function HuntersPrelevementsModal({
       }
       await queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements"] });
       toast({
-        title: analysis?.matchStatus === "no_animal" ? "Photo non conforme détectée" : "Analyse IA terminée",
+        title: analysis?.matchStatus === "no_animal" ? "Photo non conforme" : "Analyse Assistant terminée",
         description:
           analysis?.matchStatus === "no_animal"
-            ? analysis.reasoningFr || "Aucun animal sauvage détecté sur cette photo."
+            ? "Cette photo a été classée non conforme."
             : analysis?.primarySpeciesFr
               ? `${analysis.primarySpeciesFr} (${analysis.confidencePct} %)`
-              : "Vérification IA enregistrée.",
+              : "Vérification Assistant enregistrée.",
         variant: analysis?.matchStatus === "no_animal" ? "destructive" : "default",
       });
     } catch (err: any) {
       toast({
-        title: "Analyse IA impossible",
-        description: err?.message || "Vérifiez la configuration IA dans le SuperAdmin.",
+        title: "Analyse Assistant impossible",
+        description: err?.message || "Vérifiez la configuration Assistant dans le SuperAdmin.",
         variant: "destructive",
       });
     } finally {
@@ -1095,10 +1095,10 @@ export default function HuntersPrelevementsModal({
                         ? "bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100"
                         : "bg-slate-50 text-slate-500 border-slate-200 hover:bg-slate-100"
                   }`}
-                  title="Filtrer les signalements IA (photos non conformes, objets/humains, écarts ou espèces inconnues identifiées)"
+                  title="Filtrer les signalements Assistant (photos non conformes, écarts ou espèces inconnues identifiées)"
                 >
                   <Sparkles className="h-3 w-3 shrink-0" />
-                  <span>{totalAiAlertCount} alerte(s) IA</span>
+                  <span>{totalAiAlertCount} alerte(s) Assistant</span>
                 </button>
                 <Button
                   type="button"
@@ -1106,7 +1106,7 @@ export default function HuntersPrelevementsModal({
                   size="sm"
                   onClick={() => setJournalOpen(true)}
                   className="h-7 px-2.5 text-xs gap-1 whitespace-nowrap shrink-0 border-emerald-300 text-emerald-800 hover:bg-emerald-50"
-                  title="Ouvrir le journal explicite des corrections (déclaré, proposition IA, corrigé)"
+                  title="Ouvrir le journal explicite des corrections (déclaré, proposition Assistant, corrigé)"
                 >
                   <ClipboardList className="h-3.5 w-3.5 shrink-0" />
                   <span>Journal corrections</span>
@@ -1433,18 +1433,16 @@ export default function HuntersPrelevementsModal({
                                                     : "bg-slate-50 text-slate-700 border-slate-200"
                                           }`}
                                           title={
-                                            row.aiAnalysis.reasoningFr ||
-                                            `IA : ${row.aiAnalysis.primarySpeciesFr || "-"} (${row.aiAnalysis.confidencePct} %)`
+                                            row.aiAnalysis.matchStatus === "no_animal"
+                                              ? "Photo non conforme"
+                                              : row.aiAnalysis.reasoningFr ||
+                                                `Assistant : ${row.aiAnalysis.primarySpeciesFr || "-"} (${row.aiAnalysis.confidencePct} %)`
                                           }
                                         >
                                           <Sparkles className="h-2.5 w-2.5 shrink-0" />
                                           <span className="truncate">
                                             {row.aiAnalysis.matchStatus === "no_animal"
-                                              ? row.aiAnalysis.invalidCategory === "recapture_screen"
-                                                ? "Photo d'écran"
-                                                : row.aiAnalysis.invalidCategory === "recapture_print"
-                                                  ? "Photo imprimée"
-                                                  : "Photo non conforme"
+                                              ? "Photo non conforme"
                                               : `${row.aiAnalysis.primarySpeciesFr || "Incertain"} (${row.aiAnalysis.confidencePct} %)`}
                                           </span>
                                         </div>
@@ -1534,7 +1532,7 @@ export default function HuntersPrelevementsModal({
                                         }`}
                                         title={
                                           isAiPending
-                                            ? "En attente temporaire suite au signalement IA (non exposé aux partenaires tant que non validé)"
+                                            ? "En attente temporaire suite au signalement Assistant (non exposé aux partenaires tant que non validé)"
                                             : undefined
                                         }
                                       >
@@ -1663,7 +1661,7 @@ export default function HuntersPrelevementsModal({
                                               ) : (
                                                 <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
                                               )}
-                                              <span>Vérifier par IA</span>
+                                              <span>Vérifier par Assistant</span>
                                             </DropdownMenuItem>
                                           )}
                                           <DropdownMenuSeparator />
@@ -1851,7 +1849,7 @@ export default function HuntersPrelevementsModal({
                         }`}
                         title={
                           hasPendingNewPhoto
-                            ? "Enregistrer la nouvelle photo en base pour activer la vérification IA"
+                            ? "Enregistrer la nouvelle photo en base pour activer la vérification Assistant"
                             : "Chargez une nouvelle photo pour activer ce bouton"
                         }
                         aria-label="Enregistrer la nouvelle photo en base"
@@ -1898,7 +1896,7 @@ export default function HuntersPrelevementsModal({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-950">
                     <Sparkles className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
-                    <span>Vérification IA de la photo</span>
+                    <span>Vérification Assistant de la photo</span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {editingItem.aiAnalysis?.primarySpeciesFr && editingItem.aiAnalysis.status === "completed" && (
@@ -1916,7 +1914,7 @@ export default function HuntersPrelevementsModal({
                           })
                         }
                       >
-                        Appliquer IA
+                        Appliquer Assistant
                       </Button>
                     )}
                     {(editingItem.hasPhoto || aiDisabledPendingPhoto) && (
@@ -1940,10 +1938,10 @@ export default function HuntersPrelevementsModal({
                         {savingPhotoOnly
                           ? "Synchronisation..."
                           : verifyingKey === `${editingItem.recordSource}-${editingItem.id}`
-                            ? "Analyse IA..."
+                            ? "Analyse..."
                             : editingItem.aiAnalysis
-                              ? "Relancer IA"
-                              : "Analyser IA"}
+                              ? "Relancer Assistant"
+                              : "Analyser"}
                       </Button>
                     )}
                   </div>
@@ -1951,30 +1949,20 @@ export default function HuntersPrelevementsModal({
 
                 {aiDisabledPendingPhoto ? (
                   <p className="text-[11px] font-medium text-slate-700">
-                    Cliquez sur l&apos;icône sablier à côté de la photo : l&apos;enregistrement en base puis la vérification IA se lanceront automatiquement.
+                    Cliquez sur l&apos;icône sablier à côté de la photo : l&apos;enregistrement en base puis la vérification Assistant se lanceront automatiquement.
                   </p>
                 ) : verifyingKey === `${editingItem.recordSource}-${editingItem.id}` && !editingItem.aiAnalysis ? (
                   <div className="flex items-center gap-2 text-[11px] text-emerald-800 py-1">
                     <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-                    <span>Analyse IA de la photo en cours...</span>
+                    <span>Analyse Assistant de la photo en cours...</span>
                   </div>
                 ) : editingItem.aiAnalysis && editingItem.aiAnalysis.status === "completed" ? (
                   editingItem.aiAnalysis.matchStatus === "no_animal" ? (
                     <div className="space-y-2">
-                      <div className="rounded-lg border border-red-300 bg-red-50 px-2.5 py-2 space-y-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Badge className="bg-red-600 text-white text-[11px]">
-                            {editingItem.aiAnalysis.invalidCategory === "recapture_screen"
-                              ? "Photo d'écran détectée (interposition)"
-                              : editingItem.aiAnalysis.invalidCategory === "recapture_print"
-                                ? "Photo imprimée / papier détectée"
-                                : "Photo non conforme (aucun animal)"}
-                          </Badge>
-                        </div>
-                        <p className="text-[11px] font-medium text-red-900">
-                          {editingItem.aiAnalysis.reasoningFr ||
-                            "La photo soumise ne semble pas contenir d'animal sauvage authentique (objet, humain, écran, tirage papier ou image vide)."}
-                        </p>
+                      <div className="rounded-lg border border-red-300 bg-red-50 px-2.5 py-2 flex items-center">
+                        <Badge className="bg-red-600 text-white text-[11px]">
+                          Photo non conforme
+                        </Badge>
                       </div>
                       {editingItem.aiAnalysis.duplicateWarningFr && (
                         <div className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] font-medium text-rose-900">
@@ -2032,7 +2020,7 @@ export default function HuntersPrelevementsModal({
                   )
                 ) : (
                   <p className="text-[11px] text-slate-600">
-                    Aucune analyse IA encore enregistrée pour cette photo. Cliquez sur « Analyser IA » pour obtenir une identification avec pourcentage de certitude.
+                    Aucune analyse Assistant encore enregistrée pour cette photo. Cliquez sur « Analyser » pour obtenir une identification avec pourcentage de certitude.
                   </p>
                 )}
               </div>
@@ -2723,7 +2711,7 @@ export default function HuntersPrelevementsModal({
             </DialogTitle>
             <DialogDescription className="text-xs">
               {canDeleteCorrectionLog
-                ? "Historique complet : espèce déclarée initialement par le chasseur/guide, proposition IA avec certitude et correction retenue."
+                ? "Historique complet : espèce déclarée initialement par le chasseur/guide, proposition Assistant avec certitude et correction retenue."
                 : "Historique de vos propres modifications : seules les corrections que vous avez effectuées sont affichées ici."}
             </DialogDescription>
           </DialogHeader>
@@ -2745,7 +2733,7 @@ export default function HuntersPrelevementsModal({
                   <th className="text-left px-2.5 py-2 font-semibold">Date</th>
                   <th className="text-left px-2.5 py-2 font-semibold">Chasseur / Permis</th>
                   <th className="text-left px-2.5 py-2 font-semibold">Déclaré (photo)</th>
-                  <th className="text-left px-2.5 py-2 font-semibold">Proposition IA</th>
+                  <th className="text-left px-2.5 py-2 font-semibold">Proposition Assistant</th>
                   <th className="text-left px-2.5 py-2 font-semibold">Correction retenue</th>
                   <th className="text-left px-2.5 py-2 font-semibold">Agent</th>
                   <th className="text-right px-2.5 py-2 font-semibold">Détails</th>
@@ -2810,7 +2798,7 @@ export default function HuntersPrelevementsModal({
                           <span>{log.correctedSpeciesName || "-"}</span>
                           {log.appliedAiSuggestion && (
                             <Badge variant="secondary" className="text-[9px] px-1 py-0">
-                              IA
+                              Assistant
                             </Badge>
                           )}
                         </div>
@@ -2836,9 +2824,11 @@ export default function HuntersPrelevementsModal({
                               <MoreVertical className="h-4 w-4" />
                             </Button>
                           </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end" className="w-40">
+                          <DropdownMenuContent align="end" className="z-[10050] w-40">
                             <DropdownMenuItem
-                              onClick={() => setPreviewCorrectionLog(log)}
+                              onSelect={() => {
+                                requestAnimationFrame(() => setPreviewCorrectionLog(log));
+                              }}
                               className="text-xs cursor-pointer gap-2"
                             >
                               <Eye className="h-3.5 w-3.5 text-emerald-700" />
@@ -2848,7 +2838,9 @@ export default function HuntersPrelevementsModal({
                               <>
                                 <DropdownMenuSeparator />
                                 <DropdownMenuItem
-                                  onClick={() => setDeletingCorrectionLog(log)}
+                                  onSelect={() => {
+                                    requestAnimationFrame(() => setDeletingCorrectionLog(log));
+                                  }}
                                   className="text-xs cursor-pointer gap-2 text-red-600 focus:text-red-700 focus:bg-red-50"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
@@ -2939,7 +2931,7 @@ export default function HuntersPrelevementsModal({
                           <div className="h-full w-full rounded-full bg-red-600" />
                         </div>
                         <div className="text-[10px] font-medium text-red-700">
-                          Image classée non conforme par le contrôle IA avant remplacement
+                          Image classée non conforme par le contrôle Assistant avant remplacement
                         </div>
                       </div>
                     )}
@@ -2999,7 +2991,7 @@ export default function HuntersPrelevementsModal({
                         <span>{previewCorrectionLog.correctedSpeciesName || "-"}</span>
                         {previewCorrectionLog.appliedAiSuggestion && (
                           <Badge variant="secondary" className="text-[10px]">
-                            Assistée IA
+                            Assistée
                           </Badge>
                         )}
                       </div>
@@ -3010,7 +3002,7 @@ export default function HuntersPrelevementsModal({
 
                     <div className="rounded-lg border border-emerald-200/80 bg-white/90 p-2.5 space-y-1.5">
                       <div className="flex items-center justify-between gap-2 text-[11px]">
-                        <span className="font-medium text-slate-600">Correspondance IA</span>
+                        <span className="font-medium text-slate-600">Correspondance Assistant</span>
                         {previewCorrectionLog.aiMatchStatus === "no_animal" ? (
                           <Badge className="bg-red-100 text-red-800 border border-red-200 text-[10px] px-1.5 py-0">
                             Photo non conforme (0 %)

@@ -21,6 +21,7 @@ _bioclip_model = None
 _bioclip_preprocess = None
 _bioclip_tokenizer = None
 _bioclip_text_cache: Dict[Tuple[Tuple[str, ...], ...], torch.Tensor] = {}
+_bioclip_kingdom_text_features = None
 
 _gate_model = None
 _gate_preprocess = None
@@ -29,16 +30,37 @@ _gate_text_features = None
 _recapture_text_features = None
 
 
-# Prompts Stage 1 (OpenCLIP ViT-B-32 LAION-2B : distingue avec haute fiabilité faune sauvage vs humain/objet/écran/vide)
+# Prompts Stage 1 (OpenCLIP ViT-B-32 LAION-2B : distingue avec haute fiabilité faune sauvage vs flore/humain/objet/écran/vide)
+# Note : ne pas inclure de mots de décor seul ("savanna, forest, grass") afin qu'un arbre mort ou une savane vide ne déclenche pas la faune.
 WILDLIFE_PROMPTS = [
-    "a photo of a wild bird, duck, goose, francolin, partridge, guinea fowl, dove or pigeon",
-    "a photo of a wild mammal, antelope, gazelle, warthog, wild boar, hare or rabbit",
-    "a close-up photo of a hunted wild bird or dead game animal held in hand or on the ground",
-    "a wildlife photograph of an African animal or bird in savanna, forest, grass or wetland",
-    "a photo of feathers, wings, horns, fur or beak of a wild animal or game bird",
+    "a photo clearly showing a wild bird, duck, goose, francolin, partridge, guinea fowl, dove or pigeon",
+    "a photo clearly showing a wild mammal, African buffalo, antelope, gazelle, warthog, wild boar, hare, rabbit or wildcat",
+    "a close-up photo of a hunted wild bird or dead game animal held in hand or lying on the ground",
+    "a wildlife photograph with a clearly visible animal, feathers, wings, beak, horns, hooves or fur",
+    "a photo of a live or hunted animal body, head, plumage or carcass",
 ]
 
 INVALID_GROUPS: List[Tuple[str, str, List[str]]] = [
+    (
+        "domestic_animal",
+        "Animal domestique / d'élevage (hors faune sauvage)",
+        [
+            "a photo of a domestic pet dog, puppy, house cat or kitten indoors, on a leash or in a yard",
+            "a photo of domestic farm livestock: cow, dairy cattle, sheep, lamb, domestic goat, horse, donkey or camel",
+            "a photo of a domestic chicken, farm hen, rooster or backyard poultry in a coop or farmyard",
+            "a photo of a pink domestic farm pig or livestock animal in a barn, pen or urban street",
+        ],
+    ),
+    (
+        "flora_vegetation",
+        "Végétation / Arbre / Plante (sans animal)",
+        [
+            "a photo of a dead tree, dry tree trunk, bare tree branches or tree stump with no animal",
+            "a photo of a tree, baobab, acacia, bush, shrub, foliage, leaves or green plant with no animal",
+            "a photo of savanna grass, forest trees, flowers, bark, wood logs or vegetation only",
+            "a botanical or nature photograph of plants, branches, roots or trees without any wildlife",
+        ],
+    ),
     (
         "human",
         "Personne / Humain (sans gibier)",
@@ -69,10 +91,26 @@ INVALID_GROUPS: List[Tuple[str, str, List[str]]] = [
         "empty_scene",
         "Paysage vide / Photo floue ou noire",
         [
-            "an empty landscape, bare dirt road, grass, trees, sky or water with no animal visible",
+            "an empty landscape, savanna horizon, bare dirt road, sky, clouds, rocks or water with no animal visible",
             "a completely blurry, out of focus, pitch black or unreadable photograph",
         ],
     ),
+]
+
+# Prompts Stage 2A (BioCLIP TreeOfLife-10M natif : format taxonomique exact Animalia vs Plantae / Fungi)
+BIOCLIP_ANIMALIA_PROMPTS = [
+    "a photo of Animalia Chordata Mammalia",
+    "a photo of Animalia Chordata Aves",
+    "a photo of Animalia Chordata Reptilia",
+    "a photo of Animalia",
+]
+
+BIOCLIP_FLORA_PROMPTS = [
+    "a photo of Plantae Tracheophyta Magnoliopsida",
+    "a photo of Plantae Tracheophyta Liliopsida Poaceae",
+    "a photo of Plantae Tracheophyta Pinopsida",
+    "a photo of Plantae",
+    "a photo of Fungi",
 ]
 
 # Prompts Stage 1.5 (Anti-interposition orthogonal : Prise directe terrain vs Photo d'écran vs Photo imprimée/papier)
@@ -207,15 +245,48 @@ def load_gatekeeper():
 
 
 def load_bioclip():
-    global _bioclip_model, _bioclip_preprocess, _bioclip_tokenizer
+    global _bioclip_model, _bioclip_preprocess, _bioclip_tokenizer, _bioclip_kingdom_text_features
     if _bioclip_model is None:
         torch.set_num_threads(int(os.environ.get("BIOCLIP_THREADS", "3")))
         model, _, preprocess = open_clip.create_model_and_transforms(BIOCLIP_MODEL_ID)
         model.eval()
+        tokenizer = open_clip.get_tokenizer(BIOCLIP_MODEL_ID)
+        with torch.no_grad():
+            kingdom_tokens = tokenizer(list(BIOCLIP_ANIMALIA_PROMPTS) + list(BIOCLIP_FLORA_PROMPTS))
+            kingdom_feat = model.encode_text(kingdom_tokens)
+            kingdom_feat = kingdom_feat / kingdom_feat.norm(dim=-1, keepdim=True)
         _bioclip_model = model
         _bioclip_preprocess = preprocess
-        _bioclip_tokenizer = open_clip.get_tokenizer(BIOCLIP_MODEL_ID)
+        _bioclip_tokenizer = tokenizer
+        _bioclip_kingdom_text_features = kingdom_feat
     return _bioclip_model, _bioclip_preprocess, _bioclip_tokenizer
+
+
+def run_bioclip_kingdom_check(img_feat: torch.Tensor, best_animal_cand_sim: float) -> dict:
+    """
+    Stage 2A (BioCLIP TreeOfLife-10M natif, < 1 ms, réutilise img_feat déjà calculé) :
+    Vérifie si l'image appartient au règne végétal / champignon (Plantae / Fungi) plutôt qu'au règne animal (Animalia).
+    """
+    if _bioclip_kingdom_text_features is None:
+        return {"is_flora": False, "flora_prob": 0.0, "flora_pct": 0, "animal_sim": best_animal_cand_sim, "flora_sim": 0.0}
+    with torch.no_grad():
+        sims = (img_feat @ _bioclip_kingdom_text_features.T).squeeze(0).tolist()
+    n_anim = len(BIOCLIP_ANIMALIA_PROMPTS)
+    max_animal_sim = max(sims[:n_anim])
+    max_flora_sim = max(sims[n_anim:])
+
+    logits = torch.tensor([max_animal_sim * 35.0, max_flora_sim * 35.0], dtype=torch.float32)
+    probs = logits.softmax(dim=0).tolist()
+    flora_prob = probs[1]
+    # Rejeter uniquement si Plantae/Fungi domine nettement Animalia ET qu'aucune espèce animale n'a une similarité forte
+    is_flora = (max_flora_sim > max_animal_sim + 0.020) and (best_animal_cand_sim < 0.27)
+    return {
+        "is_flora": is_flora,
+        "flora_prob": flora_prob,
+        "flora_pct": int(round(flora_prob * 100)),
+        "animal_sim": round(max_animal_sim, 4),
+        "flora_sim": round(max_flora_sim, 4),
+    }
 
 
 def preload_all():
@@ -292,7 +363,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="SCODI BioCLIP + Gatekeeper + Anti-Recapture Local Service",
-    version="2.3.0",
+    version="2.5.0",
     lifespan=lifespan,
 )
 
@@ -320,18 +391,16 @@ def run_gatekeeper_check(image: Image.Image) -> dict:
     group_scores.sort(key=lambda item: item[2], reverse=True)
     best_invalid_key, best_invalid_label, max_invalid_sim = group_scores[0]
 
-    # Softmax calibré entre le meilleur score Faune et le meilleur score de chaque catégorie Non-Faune
-    group_logits = torch.tensor(
-        [max_wild_sim * 35.0] + [g[2] * 35.0 for g in group_scores], dtype=torch.float32
-    )
-    group_probs = group_logits.softmax(dim=0).tolist()
-    wild_prob = group_probs[0]
-    invalid_prob_total = 1.0 - wild_prob
-    best_invalid_prob = group_probs[1]
+    # Softmax binaire calibré (invariant au nombre de catégories négatives K) entre Faune et la catégorie Non-Faune dominante
+    binary_logits = torch.tensor([max_wild_sim * 35.0, max_invalid_sim * 35.0], dtype=torch.float32)
+    binary_probs = binary_logits.softmax(dim=0).tolist()
+    wild_prob = binary_probs[0]
+    best_invalid_prob = binary_probs[1]
 
-    # Rejeter toute photo où une catégorie non-faune domine ou où le signal faune brut est trop faible
+    # Seuil légèrement plus strict pour domestic_animal afin d'éviter tout faux rejet de buffles ou phacochères sauvages
+    reject_threshold = 0.62 if best_invalid_key == "domestic_animal" else 0.56
     is_animal = not (
-        invalid_prob_total >= 0.55
+        best_invalid_prob >= reject_threshold
         or max_invalid_sim > max_wild_sim + 0.015
         or max_wild_sim < 0.19
     )
@@ -339,10 +408,10 @@ def run_gatekeeper_check(image: Image.Image) -> dict:
     return {
         "is_animal": is_animal,
         "wild_prob": wild_prob,
-        "invalid_prob": invalid_prob_total,
+        "invalid_prob": best_invalid_prob,
         "best_invalid_key": best_invalid_key,
         "best_invalid_label": best_invalid_label,
-        "best_invalid_confidence_pct": int(round(max(best_invalid_prob, invalid_prob_total) * 100)),
+        "best_invalid_confidence_pct": int(round(best_invalid_prob * 100)),
         "max_wild_sim": round(max_wild_sim, 4),
         "max_invalid_sim": round(max_invalid_sim, 4),
     }
@@ -501,9 +570,11 @@ class DhashRequest(BaseModel):
 def health():
     return {
         "ok": True,
-        "version": "2.3.0",
+        "version": "2.5.0",
         "prompt_ensemble": True,
         "anti_recapture": True,
+        "flora_guard": True,
+        "domestic_guard": True,
         "model": BIOCLIP_MODEL_ID,
         "gatekeeper": f"{GATEKEEPER_MODEL_NAME}:{GATEKEEPER_PRETRAINED}",
         "loaded": _bioclip_model is not None and _gate_model is not None,
@@ -557,6 +628,7 @@ def classify(
                 "is_fraud_or_screen": gate["best_invalid_key"] in ("screen_or_document", "human", "object"),
                 "invalid_category": gate["best_invalid_key"],
                 "invalid_label_fr": cat_label,
+                "invalid_confidence_pct": cat_conf,
                 "primary_species_fr": "",
                 "primary_scientific_name": "",
                 "confidence_pct": 0,
@@ -590,6 +662,7 @@ def classify(
             "is_fraud_or_screen": True,
             "invalid_category": recapture["type"],
             "invalid_label_fr": recapture["label_fr"],
+            "invalid_confidence_pct": recapture["score_pct"],
             "primary_species_fr": "",
             "primary_scientific_name": "",
             "confidence_pct": 0,
@@ -624,6 +697,33 @@ def classify(
     best_prob, best_raw_sim, best_cand = species_scores[0]
     elapsed_ms = int((time.time() - t0) * 1000)
 
+    # Étape 2A : Contrôle taxonomique BioCLIP Animalia vs Plantae (rejette arbres morts, plantes, végétation sans animal)
+    if req.include_negative_classes:
+        kingdom_check = run_bioclip_kingdom_check(img_feat, best_raw_sim)
+        if kingdom_check["is_flora"]:
+            return {
+                "model": BIOCLIP_MODEL_ID,
+                "has_animal": False,
+                "is_fraud_or_screen": False,
+                "invalid_category": "flora_vegetation",
+                "invalid_label_fr": "Végétation / Arbre / Plante (sans animal)",
+                "invalid_confidence_pct": kingdom_check["flora_pct"],
+                "primary_species_fr": "",
+                "primary_scientific_name": "",
+                "confidence_pct": 0,
+                "reasoning_fr": (
+                    f"Photo non conforme signalée : espèce végétale / arbre détecté "
+                    f"({kingdom_check['flora_pct']} %) - Aucun animal sauvage identifiable ({elapsed_ms} ms)."
+                ),
+                "top3": [],
+                "image_dhash": image_dhash,
+                "recapture_suspect": False,
+                "recapture_type": None,
+                "recapture_score_pct": 0,
+                "recapture_reason_fr": None,
+                "moire_score_pct": 0,
+            }
+
     # Garde-fou de similarité cosinus brute : empêcher une classification artificielle sur image hors-domaine
     if best_raw_sim < 0.20:
         return {
@@ -632,6 +732,7 @@ def classify(
             "is_fraud_or_screen": False,
             "invalid_category": "empty_scene",
             "invalid_label_fr": "Image non exploitable / hors faune",
+            "invalid_confidence_pct": max(0, min(100, int(round((1.0 - best_raw_sim) * 100)))),
             "primary_species_fr": "",
             "primary_scientific_name": "",
             "confidence_pct": 0,
