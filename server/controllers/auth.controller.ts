@@ -2408,7 +2408,10 @@ export const verifyLoginTwoFactor = async (req: Request, res: Response) => {
         }
 
         const user = await storage.getUser(result.userId);
-        if (!user || !user.isActive || (user as any).isSuspended || !(user as any).isSuperAdmin) {
+        const isStillSuperAdmin = user
+            ? Boolean((user as any).isSuperAdmin) || (await storage.isSuperAdmin(user.id).catch(() => false))
+            : false;
+        if (!user || !user.isActive || (user as any).isSuspended || !isStillSuperAdmin) {
             return res.status(403).json({ message: 'Compte SuperAdmin introuvable ou inactif.' });
         }
 

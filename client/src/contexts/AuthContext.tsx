@@ -452,6 +452,7 @@ export function AuthProvider({
     }>({
       url: "/api/auth/login/verify-2fa",
       method: "POST",
+      silent: true,
       data: {
         challengeToken: pendingTwoFactor.challengeToken,
         code: String(code || "").trim(),
@@ -473,6 +474,7 @@ export function AuthProvider({
     const response = await apiRequest<{ message?: string }>({
       url: "/api/auth/login/resend-2fa-otp",
       method: "POST",
+      silent: true,
       data: { challengeToken: pendingTwoFactor.challengeToken },
     });
     return response?.message || "Un nouveau code de vérification a été envoyé.";

@@ -491,6 +491,8 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     // Auth publiques
     if (
       p === '/api/auth/login' ||
+      p === '/api/auth/login/verify-2fa' ||
+      p === '/api/auth/login/resend-2fa-otp' ||
       p === '/api/auth/register' ||
       p === '/api/auth/forgot-password' ||
       p === '/api/auth/verify-reset-otp' ||

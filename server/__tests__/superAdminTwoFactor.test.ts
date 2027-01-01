@@ -193,4 +193,10 @@ describe('Règle #19 : Enregistrement complet de /superadmin/profil', () => {
     expect(profilePageSrc).not.toContain('/api/users/');
     expect(profilePageSrc).toContain('Verrouillage Zero-Trust actif');
   });
+
+  test('12. Routes publiques 2FA /login/verify-2fa et /login/resend-2fa-otp autorisées dans server/index.ts', () => {
+    const serverIndexSrc = fs.readFileSync(path.join(process.cwd(), 'server/index.ts'), 'utf8');
+    expect(serverIndexSrc).toContain("p === '/api/auth/login/verify-2fa'");
+    expect(serverIndexSrc).toContain("p === '/api/auth/login/resend-2fa-otp'");
+  });
 });
