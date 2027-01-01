@@ -478,9 +478,9 @@ export default function RolesMetierPage() {
   const previewGradeCode = labelToCode(newGradeLabel);
 
   return (
-    <div className="space-y-5 w-full min-w-0 max-w-6xl mx-auto py-3 sm:py-4">
+    <div className="scodi-table-page max-w-6xl mx-auto">
       {/* En-tête + Onglets principaux */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <h2 className="text-2xl font-bold tracking-tight">Rôles métier et Grades</h2>
           <p className="text-sm text-muted-foreground">
@@ -537,12 +537,12 @@ export default function RolesMetierPage() {
 
       {/* ══════════════════ ONGLET 1 : RÔLES MÉTIER ══════════════════ */}
       {activeTab === "roles" && (
-        <div className="space-y-4">
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           {/* Tableau unifié des Rôles métier */}
-          <Card className="min-w-0 overflow-hidden">
-            <CardContent className="p-4 space-y-4">
+          <Card className="scodi-table-card min-w-0">
+            <CardContent className="p-4 flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
               {/* Barre outils : filtres + bouton Ajouter un rôle + recherche */}
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="shrink-0 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {(
                     [
@@ -604,23 +604,23 @@ export default function RolesMetierPage() {
               </div>
 
               {/* Légende claire */}
-              <p className="text-xs text-muted-foreground">
+              <p className="shrink-0 text-xs text-muted-foreground">
                 <strong className="text-teal-700">Portée KPI (Pilotage Web)</strong> définit uniquement les statistiques et alertes consultables sur le tableau de bord Web (<code>/pilotage</code>) selon le niveau territorial - cocher <strong>ALERTE</strong> ici ne donne jamais accès à l&apos;APK Alerte.{" "}
                 <strong className="text-foreground">Mode Alerte</strong> définit l&apos;écran (<em>Standard</em> ou <em>Superviseur</em>) uniquement pour les agents explicitement habilités à <strong>ALERTE</strong> dans <strong>Affectations</strong>.
               </p>
 
               {/* Table */}
               {rolesLoading ? (
-                <div className="py-10 flex items-center justify-center gap-2 text-sm text-muted-foreground">
+                <div className="flex-1 py-10 flex items-center justify-center gap-2 text-sm text-muted-foreground">
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Chargement des rôles métier…
+                  Chargement des rôles métier...
                 </div>
               ) : filteredRoles.length === 0 ? (
-                <div className="py-10 text-center text-sm text-muted-foreground border rounded-lg">
+                <div className="flex-1 flex items-center justify-center py-10 text-center text-sm text-muted-foreground border rounded-lg">
                   Aucun rôle métier ne correspond à ce filtre.
                 </div>
               ) : (
-                <div className="w-full overflow-x-auto max-h-[min(560px,62vh)] overflow-y-auto rounded-lg border">
+                <div className="scodi-table-scroll rounded-lg border">
                   <Table>
                     <TableHeader className="sticky top-0 z-10 bg-muted/60 backdrop-blur-xs">
                       <TableRow>
@@ -800,11 +800,11 @@ export default function RolesMetierPage() {
 
       {/* ══════════════════ ONGLET 2 : GRADES ══════════════════ */}
       {activeTab === "grades" && (
-        <div className="space-y-4">
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
           {/* Liste des grades avec recherche, ajout modal, modification et suppression confirmée */}
-          <Card className="min-w-0 overflow-hidden">
-            <CardContent className="p-4 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <Card className="scodi-table-card min-w-0">
+            <CardContent className="p-4 flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
+              <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="text-sm font-medium text-muted-foreground">
                   {grades.length} grade{grades.length > 1 ? "s" : ""} disponible{grades.length > 1 ? "s" : ""} dans les listes déroulantes agents
                 </div>
@@ -844,18 +844,18 @@ export default function RolesMetierPage() {
               </div>
 
               {gradesLoading ? (
-                <div className="py-10 flex items-center justify-center gap-2 text-sm text-muted-foreground">
+                <div className="flex-1 py-10 flex items-center justify-center gap-2 text-sm text-muted-foreground">
                   <Loader2 className="h-4 w-4 animate-spin" />
-                  Chargement des grades…
+                  Chargement des grades...
                 </div>
               ) : filteredGrades.length === 0 ? (
-                <div className="py-10 text-center text-sm text-muted-foreground border rounded-lg">
+                <div className="flex-1 flex items-center justify-center py-10 text-center text-sm text-muted-foreground border rounded-lg">
                   Aucun grade trouvé.
                 </div>
               ) : (
-                <div className="w-full overflow-x-auto rounded-lg border">
+                <div className="scodi-table-scroll rounded-lg border">
                   <Table>
-                    <TableHeader className="bg-muted/60">
+                    <TableHeader className="sticky top-0 z-10 bg-muted/60 backdrop-blur-xs">
                       <TableRow>
                         <TableHead>Libellé du grade</TableHead>
                         <TableHead>Code</TableHead>

@@ -1051,9 +1051,9 @@ export default function AiSpeciesPage() {
   );
 
   return (
-    <div className="w-full max-w-full min-w-0 overflow-x-hidden px-4 py-4 space-y-4">
+    <div className="scodi-table-page">
       {/* En-tête épuré directement sur le fond neutre */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-3">
         <p className="text-xs text-muted-foreground min-w-0">
           Pilotage des moteurs IA, catalogue dynamique des modèles, suivi des alertes régionales et journal des corrections Avant / Après.
         </p>
@@ -1108,7 +1108,7 @@ export default function AiSpeciesPage() {
       </div>
 
       {/* Onglets de navigation (vert clair actif conformément à la capture 1) */}
-      <div className="flex flex-wrap items-center gap-1.5 bg-card border border-border rounded-lg p-1.5">
+      <div className="shrink-0 flex flex-wrap items-center gap-1.5 bg-card border border-border rounded-lg p-1.5">
         <button
           type="button"
           onClick={() => setActiveTab('config')}
@@ -1161,7 +1161,7 @@ export default function AiSpeciesPage() {
 
       {/* Onglet 1 : Configuration et moteurs */}
       {activeTab === 'config' && (
-        <div className="space-y-4 min-w-0">
+        <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 pb-4 space-y-4 min-w-0">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 min-w-0">
             {/* Bloc Activation et Mode */}
             <div className="bg-card border border-border rounded-lg p-4 space-y-4 min-w-0">
@@ -1676,7 +1676,7 @@ export default function AiSpeciesPage() {
 
       {/* Onglet 2 : Tester sur une photo (champ espèce simulée retiré conformément à la capture 2) */}
       {activeTab === 'test' && (
-        <div className="space-y-3 min-w-0">
+        <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 pb-4 space-y-3 min-w-0">
           <div className="rounded-lg border border-border bg-card px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
               <span className="font-semibold text-foreground">Moteur configuré :</span>
@@ -1865,10 +1865,10 @@ export default function AiSpeciesPage() {
 
       {/* Onglet 3 : Journal explicite des corrections (filtres alertes/confiance/région + Avant/Après + PDF/Excel) */}
       {activeTab === 'journal' && (
-        <div className="space-y-3 min-w-0">
+        <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-hidden min-w-0">
           {/* Bandeau des régions les plus alertées (cliquable en 1 clic) */}
           {stats?.topAlertRegions && stats.topAlertRegions.length > 0 && (
-            <div className="bg-card border border-border rounded-lg px-3 py-2 flex flex-wrap items-center gap-2 text-xs">
+            <div className="shrink-0 bg-card border border-border rounded-lg px-3 py-2 flex flex-wrap items-center gap-2 text-xs">
               <div className="inline-flex items-center gap-1.5 font-semibold text-amber-800 shrink-0">
                 <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                 <span>Régions les plus alertées :</span>
@@ -1897,7 +1897,7 @@ export default function AiSpeciesPage() {
           )}
 
           {/* Barre de recherche, filtres alertes/confiance/région et exports Excel/PDF */}
-          <div className="bg-card border border-border rounded-lg p-3 flex flex-wrap items-center gap-2">
+          <div className="shrink-0 bg-card border border-border rounded-lg p-3 flex flex-wrap items-center gap-2">
             <div className="relative flex-1 min-w-[180px]">
               <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
               <Input
@@ -1979,8 +1979,8 @@ export default function AiSpeciesPage() {
             </div>
           </div>
 
-          <div className="bg-card border border-border rounded-lg overflow-hidden">
-            <div ref={tableScrollRef} onScroll={handleTableScroll} className="max-h-[540px] overflow-auto">
+          <div className="scodi-table-card bg-card border border-border rounded-lg">
+            <div ref={tableScrollRef} onScroll={handleTableScroll} className="scodi-table-scroll">
               <table className="w-full table-fixed text-xs border-collapse">
                 <colgroup>
                   <col className="w-[115px]" />
@@ -2137,7 +2137,11 @@ export default function AiSpeciesPage() {
       )}
 
       {/* Onglet 4 : Base taxonomique dynamique (GBIF / iNaturalist / Pack Afrique de l'Ouest) */}
-      {activeTab === 'taxonomy' && <AiTaxonomyTab />}
+      {activeTab === 'taxonomy' && (
+        <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 pb-4">
+          <AiTaxonomyTab />
+        </div>
+      )}
 
       {/* Modale Aperçu Avant / Après d'une correction (avec images + export PDF individuel) */}
       <Dialog open={Boolean(previewLog)} onOpenChange={(o) => !o && setPreviewLog(null)}>

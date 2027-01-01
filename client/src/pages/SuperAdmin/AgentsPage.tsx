@@ -1239,8 +1239,8 @@ export default function SuperAdminAgentsPage() {
   };
 
   return (
-    <div className="space-y-4 w-full min-w-0 py-2">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+    <div className="scodi-table-page">
+        <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <span className="inline-flex items-center px-2 py-0.5 rounded font-medium bg-emerald-100 text-emerald-800">
               Contrôle des Agents
@@ -1252,7 +1252,7 @@ export default function SuperAdminAgentsPage() {
           </Button>
         </div>
 
-        <div className="bg-card rounded-lg border border-border shadow-2xs p-3">
+        <div className="shrink-0 bg-card rounded-lg border border-border shadow-2xs p-3">
           <div className="flex flex-col xl:flex-row gap-3 xl:items-center justify-between">
               <div className="w-full flex flex-wrap gap-2 items-center">
                 <Input
@@ -1387,14 +1387,14 @@ export default function SuperAdminAgentsPage() {
           </div>
         </div>
 
-        <div className="bg-card rounded-lg border border-border shadow-2xs overflow-hidden min-w-0">
+        <div className="scodi-table-card bg-card rounded-lg border border-border shadow-2xs min-w-0">
             {isLoading ? (
-              <div className="p-8 text-center text-sm text-muted-foreground">Chargement...</div>
+              <div className="flex-1 flex items-center justify-center p-8 text-center text-sm text-muted-foreground">Chargement...</div>
             ) : (
               <div
                 ref={agentsWindow.scrollRef}
                 onScroll={agentsWindow.onScroll}
-                className="max-h-[max(260px,calc(100dvh-290px))] overflow-auto w-full min-w-0 bg-card"
+                className="scodi-table-scroll w-full min-w-0 bg-card"
               >
                 <table className="w-max min-w-full table-fixed border-separate border-spacing-0 text-sm caption-bottom">
                   <colgroup>

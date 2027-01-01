@@ -2518,12 +2518,12 @@ export default function AmodiatairesPage() {
           : `${regionFilter} • ${departementFilter}`;
 
   return (
-    <main className={isAmodiataireUser ? "w-full h-full flex-1 min-h-0 flex flex-col overflow-hidden" : "page-frame-container bg-white"}>
-      <div className={isAmodiataireUser ? "w-full h-full flex-1 min-h-0 flex flex-col overflow-hidden" : undefined}>
-      <div className={isAmodiataireUser ? "w-full h-full flex-1 min-h-0 flex flex-col overflow-hidden" : "page-frame-inner container mx-auto px-3 sm:px-4 py-2 sm:py-3 space-y-5"}>
+    <main className={isAmodiataireUser ? "w-full h-full flex-1 min-h-0 flex flex-col overflow-hidden" : "scodi-table-page"}>
+      <div className={isAmodiataireUser ? "w-full h-full flex-1 min-h-0 flex flex-col overflow-hidden" : "scodi-table-page"}>
+      <div className={isAmodiataireUser ? "w-full h-full flex-1 min-h-0 flex flex-col overflow-hidden" : "scodi-table-page"}>
         {/* En-tête affiché uniquement pour les agents / administrateurs (masqué pour l'amodiataire afin de caler son espace directement sous la barre d'entête) */}
         {!isAmodiataireUser && (
-        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
+        <div className="shrink-0 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
           <div>
             <h1 className="text-xl sm:text-3xl font-bold text-slate-900">
               Gestion des Amodiataires
@@ -2582,7 +2582,7 @@ export default function AmodiatairesPage() {
         {/* Vue Agent / Admin : Répartition géographique Région -> Département + Tableau complet */}
         {!isAmodiataireUser ? (
           <>
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2.5">
                 <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-200">
                   <MapPin className="h-3.5 w-3.5 mr-1" />
@@ -2623,7 +2623,7 @@ export default function AmodiatairesPage() {
             </div>
 
             {/* Barre de recherche et filtres en cascade Région -> Département */}
-            <div className="flex flex-col lg:flex-row lg:justify-between lg:items-center gap-3 bg-gray-50 p-3 rounded-lg shadow-sm border border-slate-200/70">
+            <div className="shrink-0 flex flex-col lg:flex-row lg:justify-between lg:items-center gap-3 bg-white p-3 rounded-lg shadow-2xs border border-slate-200/80">
               <div className="relative w-full lg:max-w-md">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 h-4 w-4" />
                 <Input
@@ -2692,7 +2692,7 @@ export default function AmodiatairesPage() {
               </div>
             ) : viewMode === "geo" ? (
               /* Vue hiérarchique Région -> Département */
-              <div className="space-y-4">
+              <div className="flex-1 min-h-0 overflow-y-auto space-y-4 pr-0.5">
                 {groupedByRegionDept.map((regGroup) => {
                   const isCollapsed = Boolean(collapsedRegions[regGroup.regionName]);
                   return (
@@ -2776,11 +2776,11 @@ export default function AmodiatairesPage() {
               </div>
             ) : (
               /* Tableau complet virtualisé (liste continue avec barre dédiée) */
-              <div className="bg-white rounded-lg border border-gray-200 shadow-sm overflow-hidden">
+              <div className="scodi-table-card bg-white rounded-lg border border-gray-200 shadow-sm">
                 <div
                   ref={amodiatairesWindow.scrollRef}
                   onScroll={amodiatairesWindow.onScroll}
-                  className="overflow-x-auto max-h-[max(260px,calc(100dvh-340px))] overflow-y-auto overscroll-y-contain"
+                  className="scodi-table-scroll"
                 >
                   <table className="w-full min-w-[920px] table-fixed">
                     <colgroup>

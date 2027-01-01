@@ -197,8 +197,8 @@ export default function SectorHunters() {
   };
 
   return (
-    <div className="container mx-auto px-3 sm:px-6 py-4 sm:py-6 max-w-full overflow-x-hidden">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-4 gap-2">
+    <div className="scodi-table-page">
+      <div className="shrink-0 flex flex-col md:flex-row justify-between items-start md:items-center gap-2">
         <p className="text-sm sm:text-base text-muted-foreground min-w-0">
           {activeTab === "zone"
             ? "Consultez les chasseurs enregistrés par votre secteur (portée selon vos autorisations)"
@@ -206,8 +206,8 @@ export default function SectorHunters() {
         </p>
       </div>
 
-      <Tabs defaultValue="zone" value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="grid w-full grid-cols-1 sm:grid-cols-2 h-auto gap-1">
+      <Tabs defaultValue="zone" value={activeTab} onValueChange={setActiveTab} className="scodi-table-tabs w-full gap-3">
+        <TabsList className="shrink-0 grid w-full grid-cols-1 sm:grid-cols-2 h-auto gap-1">
           <TabsTrigger
             value="zone"
             onClick={() => {
@@ -229,9 +229,9 @@ export default function SectorHunters() {
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="zone" className="mt-6 space-y-4">
-          <Card className="overflow-hidden">
-            <CardHeader className="p-4 sm:p-6">
+        <TabsContent value="zone" className="scodi-table-tab-panel mt-0">
+          <Card className="scodi-table-card">
+            <CardHeader className="shrink-0 p-4 sm:p-5">
               <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-4">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <CardTitle className="text-lg sm:text-xl leading-snug">Chasseurs Enregistrés (Par le secteur)</CardTitle>
@@ -268,25 +268,25 @@ export default function SectorHunters() {
                 </div>
               </div>
             </CardHeader>
-            <CardContent>
+            <CardContent className="flex-1 min-h-0 flex flex-col overflow-hidden">
               {isLoading ? (
-                <div className="flex justify-center items-center h-32">
+                <div className="flex-1 flex justify-center items-center h-32">
                   <p>Chargement des chasseurs...</p>
                 </div>
               ) : error ? (
-                <div className="flex justify-center items-center h-32">
+                <div className="flex-1 flex justify-center items-center h-32">
                   <p className="text-destructive">
                     Erreur lors du chargement des chasseurs. Veuillez réessayer.
                   </p>
                 </div>
               ) : filteredHunters.length === 0 ? (
-                <div className="flex justify-center items-center h-32">
+                <div className="flex-1 flex justify-center items-center h-32">
                   <p>Aucun chasseur trouvé.</p>
                 </div>
               ) : (
-                <div className="overflow-x-auto" id="sector-hunters-table">
+                <div className="scodi-table-scroll" id="sector-hunters-table">
                   <table className="w-full">
-                    <thead>
+                    <thead className="sticky top-0 z-10 bg-slate-50">
                       <tr className="border-b">
                         <th className="text-left py-2 px-2">ID</th>
                         <th className="text-left py-2 px-2">Nom</th>
@@ -340,9 +340,9 @@ export default function SectorHunters() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="all" className="mt-6 space-y-4">
-          <Card className="overflow-hidden">
-            <CardHeader className="p-4 sm:p-6">
+        <TabsContent value="all" className="scodi-table-tab-panel mt-0">
+          <Card className="scodi-table-card">
+            <CardHeader className="shrink-0 p-4 sm:p-5">
               <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-4">
                 <div className="flex flex-wrap items-center gap-2 min-w-0">
                   <CardTitle className="text-lg sm:text-xl leading-snug">Liste Nationale des Chasseurs</CardTitle>
@@ -379,25 +379,25 @@ export default function SectorHunters() {
                 </div>
               </div>
             </CardHeader>
-            <CardContent>
+            <CardContent className="flex-1 min-h-0 flex flex-col overflow-hidden">
               {nationalLoading ? (
-                <div className="flex justify-center items-center h-32">
+                <div className="flex-1 flex justify-center items-center h-32">
                   <p>Chargement des chasseurs...</p>
                 </div>
               ) : nationalError ? (
-                <div className="flex justify-center items-center h-32">
+                <div className="flex-1 flex justify-center items-center h-32">
                   <p className="text-destructive text-center">
                     Erreur lors du chargement de la liste nationale des chasseurs. Veuillez réessayer.
                   </p>
                 </div>
               ) : filteredNationalHunters.length === 0 ? (
-                <div className="flex justify-center items-center h-32">
+                <div className="flex-1 flex justify-center items-center h-32">
                   <p>Aucun chasseur trouvé.</p>
                 </div>
               ) : (
-                <div className="overflow-x-auto" id="national-hunters-table">
+                <div className="scodi-table-scroll" id="national-hunters-table">
                   <table className="w-full">
-                    <thead>
+                    <thead className="sticky top-0 z-10 bg-slate-50">
                       <tr className="border-b">
                         <th className="text-left py-2 px-2">Nom</th>
                         <th className="text-left py-2 px-2">Prénom</th>

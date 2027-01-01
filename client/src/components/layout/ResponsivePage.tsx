@@ -3,6 +3,7 @@ import React from "react";
 interface ResponsivePageProps {
   children: React.ReactNode;
   className?: string;
+  fullHeight?: boolean;
 }
 
 /**
@@ -10,7 +11,14 @@ interface ResponsivePageProps {
  * - Mobile (default): natural flow with vertical scroll
  * - Desktop (md+): keeps the fixed container used across admin pages with sidebar/header margins
  */
-export default function ResponsivePage({ children, className = "" }: ResponsivePageProps) {
+export default function ResponsivePage({ children, className = "", fullHeight = false }: ResponsivePageProps) {
+  if (fullHeight) {
+    return (
+      <div className={['scodi-table-page bg-transparent', className].join(' ')}>
+        {children}
+      </div>
+    );
+  }
   return (
     <div className={[
       // Use a full-width, height-aware container that relies on the outer

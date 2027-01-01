@@ -2,7 +2,7 @@ import { HunterProfilesManagement } from '@/components/Changeprofil/HunterProfil
 
 export default function ChangeprofilPage() {
   return (
-    <div className="space-y-6">
+    <div className="scodi-table-page">
       <HunterProfilesManagement />
     </div>
   );

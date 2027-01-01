@@ -604,8 +604,8 @@ export function HunterProfilesManagement() {
   }, [profiles, searchTerm, filterMode]);
 
   return (
-    <div className="space-y-4 w-full min-w-0">
-      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
+    <div className="scodi-table-page">
+      <div className="shrink-0 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
         <p className="text-sm opacity-75">
           Vérification des dossiers, contrôle d&apos;accès aux comptes et règles d&apos;auto-validation
         </p>
@@ -623,7 +623,7 @@ export function HunterProfilesManagement() {
 
       {/* Onglets (onglet Règles d'auto-validation réservé au SuperAdmin) */}
       {isSuperAdmin && (
-        <div className="flex flex-wrap gap-2 border-b pb-2">
+        <div className="shrink-0 flex flex-wrap gap-2 border-b pb-2">
           <Button
             size="sm"
             variant={activeView === 'dossiers' ? 'default' : 'outline'}
@@ -655,13 +655,15 @@ export function HunterProfilesManagement() {
       )}
 
       {activeView === 'rules' && isSuperAdmin ? (
-        <AutoValidationRulesTab />
+        <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 pb-4">
+          <AutoValidationRulesTab />
+        </div>
       ) : activeView === 'synthese' && isSuperAdmin ? (
         <SuperAdminHuntersRegistryTab />
       ) : (
         <>
           {/* Filtres rapides */}
-          <div className="flex flex-wrap gap-2">
+          <div className="shrink-0 flex flex-wrap gap-2">
             <Button
               size="sm"
               variant={filterMode === 'all' ? 'default' : 'outline'}
@@ -715,9 +717,9 @@ export function HunterProfilesManagement() {
             )}
           </div>
 
-          <Card className="min-w-0 overflow-hidden">
-            <CardContent className="p-3 sm:p-6 min-w-0">
-              <div className="w-full overflow-x-auto">
+          <Card className="scodi-table-card min-w-0 overflow-hidden">
+            <CardContent className="p-3 sm:p-4 flex-1 min-h-0 flex flex-col overflow-hidden min-w-0">
+              <div className="scodi-table-scroll">
                 <DataTable columns={columns as any} data={filteredData as any} />
               </div>
             </CardContent>

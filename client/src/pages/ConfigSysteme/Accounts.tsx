@@ -1228,9 +1228,9 @@ export default function Accounts() {
     };
 
     return (
-      <div className="space-y-3">
+      <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
         {allowBulkSelect && selectedIds.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50/80 px-3 py-2 text-xs">
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50/80 px-3 py-2 text-xs">
             <div className="flex items-center gap-2 font-medium text-red-900">
               <Badge variant="destructive" className="text-[11px]">
                 {selectedIds.length} sélectionné(s)
@@ -1273,7 +1273,7 @@ export default function Accounts() {
           items={filteredList}
           rowHeight={60}
           resetKey={`${tab}|${searchTerm}|${onlyOnline ? "1" : "0"}`}
-          className="w-full max-h-[max(260px,calc(100dvh-340px))] overflow-y-auto overflow-x-auto overscroll-y-contain border border-gray-200 rounded-md bg-white"
+          className="scodi-table-scroll border border-gray-200 rounded-md bg-white"
         >
           {({ visibleItems, topSpacerHeight, bottomSpacerHeight }) => (
           <table className="w-full min-w-[1080px] table-fixed text-sm border-collapse">
@@ -1512,7 +1512,7 @@ export default function Accounts() {
           )}
         </VirtualScrollWrapper>
 
-        <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground bg-slate-50/70 border rounded-md">
+        <div className="shrink-0 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground bg-slate-50/70 border rounded-md">
           <span>
             {filteredList.length > 0
               ? `${filteredList.length} ${tabLabelMap[tab]} affiché(s)${onlyOnline ? " (en ligne uniquement)" : ""}`
@@ -1542,9 +1542,9 @@ export default function Accounts() {
     const emptyColSpan = 10;
 
     return (
-      <div className="space-y-3">
+      <div className="flex-1 min-h-0 flex flex-col gap-2 overflow-hidden">
         {selectedIds.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50/80 px-3 py-2 text-xs">
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50/80 px-3 py-2 text-xs">
             <div className="flex items-center gap-2 font-medium text-red-900">
               <Badge variant="destructive" className="text-[11px]">
                 {selectedIds.length} guide(s) sélectionné(s)
@@ -1587,7 +1587,7 @@ export default function Accounts() {
           items={filteredGuides}
           rowHeight={60}
           resetKey={`guides|${searchTerm}|${onlyOnline ? "1" : "0"}`}
-          className="w-full max-h-[max(260px,calc(100dvh-340px))] overflow-y-auto overflow-x-auto overscroll-y-contain border border-gray-200 rounded-md bg-white"
+          className="scodi-table-scroll border border-gray-200 rounded-md bg-white"
         >
           {({ visibleItems, topSpacerHeight, bottomSpacerHeight }) => (
           <table className="w-full min-w-[1060px] table-fixed text-sm border-collapse">
@@ -1740,7 +1740,7 @@ export default function Accounts() {
         )}
         </VirtualScrollWrapper>
 
-        <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground bg-slate-50/70 border rounded-md">
+        <div className="shrink-0 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground bg-slate-50/70 border rounded-md">
           <span>
             {filteredGuides.length > 0
               ? `${filteredGuides.length} guide(s) de chasse affiché(s)${onlyOnline ? " (en ligne uniquement)" : ""}`
@@ -1769,9 +1769,9 @@ export default function Accounts() {
   }
 
   return (
-    <div className="space-y-6">
-      <Tabs defaultValue="users" className="space-y-4">
-        <div className="overflow-x-auto">
+    <div className="scodi-table-page">
+      <Tabs defaultValue="users" className="scodi-table-tabs gap-3">
+        <div className="shrink-0 overflow-x-auto">
           <TabsList className="inline-flex h-auto flex-wrap sm:flex-nowrap gap-1 bg-slate-100 p-1 rounded-xl border">
             <TabsTrigger value="users" className="gap-2 px-4 py-2 rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-sm">
               <UsersIcon className="h-4 w-4" />
@@ -1796,7 +1796,7 @@ export default function Accounts() {
           </TabsList>
         </div>
 
-        <TabsContent value="options" className="mt-0">
+        <TabsContent value="options" className="scodi-table-tab-scroll mt-0 pr-0.5 pb-4">
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
             {/* Colonne principale gauche : Campagne cynégétique + Contrôle des exports */}
             <div className="xl:col-span-8 space-y-5 min-w-0">
@@ -2261,8 +2261,8 @@ export default function Accounts() {
           </div>
         </TabsContent>
 
-        <TabsContent value="users" className="mt-0 space-y-4">
-          <div className="bg-card rounded-lg border border-border shadow-2xs p-3">
+        <TabsContent value="users" className="scodi-table-tab-panel mt-0 gap-3">
+          <div className="shrink-0 bg-card rounded-lg border border-border shadow-2xs p-3">
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
                 <div className="relative flex-1 min-w-[220px] max-w-md">
@@ -2312,9 +2312,9 @@ export default function Accounts() {
             </div>
           </div>
 
-          <div className="bg-card rounded-lg border border-border shadow-2xs overflow-hidden min-w-0">
+          <div className="scodi-table-card bg-card rounded-lg border border-border shadow-2xs min-w-0">
             {/* Niveau 1 : Onglets dynamiques par Domaine */}
-            <div className="overflow-x-auto border-b border-border bg-muted/40">
+            <div className="shrink-0 overflow-x-auto border-b border-border bg-muted/40">
               <div className="flex items-center flex-nowrap gap-1 p-1.5 w-max min-w-full">
                 <button
                   type="button"
@@ -2365,7 +2365,7 @@ export default function Accounts() {
             </div>
 
             {selectedDomain === "PARTNER_API" && isViewerSuperAdmin ? (
-              <div className="p-4">
+              <div className="flex-1 min-h-0 overflow-y-auto p-4">
                 <PartnerApiAccountsTab
                   items={partnerDirectoryItems}
                   isLoading={isLoadingPartnerDirectory}
@@ -2373,9 +2373,9 @@ export default function Accounts() {
                 />
               </div>
             ) : (
-              <div className="p-4 space-y-3">
+              <div className="flex-1 min-h-0 flex flex-col overflow-hidden p-3 sm:p-4 gap-3">
                 {/* Niveau 2 : Filtres par rôle dynamiques à l'intérieur du domaine actif + action Ajouter un agent */}
-                <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
+                <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 pb-1">
                   <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                     {(
                       [
@@ -2452,7 +2452,7 @@ export default function Accounts() {
           </div>
         </TabsContent>
 
-        <TabsContent value="menus" className="mt-0">
+        <TabsContent value="menus" className="scodi-table-tab-scroll mt-0 pr-0.5 pb-4">
           <NavMenuVisibilityTab users={users} />
         </TabsContent>
       </Tabs>

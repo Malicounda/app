@@ -97,10 +97,10 @@ function InfractionsJournal() {
   });
 
   return (
-    <div className="space-y-3">
-      <div className="flex items-center justify-between gap-3">
+    <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
+      <div className="shrink-0 flex items-center justify-between gap-3">
         <Input
-          placeholder="Rechercher (contrevenant, nature, agent, lieu…)"
+          placeholder="Rechercher (contrevenant, nature, agent, lieu...)"
           value={searchInfraction}
           onChange={(e) => setSearchInfraction(e.target.value)}
           className="max-w-sm"
@@ -113,7 +113,7 @@ function InfractionsJournal() {
       <div
         ref={infractionsWindow.scrollRef}
         onScroll={infractionsWindow.onScroll}
-        className="border rounded-md overflow-x-auto max-h-[max(260px,calc(100dvh-330px))] overflow-y-auto overscroll-y-contain"
+        className="scodi-table-scroll border rounded-md"
       >
         <table className="w-full min-w-[1060px] table-fixed text-sm">
           <colgroup>
@@ -783,8 +783,8 @@ export default function AdminHistory() {
   };
 
   return (
-    <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
+    <div className="scodi-table-page">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-2.5">
           <div className="flex flex-wrap items-center gap-3 min-w-0">
             <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-slate-200/70 max-w-full overflow-x-auto">
               <button
@@ -883,10 +883,12 @@ export default function AdminHistory() {
         </div>
 
       {journalView === "security" ? (
-        <SecurityEventsJournal canExport={showExportCsv && canExportCsv} />
+        <div className="flex-1 min-h-0 overflow-y-auto">
+          <SecurityEventsJournal canExport={showExportCsv && canExportCsv} />
+        </div>
       ) : (
-      <Card className="overflow-hidden border border-slate-200/80 shadow-2xs min-w-0">
-        <CardContent className="p-3 sm:p-5 min-w-0">
+      <Card className="scodi-table-card border border-slate-200/80 shadow-2xs min-w-0">
+        <CardContent className="p-3 sm:p-4 flex-1 min-h-0 flex flex-col overflow-hidden min-w-0">
           <AlertDialog open={isConfirmOpen} onOpenChange={setIsConfirmOpen}>
             <AlertDialogContent>
               <AlertDialogHeader>
@@ -984,7 +986,7 @@ export default function AdminHistory() {
             defaultValue="all"
             value={currentTab}
             onValueChange={setCurrentTab}
-            className="mb-4"
+            className="shrink-0 mb-3"
           >
             <div className="space-y-2">
               <div className="w-full overflow-x-auto pb-1">
@@ -1016,7 +1018,7 @@ export default function AdminHistory() {
             <div
               ref={historyWindow.scrollRef}
               onScroll={historyWindow.onScroll}
-              className="border rounded-md overflow-x-auto max-h-[max(260px,calc(100dvh-340px))] overflow-y-auto overscroll-y-contain"
+              className="scodi-table-scroll border rounded-md"
             >
               <table className="w-full min-w-[920px] table-fixed text-sm">
                 <colgroup>

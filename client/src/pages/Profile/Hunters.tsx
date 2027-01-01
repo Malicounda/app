@@ -569,9 +569,8 @@ export default function Hunters() {
   };
 
   return (
-    <main className="page-frame-container bg-white">
-  <div className="page-frame-inner container mx-auto px-4 py-2 space-y-6">
-        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2">
+    <div className="scodi-table-page">
+        <div className="shrink-0 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2">
           {/* Scope badge + results count */}
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800">
@@ -606,7 +605,7 @@ export default function Hunters() {
         {/* Tabs moved below the search/tools toolbar */}
 
         {/* Search and actions toolbar */}
-        <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 bg-gray-50 p-3 rounded-lg shadow-sm print:hidden">
+        <div className="shrink-0 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3 bg-white p-3 rounded-lg border border-slate-200/80 shadow-2xs print:hidden">
           <div className="relative w-full sm:max-w-md">
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
             <Input
@@ -687,7 +686,7 @@ export default function Hunters() {
 
         {/* Panneau de filtres dynamiques */}
         {showFiltersPanel && (
-          <div className="rounded-lg border border-slate-200 bg-slate-50/90 p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 items-end print:hidden">
+          <div className="shrink-0 rounded-lg border border-slate-200 bg-slate-50/90 p-3 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 items-end print:hidden">
             <div className="space-y-1">
               <label className="text-[11px] font-semibold text-slate-600 uppercase">Catégorie</label>
               <Select value={categoryFilter} onValueChange={setCategoryFilter}>
@@ -784,7 +783,7 @@ export default function Hunters() {
         {isOperationalAgent ? (
           <Tabs
             value={activeTab}
-            className="w-full mt-3"
+            className="shrink-0 w-full"
             onValueChange={(val) => {
               setActiveTab(val === "all" ? "all" : "registered");
               setRegionFilter("all");
@@ -800,19 +799,19 @@ export default function Hunters() {
 
 
 
-        <div className="bg-white rounded-md shadow-sm">
+        <div className="scodi-table-card bg-white rounded-lg border border-slate-200/80 shadow-2xs">
           {isLoading ? (
-            <div className="p-8 text-center">Chargement des chasseurs...</div>
+            <div className="flex-1 flex items-center justify-center p-8 text-center">Chargement des chasseurs...</div>
           ) : error ? (
-            <div className="p-8 text-center text-red-500">
+            <div className="flex-1 flex items-center justify-center p-8 text-center text-red-500">
               Erreur : impossible de charger la liste des chasseurs. Veuillez réessayer.
             </div>
           ) : filteredHunters && filteredHunters.length > 0 ? (
-            <div className="rounded-lg print:overflow-visible">
+            <div className="flex-1 min-h-0 flex flex-col overflow-hidden rounded-lg print:overflow-visible">
               <div
                 ref={huntersTableWindow.scrollRef}
                 onScroll={huntersTableWindow.onScroll}
-                className="overflow-auto max-h-[max(260px,calc(100dvh-330px))] overscroll-y-contain print:max-h-none print:overflow-visible"
+                className="scodi-table-scroll print:max-h-none print:overflow-visible"
               >
               <table className="w-full min-w-[760px] table-fixed" id="hunters-table">
                 <colgroup>
@@ -945,7 +944,7 @@ export default function Hunters() {
                 </tbody>
               </table>
               </div>
-              <div className="px-4 py-2.5 flex flex-wrap justify-between items-center gap-2 text-xs bg-gray-50 border-t border-gray-200 text-muted-foreground">
+              <div className="shrink-0 px-4 py-2.5 flex flex-wrap justify-between items-center gap-2 text-xs bg-gray-50 border-t border-gray-200 text-muted-foreground">
                 <span>
                   Total : <strong className="text-slate-900">{filteredHunters.length}</strong> chasseur{filteredHunters.length > 1 ? 's' : ''}
                 </span>
@@ -953,7 +952,7 @@ export default function Hunters() {
               </div>
             </div>
           ) : (
-            <div className="p-8 text-center text-gray-500">Aucun chasseur trouvé</div>
+            <div className="flex-1 flex items-center justify-center p-8 text-center text-gray-500">Aucun chasseur trouvé</div>
           )}
         </div>
 
@@ -1056,8 +1055,7 @@ export default function Hunters() {
             </AlertDialogFooter>
           </AlertDialogContent>
         </AlertDialog>
-      </div>
-    </main>
+    </div>
   );
 }
 

@@ -400,8 +400,8 @@ export default function AgentsPage() {
   }
 
   return (
-    <div className="space-y-4 py-2 main-content-area">
-      <div className="flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2">
+    <div className="scodi-table-page main-content-area">
+      <div className="shrink-0 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
           <span className="inline-flex items-center px-2 py-0.5 rounded font-medium bg-green-100 text-green-800">
             Gestion des Agents
@@ -415,8 +415,8 @@ export default function AgentsPage() {
         </Button>
       </div>
 
-      <Tabs defaultValue="agents" className="space-y-4">
-        <TabsList className="grid w-full sm:w-auto sm:inline-grid grid-cols-2 bg-slate-200/70 p-1 rounded-xl">
+      <Tabs defaultValue="agents" className="scodi-table-tabs gap-3">
+        <TabsList className="shrink-0 grid w-full sm:w-auto sm:inline-grid grid-cols-2 bg-slate-200/70 p-1 rounded-xl">
           <TabsTrigger value="agents" className="rounded-lg data-[state=active]:bg-white data-[state=active]:shadow-2xs">
             Agents Régionaux ({filteredRegionalAgents.length})
           </TabsTrigger>
@@ -425,8 +425,8 @@ export default function AgentsPage() {
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="agents" className="space-y-4 mt-0">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-white p-3 rounded-lg border border-slate-200/80 shadow-2xs">
+        <TabsContent value="agents" className="scodi-table-tab-panel gap-3 mt-0">
+          <div className="shrink-0 flex flex-col sm:flex-row sm:items-center gap-3 bg-white p-3 rounded-lg border border-slate-200/80 shadow-2xs">
             <div className="w-full sm:w-1/3">
               <Input
                 placeholder="Rechercher (nom, email, matricule, région)"
@@ -480,11 +480,11 @@ export default function AgentsPage() {
             </div>
           </div>
 
-          <div className="bg-white rounded-lg border border-slate-200/80 shadow-2xs overflow-hidden">
+          <div className="scodi-table-card bg-white rounded-lg border border-slate-200/80 shadow-2xs">
           <div
             ref={regionalWindow.scrollRef}
             onScroll={regionalWindow.onScroll}
-            className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-320px))] overflow-y-auto overscroll-y-contain"
+            className="scodi-table-scroll"
           >
                 <table className="w-full min-w-[780px] table-fixed text-sm divide-y divide-gray-200">
                   <colgroup>
@@ -571,15 +571,15 @@ export default function AgentsPage() {
                   </tbody>
                 </table>
               </div>
-              <div className="px-4 py-2 flex items-center justify-between gap-2 text-xs text-muted-foreground bg-slate-50 border-t border-slate-200/80">
+              <div className="shrink-0 px-4 py-2 flex items-center justify-between gap-2 text-xs text-muted-foreground bg-slate-50 border-t border-slate-200/80">
                 <span>Total : <strong className="text-slate-900">{filteredRegionalAgents.length}</strong> agent(s) régional(aux)</span>
                 <span className="text-[11px] text-slate-400">Liste continue</span>
               </div>
           </div>
         </TabsContent>
 
-        <TabsContent value="subagents" className="space-y-4 mt-0">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-3 bg-white p-3 rounded-lg border border-slate-200/80 shadow-2xs">
+        <TabsContent value="subagents" className="scodi-table-tab-panel gap-3 mt-0">
+          <div className="shrink-0 flex flex-col sm:flex-row sm:items-center gap-3 bg-white p-3 rounded-lg border border-slate-200/80 shadow-2xs">
             <div className="w-full sm:w-1/3">
               <Input
                 placeholder="Rechercher un agent de secteur..."
@@ -634,11 +634,11 @@ export default function AgentsPage() {
             </div>
           </div>
 
-          <div className="bg-white rounded-lg border border-slate-200/80 shadow-2xs overflow-hidden">
+          <div className="scodi-table-card bg-white rounded-lg border border-slate-200/80 shadow-2xs">
           <div
             ref={sectorWindow.scrollRef}
             onScroll={sectorWindow.onScroll}
-            className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-320px))] overflow-y-auto overscroll-y-contain"
+            className="scodi-table-scroll"
           >
                 <table className="w-full min-w-[820px] table-fixed text-sm divide-y divide-gray-200">
                   <colgroup>
@@ -728,7 +728,7 @@ export default function AgentsPage() {
                   </tbody>
                 </table>
               </div>
-              <div className="px-4 py-2 flex items-center justify-between gap-2 text-xs text-muted-foreground bg-slate-50 border-t border-slate-200/80">
+              <div className="shrink-0 px-4 py-2 flex items-center justify-between gap-2 text-xs text-muted-foreground bg-slate-50 border-t border-slate-200/80">
                 <span>Total : <strong className="text-slate-900">{filteredSectorAgents.length}</strong> agent(s) de secteur</span>
                 <span className="text-[11px] text-slate-400">Liste continue</span>
               </div>

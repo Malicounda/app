@@ -178,8 +178,8 @@ export default function SectorRequests() {
   };
 
   return (
-    <div className="container mx-auto px-3 sm:px-6 py-4 sm:py-6 max-w-full overflow-x-hidden">
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-4 gap-2">
+    <div className="scodi-table-page">
+      <div className="shrink-0 flex flex-col md:flex-row justify-between items-start md:items-center gap-2">
         <p className="text-sm sm:text-base text-muted-foreground min-w-0">
           {activeTab === "sector" 
             ? "Gérez les demandes de permis pour votre secteur" 
@@ -187,7 +187,7 @@ export default function SectorRequests() {
         </p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+      <div className="shrink-0 grid grid-cols-1 md:grid-cols-4 gap-3">
         <Card>
           <CardContent className="p-4 flex items-center justify-between">
             <div>
@@ -234,8 +234,8 @@ export default function SectorRequests() {
         </Card>
       </div>
 
-      <Tabs defaultValue="sector" value={activeTab} onValueChange={setActiveTab} className="w-full">
-        <TabsList className="grid w-full grid-cols-1 sm:grid-cols-2 h-auto gap-1">
+      <Tabs defaultValue="sector" value={activeTab} onValueChange={setActiveTab} className="scodi-table-tabs w-full gap-3">
+        <TabsList className="shrink-0 grid w-full grid-cols-1 sm:grid-cols-2 h-auto gap-1">
           <TabsTrigger 
             value="sector" 
             onClick={() => {
@@ -256,9 +256,9 @@ export default function SectorRequests() {
           </TabsTrigger>
         </TabsList>
 
-        <TabsContent value="sector" className="mt-6 space-y-4">
-          <Card className="overflow-hidden">
-            <CardHeader className="p-4 sm:p-6">
+        <TabsContent value="sector" className="scodi-table-tab-panel mt-0">
+          <Card className="scodi-table-card">
+            <CardHeader className="shrink-0 p-4 sm:p-5">
               <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-3">
                 <CardTitle className="text-lg sm:text-xl leading-snug">Demandes pour votre Département ({(user as any)?.departement || user?.zone || "Non défini"})</CardTitle>
                 <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full lg:w-auto">
@@ -286,25 +286,25 @@ export default function SectorRequests() {
                 </div>
               </div>
             </CardHeader>
-            <CardContent>
+            <CardContent className="flex-1 min-h-0 flex flex-col overflow-hidden">
               {isLoading ? (
-                <div className="flex justify-center items-center h-32">
+                <div className="flex-1 flex justify-center items-center h-32">
                   <p>Chargement des demandes...</p>
                 </div>
               ) : error ? (
-                <div className="flex justify-center items-center h-32">
+                <div className="flex-1 flex justify-center items-center h-32">
                   <p className="text-destructive">
                     Erreur lors du chargement des demandes. Veuillez réessayer.
                   </p>
                 </div>
               ) : filteredRequests.length === 0 ? (
-                <div className="flex justify-center items-center h-32">
+                <div className="flex-1 flex justify-center items-center h-32">
                   <p>Liste des demandes traitée par le secteur.</p>
                 </div>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="scodi-table-scroll">
                   <table className="w-full">
-                    <thead>
+                    <thead className="sticky top-0 z-10 bg-slate-50">
                       <tr className="border-b">
                         <th className="text-left py-2 px-2">Chasseur</th>
                         <th className="text-left py-2 px-2">Téléphone</th>
@@ -385,9 +385,9 @@ export default function SectorRequests() {
           </Card>
         </TabsContent>
 
-        <TabsContent value="all" className="mt-6 space-y-4">
-          <Card className="overflow-hidden">
-            <CardHeader className="p-4 sm:p-6">
+        <TabsContent value="all" className="scodi-table-tab-panel mt-0">
+          <Card className="scodi-table-card">
+            <CardHeader className="shrink-0 p-4 sm:p-5">
               <div className="flex flex-col lg:flex-row justify-between items-stretch lg:items-center gap-3">
                 <CardTitle className="text-lg sm:text-xl leading-snug">Toutes les Demandes de Permis</CardTitle>
                 <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2 w-full lg:w-auto">
@@ -415,25 +415,25 @@ export default function SectorRequests() {
                 </div>
               </div>
             </CardHeader>
-            <CardContent>
+            <CardContent className="flex-1 min-h-0 flex flex-col overflow-hidden">
               {isLoading ? (
-                <div className="flex justify-center items-center h-32">
+                <div className="flex-1 flex justify-center items-center h-32">
                   <p>Chargement des demandes...</p>
                 </div>
               ) : error ? (
-                <div className="flex justify-center items-center h-32">
+                <div className="flex-1 flex justify-center items-center h-32">
                   <p className="text-destructive">
                     Erreur lors du chargement des demandes. Veuillez réessayer.
                   </p>
                 </div>
               ) : filteredRequests.length === 0 ? (
-                <div className="flex justify-center items-center h-32">
+                <div className="flex-1 flex justify-center items-center h-32">
                   <p>Aucune demande trouvée.</p>
                 </div>
               ) : (
-                <div className="overflow-x-auto">
+                <div className="scodi-table-scroll">
                   <table className="w-full">
-                    <thead>
+                    <thead className="sticky top-0 z-10 bg-slate-50">
                       <tr className="border-b">
                         <th className="text-left py-2 px-2">Chasseur</th>
                         <th className="text-left py-2 px-2">Date demande</th>

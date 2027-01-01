@@ -306,8 +306,8 @@ export default function Permits() {
 
   return (
     <>
-      <div className="space-y-6">
-        <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-2">
+      <div className="scodi-table-page">
+        <div className="shrink-0 flex flex-col md:flex-row justify-between items-start md:items-center gap-2">
           {/* Scope badge + results count */}
           <div className="flex items-center gap-3">
             <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800">
@@ -328,7 +328,7 @@ export default function Permits() {
           </Button>
         </div>
 
-        <div className="bg-white rounded-lg border border-slate-200/80 shadow-2xs p-3">
+        <div className="shrink-0 bg-white rounded-lg border border-slate-200/80 shadow-2xs p-3">
           <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
             <div className="w-full sm:max-w-md">
               <div className="relative">
@@ -386,17 +386,17 @@ export default function Permits() {
           </div>
         </div>
 
-        <div className="bg-white rounded-lg border border-slate-200/80 shadow-2xs overflow-hidden">
+        <div className="scodi-table-card bg-white rounded-lg border border-slate-200/80 shadow-2xs">
             {isLoading ? (
-              <div className="p-8 text-center">Chargement des permis...</div>
+              <div className="flex-1 flex items-center justify-center p-8 text-center">Chargement des permis...</div>
             ) : error ? (
-              <div className="p-8 text-center text-red-500">Erreur: Impossible de charger les permis</div>
+              <div className="flex-1 flex items-center justify-center p-8 text-center text-red-500">Erreur: Impossible de charger les permis</div>
             ) : filteredPermits && filteredPermits.length > 0 ? (
               <>
               <div
                 ref={permitsWindow.scrollRef}
                 onScroll={permitsWindow.onScroll}
-                className="overflow-x-auto max-h-[max(260px,calc(100dvh-310px))] overflow-y-auto overscroll-y-contain rounded-t-lg print:max-h-none print:overflow-visible relative"
+                className="scodi-table-scroll rounded-t-lg print:max-h-none print:overflow-visible relative"
               >
                 <table className="w-full min-w-[980px] table-fixed divide-y divide-gray-200">
                   <colgroup>
@@ -475,7 +475,7 @@ export default function Permits() {
                   </tbody>
                 </table>
               </div>
-              <div className="px-4 py-2.5 flex justify-between items-center text-xs text-gray-600 bg-gray-50 border-t rounded-b-lg">
+              <div className="shrink-0 px-4 py-2.5 flex justify-between items-center text-xs text-gray-600 bg-gray-50 border-t rounded-b-lg">
                 <span>
                   Total : <strong className="text-gray-900">{filteredPermits.length}</strong> permis
                   {permitsList.length !== filteredPermits.length ? ` sur ${permitsList.length}` : ''}
@@ -484,7 +484,7 @@ export default function Permits() {
               </div>
               </>
             ) : (
-              <div className="p-8 text-center text-gray-500">Aucun permis trouvé</div>
+              <div className="flex-1 flex items-center justify-center p-8 text-center text-gray-500">Aucun permis trouvé</div>
             )}
         </div>
       </div>

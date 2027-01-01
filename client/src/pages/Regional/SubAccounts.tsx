@@ -299,9 +299,9 @@ export default function SubAccounts() {
   }
 
   return (
-    <ResponsivePage>
-      <div className="space-y-4 py-2">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+    <ResponsivePage fullHeight>
+      <div className="scodi-table-page">
+        <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 min-w-0">
             <span className="inline-flex items-center px-2 py-0.5 rounded font-medium bg-green-100 text-green-800">
               Agents Secteur de votre région
@@ -318,11 +318,11 @@ export default function SubAccounts() {
           </Button>
         </div>
 
-        <div className="bg-white rounded-lg border border-slate-200/80 shadow-2xs overflow-hidden">
+        <div className="scodi-table-card bg-white rounded-lg border border-slate-200/80 shadow-2xs">
           <div
             ref={usersWindow.scrollRef}
             onScroll={usersWindow.onScroll}
-            className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-280px))] overflow-y-auto overscroll-y-contain"
+            className="scodi-table-scroll"
           >
               <table className="w-full min-w-[780px] table-fixed text-sm divide-y divide-slate-200">
                 <colgroup>

@@ -179,9 +179,8 @@ export default function SectorPermits() {
   };
 
   return (
-    <div className="w-full py-2 max-w-full overflow-x-hidden text-slate-950">
-      <div className="space-y-4">
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
+    <div className="scodi-table-page text-slate-950">
+        <div className="shrink-0 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
           <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
             <span className="inline-flex items-center px-2 py-0.5 rounded font-medium bg-green-100 text-green-800">
               Permis du secteur
@@ -202,7 +201,7 @@ export default function SectorPermits() {
           </div>
         </div>
 
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-lg border border-slate-200/80 shadow-2xs">
+        <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-lg border border-slate-200/80 shadow-2xs">
           <div className="relative w-full sm:max-w-md">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 pointer-events-none" />
             <Input
@@ -251,19 +250,19 @@ export default function SectorPermits() {
           </div>
         </div>
 
-        <div className="bg-white border border-slate-200/80 shadow-2xs rounded-lg overflow-hidden">
+        <div className="scodi-table-card bg-white border border-slate-200/80 shadow-2xs rounded-lg">
             {isLoading ? (
-              <div className="flex justify-center items-center h-32 text-sm font-medium text-slate-800">
+              <div className="flex-1 flex justify-center items-center h-32 text-sm font-medium text-slate-800">
                 <p>Chargement des permis...</p>
               </div>
             ) : error ? (
-              <div className="flex justify-center items-center h-32">
+              <div className="flex-1 flex justify-center items-center h-32">
                 <p className="text-destructive text-sm font-medium">
                   Erreur lors du chargement des permis. Veuillez réessayer.
                 </p>
               </div>
             ) : filteredPermits.length === 0 ? (
-              <div className="flex justify-center items-center h-32 text-sm font-medium text-slate-800 px-4 text-center">
+              <div className="flex-1 flex justify-center items-center h-32 text-sm font-medium text-slate-800 px-4 text-center">
                 <p>
                   {permitCounts.total === 0
                     ? "Aucun permis délivré par votre secteur pour le moment."
@@ -271,9 +270,9 @@ export default function SectorPermits() {
                 </p>
               </div>
             ) : (
-              <div className="overflow-x-auto">
+              <div className="scodi-table-scroll">
                 <table className="w-full text-xs sm:text-sm border-collapse">
-                  <thead>
+                  <thead className="sticky top-0 z-10 bg-slate-50">
                     <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider text-slate-900">
                       <th className="text-left py-2.5 px-4">N° Permis</th>
                       <th className="text-left py-2.5 px-3">Chasseur</th>
@@ -338,7 +337,6 @@ export default function SectorPermits() {
               </div>
             )}
         </div>
-      </div>
 
     {selectedPermitId && (
       <PermitDetails

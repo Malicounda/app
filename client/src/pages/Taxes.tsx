@@ -146,9 +146,9 @@ export default function Taxes() {
 
   return (
     <>
-      <div className="w-full max-w-full min-w-0 space-y-4 pb-6">
+      <div className="scodi-table-page">
         {/* En-tête responsive (jamais tronqué horizontalement) */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
+        <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">
               {scopeLabel}
@@ -174,8 +174,8 @@ export default function Taxes() {
           )}
         </div>
 
-        {/* Barre de recherche & actions */}
-        <Card className="border border-slate-200 shadow-2xs w-full min-w-0">
+        {/* Barre de recherche et actions */}
+        <Card className="shrink-0 border border-slate-200 shadow-2xs w-full min-w-0">
           <CardContent className="p-3 sm:p-4">
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 min-w-0">
               <div className="relative flex-1 min-w-0">
@@ -216,22 +216,22 @@ export default function Taxes() {
         </Card>
 
         {/* Contenu : cartes fluides sur mobile/APK + tableau scrollable sur desktop */}
-        <Card className="border border-slate-200 shadow-2xs w-full min-w-0 overflow-hidden">
-          <CardContent className="p-0">
+        <Card className="scodi-table-card border border-slate-200 shadow-2xs w-full min-w-0 overflow-hidden">
+          <CardContent className="p-0 flex-1 min-h-0 flex flex-col overflow-hidden">
             {isLoading && list.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500">Chargement des taxes...</div>
+              <div className="flex-1 flex items-center justify-center p-8 text-center text-sm text-slate-500">Chargement des taxes...</div>
             ) : error ? (
-              <div className="p-8 text-center text-sm text-red-600">
+              <div className="flex-1 flex items-center justify-center p-8 text-center text-sm text-red-600">
                 Impossible de charger les taxes. Veuillez réessayer.
               </div>
             ) : filteredTaxes.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500">
+              <div className="flex-1 flex items-center justify-center p-8 text-center text-sm text-slate-500">
                 Aucune taxe d&apos;abattage trouvée
               </div>
             ) : (
               <>
                 {/* Vue mobile / APK : cartes tactiles sans débordement horizontal */}
-                <div className="md:hidden divide-y divide-slate-100 max-h-[max(260px,calc(100dvh-310px))] overflow-y-auto overscroll-y-contain">
+                <div className="md:hidden divide-y divide-slate-100 scodi-table-scroll">
                   {filteredTaxes.map((tax) => (
                     <div key={tax.id} className="p-3.5 space-y-2 bg-white">
                       <div className="flex items-start justify-between gap-2">
@@ -308,7 +308,7 @@ export default function Taxes() {
                 <div
                   ref={taxesWindow.scrollRef}
                   onScroll={taxesWindow.onScroll}
-                  className="hidden md:block w-full overflow-x-auto max-h-[max(260px,calc(100dvh-310px))] overflow-y-auto overscroll-y-contain"
+                  className="hidden md:block scodi-table-scroll"
                 >
                   <table className="w-full min-w-[840px] table-fixed divide-y divide-slate-200">
                     <colgroup>
@@ -431,7 +431,7 @@ export default function Taxes() {
                 </div>
 
                 {/* Pied de synthèse */}
-                <div className="px-4 py-2.5 flex justify-between items-center gap-2 text-xs bg-slate-50 border-t border-slate-200 text-slate-600">
+                <div className="shrink-0 px-4 py-2.5 flex justify-between items-center gap-2 text-xs bg-slate-50 border-t border-slate-200 text-slate-600">
                   <span>
                     Total : <strong className="text-slate-900">{filteredTaxes.length}</strong> taxe{filteredTaxes.length > 1 ? "s" : ""}
                     {list.length !== filteredTaxes.length ? ` sur ${list.length}` : ""}

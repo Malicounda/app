@@ -915,9 +915,9 @@ export default function DevicesPage() {
   };
 
   return (
-    <div className="space-y-4 w-full min-w-0 py-2">
+    <div className="scodi-table-page">
       {/* Ligne d'en-tête sobre directement sur le fond neutre */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground min-w-0">
           <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded font-semibold bg-emerald-100 text-emerald-800">
             <MonitorSmartphone className="h-3.5 w-3.5 shrink-0" />
@@ -961,7 +961,7 @@ export default function DevicesPage() {
       </div>
 
       {/* Onglets horizontaux fluides */}
-      <ScrollableTabsBar className="border-b border-border">
+      <ScrollableTabsBar className="shrink-0 border-b border-border">
         <div role="tablist" className="inline-flex items-center gap-1 min-w-max">
           {(
             [
@@ -993,8 +993,8 @@ export default function DevicesPage() {
 
       {/* ONGLET 1 : TERMINAUX ET UTILISATEURS */}
       {activeTab === "users" && (
-        <div className="space-y-3">
-          <div className="bg-card rounded-lg border border-border shadow-2xs p-3 flex flex-col md:flex-row md:items-center gap-2.5 justify-between">
+        <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
+          <div className="shrink-0 bg-card rounded-lg border border-border shadow-2xs p-3 flex flex-col md:flex-row md:items-center gap-2.5 justify-between">
             <div className="relative w-full md:max-w-sm">
               <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
               <Input
@@ -1109,9 +1109,9 @@ export default function DevicesPage() {
             </div>
           </div>
 
-          <div className="bg-card rounded-lg border border-border shadow-2xs overflow-hidden">
+          <div className="scodi-table-card bg-card rounded-lg border border-border shadow-2xs">
             {loadingUsers ? (
-              <div className="py-12 flex items-center justify-center gap-2 text-sm text-muted-foreground">
+              <div className="flex-1 py-12 flex items-center justify-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="h-5 w-5 animate-spin" />
                 Chargement des terminaux...
               </div>
@@ -1120,7 +1120,7 @@ export default function DevicesPage() {
                 <div
                   ref={usersWindow.scrollRef}
                   onScroll={usersWindow.onScroll}
-                  className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-390px))] overflow-y-auto overscroll-y-contain"
+                  className="scodi-table-scroll"
                 >
                   <table className="w-full min-w-[1060px] table-fixed text-xs sm:text-sm divide-y divide-border">
                     <colgroup>
@@ -1407,7 +1407,7 @@ export default function DevicesPage() {
                     </tbody>
                   </table>
                 </div>
-                <div className="px-4 py-2 flex items-center justify-between text-xs text-muted-foreground bg-muted/40 border-t border-border">
+                <div className="shrink-0 px-4 py-2 flex items-center justify-between text-xs text-muted-foreground bg-muted/40 border-t border-border">
                   <span>
                     Total : <strong className="text-foreground">{filteredUsers.length}</strong> utilisateur(s)
                   </span>
@@ -1421,10 +1421,10 @@ export default function DevicesPage() {
 
       {/* ONGLET 2 : BUILDS AUTORISÉS */}
       {activeTab === "builds" && (
-        <div className="space-y-3">
+        <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
           {/* Empreintes détectées automatiquement sur le terrain (autorisation 1 clic) */}
           {observedBuilds.length > 0 && (
-            <div className="bg-emerald-50/70 dark:bg-emerald-950/30 rounded-lg border border-emerald-200 dark:border-emerald-800/70 overflow-hidden">
+            <div className="shrink-0 max-h-[220px] overflow-y-auto bg-emerald-50/70 dark:bg-emerald-950/30 rounded-lg border border-emerald-200 dark:border-emerald-800/70">
               <div className="px-3.5 py-2.5 border-b border-emerald-200/80 dark:border-emerald-800/70 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-semibold text-emerald-900 dark:text-emerald-200">
                   <Sparkles className="h-4 w-4 text-emerald-700 shrink-0" />
@@ -1500,14 +1500,14 @@ export default function DevicesPage() {
             </div>
           )}
 
-          <div className="bg-card rounded-lg border border-border shadow-2xs overflow-hidden">
+          <div className="scodi-table-card bg-card rounded-lg border border-border shadow-2xs">
             {loadingBuilds ? (
-              <div className="py-12 flex items-center justify-center gap-2 text-sm text-muted-foreground">
+              <div className="flex-1 py-12 flex items-center justify-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="h-5 w-5 animate-spin" />
                 Chargement des builds officiels...
               </div>
             ) : builds.length === 0 ? (
-              <div className="py-12 px-4 text-center space-y-2">
+              <div className="flex-1 flex flex-col items-center justify-center py-12 px-4 text-center space-y-2">
                 <Shield className="h-8 w-8 mx-auto text-muted-foreground/60" />
                 <div className="text-sm font-semibold text-foreground">
                   Aucun build officiel enregistré (mode observation actif)
@@ -1517,7 +1517,7 @@ export default function DevicesPage() {
                 </p>
               </div>
             ) : (
-              <div className="w-full overflow-x-auto">
+              <div className="scodi-table-scroll">
                 <table className="w-full min-w-[920px] table-fixed text-xs sm:text-sm divide-y divide-border">
                   <colgroup>
                     <col className="w-[9%]" />
@@ -1528,7 +1528,7 @@ export default function DevicesPage() {
                     <col className="w-[14%]" />
                     <col className="w-[8%]" />
                   </colgroup>
-                  <thead className="bg-muted/60 text-[11px] uppercase tracking-wider text-muted-foreground">
+                  <thead className="bg-muted/60 sticky top-0 z-10 text-[11px] uppercase tracking-wider text-muted-foreground">
                     <tr>
                       <th className="px-3 py-2.5 text-left font-semibold truncate">Client</th>
                       <th className="px-3 py-2.5 text-left font-semibold truncate">Application</th>
@@ -1660,8 +1660,8 @@ export default function DevicesPage() {
 
       {/* ONGLET 3 : JOURNAL DE SÉCURITÉ TERMINAUX */}
       {activeTab === "audit" && (
-        <div className="space-y-3">
-          <div className="bg-card rounded-lg border border-border shadow-2xs p-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex-1 min-h-0 flex flex-col gap-3 overflow-hidden">
+          <div className="shrink-0 bg-card rounded-lg border border-border shadow-2xs p-3 flex flex-wrap items-center justify-between gap-2">
             <Select value={auditActionFilter} onValueChange={setAuditActionFilter}>
               <SelectTrigger className="w-[240px] h-9 text-xs bg-background">
                 <SelectValue placeholder="Filtrer par événement" />
@@ -1682,9 +1682,9 @@ export default function DevicesPage() {
             </span>
           </div>
 
-          <div className="bg-card rounded-lg border border-border shadow-2xs overflow-hidden">
+          <div className="scodi-table-card bg-card rounded-lg border border-border shadow-2xs">
             {loadingAudit ? (
-              <div className="py-12 flex items-center justify-center gap-2 text-sm text-muted-foreground">
+              <div className="flex-1 py-12 flex items-center justify-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="h-5 w-5 animate-spin" />
                 Chargement du journal...
               </div>
@@ -1692,7 +1692,7 @@ export default function DevicesPage() {
               <div
                 ref={auditWindow.scrollRef}
                 onScroll={auditWindow.onScroll}
-                className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-390px))] overflow-y-auto overscroll-y-contain"
+                className="scodi-table-scroll"
               >
                 <table className="w-full min-w-[920px] table-fixed text-xs divide-y divide-border">
                   <colgroup>

@@ -348,9 +348,9 @@ export default function SuperAdminHuntersRegistryTab() {
   };
 
   return (
-    <div className="space-y-3 min-w-0">
+    <div className="scodi-table-page">
       {/* Bandeau autonome de recherche, filtres (domicile + lieu d'enregistrement) et actions - sans grande carte englobante */}
-      <div className="bg-card border border-border rounded-lg p-3 flex flex-wrap items-center gap-2 shadow-2xs">
+      <div className="shrink-0 bg-card border border-border rounded-lg p-3 flex flex-wrap items-center gap-2 shadow-2xs">
         <div className="relative flex-1 min-w-[200px]">
           <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
           <Input
@@ -447,11 +447,11 @@ export default function SuperAdminHuntersRegistryTab() {
       </div>
 
       {/* Tableau autonome virtualisé (table-fixed + colgroup + hauteur de ligne constante) */}
-      <div className="bg-card border border-border rounded-lg overflow-hidden shadow-2xs">
+      <div className="scodi-table-card bg-card border border-border rounded-lg shadow-2xs">
         <div
           ref={tableWindow.scrollRef}
           onScroll={tableWindow.onScroll}
-          className="max-h-[540px] overflow-auto"
+          className="scodi-table-scroll"
         >
           <table className="w-full min-w-[960px] table-fixed text-xs border-collapse">
             <colgroup>

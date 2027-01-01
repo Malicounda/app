@@ -521,9 +521,9 @@ export default function PermitRequestReception() {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="scodi-table-page">
       {/* Filtres et recherche */}
-      <div className="flex flex-wrap justify-between items-center bg-gray-50 p-3 rounded-lg shadow-sm gap-4">
+      <div className="shrink-0 flex flex-wrap justify-between items-center bg-white p-3 rounded-lg border border-slate-200/80 shadow-2xs gap-4">
         <div className="flex items-center gap-4 w-full md:w-auto flex-1">
           <div className="relative w-full max-w-md">
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400 h-4 w-4" />
@@ -644,7 +644,7 @@ export default function PermitRequestReception() {
 
       {/* Badges de filtres actifs */}
       {(filterStatus || filterRegion || searchTerm) && (
-        <div className="flex flex-wrap gap-2 items-center px-1">
+        <div className="shrink-0 flex flex-wrap gap-2 items-center px-1">
           <span className="text-xs font-semibold text-slate-400">Filtres actifs :</span>
           {searchTerm && (
             <Badge variant="secondary" className="gap-1 text-xs px-2 py-0.5 rounded-full">
@@ -684,17 +684,17 @@ export default function PermitRequestReception() {
       )}
 
       {/* Tableau des demandes */}
-      <div className="bg-white rounded-md shadow-sm">
+      <div className="scodi-table-card bg-white rounded-lg border border-slate-200/80 shadow-2xs">
         {isLoading ? (
-          <div className="p-8 text-center">Chargement des demandes...</div>
+          <div className="flex-1 flex items-center justify-center p-8 text-center">Chargement des demandes...</div>
         ) : error ? (
-          <div className="p-8 text-center text-red-500">Erreur: Impossible de charger les demandes</div>
+          <div className="flex-1 flex items-center justify-center p-8 text-center text-red-500">Erreur: Impossible de charger les demandes</div>
         ) : filteredRequests.length > 0 ? (
-          <div className="rounded-lg overflow-hidden">
+          <div className="flex-1 min-h-0 flex flex-col rounded-lg overflow-hidden">
             <div
               ref={requestsWindow.scrollRef}
               onScroll={requestsWindow.onScroll}
-              className="overflow-x-auto max-h-[max(260px,calc(100dvh-330px))] overflow-y-auto overscroll-y-contain"
+              className="scodi-table-scroll"
             >
               <table className="w-full min-w-[960px] table-fixed text-sm divide-y divide-slate-200">
                 <colgroup>
@@ -793,7 +793,7 @@ export default function PermitRequestReception() {
               </table>
             </div>
             {filteredRequests.length > 0 && (
-              <div className="px-4 py-2.5 flex justify-between items-center text-xs text-muted-foreground bg-gray-50 border-t">
+              <div className="shrink-0 px-4 py-2.5 flex justify-between items-center text-xs text-muted-foreground bg-gray-50 border-t">
                 <span>
                   Total : <strong className="text-slate-900">{filteredRequests.length}</strong> demande{filteredRequests.length > 1 ? 's' : ''}
                   {countTotal !== filteredRequests.length ? ` sur ${countTotal}` : ''}
@@ -803,7 +803,7 @@ export default function PermitRequestReception() {
             )}
           </div>
         ) : (
-          <div className="p-8 text-center text-gray-500">Aucune demande trouvée</div>
+          <div className="flex-1 flex items-center justify-center p-8 text-center text-gray-500">Aucune demande trouvée</div>
         )}
       </div>
 

@@ -1159,9 +1159,9 @@ export default function ApkHistoryPage() {
   ];
 
   return (
-    <div className="w-full min-w-0 mx-auto p-2 sm:p-4 md:p-8 max-w-7xl flex flex-col min-h-[calc(100dvh-110px)] md:h-[calc(100dvh-80px)]">
+    <div className="scodi-table-page mx-auto max-w-7xl">
       {/* Barre supérieure compacte avec bouton unique d'export classeur multi-onglets */}
-      <div className="mb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <p className="text-xs sm:text-sm opacity-75">Suivi dynamique des sessions, alertes, messages et diagnostics (APK, Desktop et Web)</p>
 
         {showExportCsv && (

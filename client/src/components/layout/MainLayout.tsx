@@ -507,6 +507,40 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
           <UpdateRecommendedBanner />
 
           {/* Main Section - responsive */}
+          {(() => {
+            const normalizedPath = (location || '').replace(/\/+$/, '');
+            const isFullHeightTableRoute =
+              !chromeless &&
+              !hideAmodiataireChrome &&
+              !hidePilotageChrome &&
+              (
+                normalizedPath === '/hunters' ||
+                normalizedPath === '/sector-hunters' ||
+                normalizedPath === '/permits' ||
+                normalizedPath === '/sector-permits' ||
+                normalizedPath === '/permit-requests' ||
+                normalizedPath === '/permit-requests-reception' ||
+                normalizedPath === '/sector-requests' ||
+                normalizedPath === '/taxes' ||
+                normalizedPath === '/guides' ||
+                normalizedPath === '/regional-guides' ||
+                normalizedPath === '/sector-guides' ||
+                normalizedPath === '/amodiataires' ||
+                normalizedPath === '/agents' ||
+                normalizedPath === '/subaccounts' ||
+                normalizedPath === '/sector-agents' ||
+                normalizedPath === '/accounts' ||
+                normalizedPath === '/history' ||
+                normalizedPath === '/admin/history' ||
+                normalizedPath === '/changeprofil' ||
+                normalizedPath === '/superadmin/agents' ||
+                normalizedPath === '/superadmin/affectations' ||
+                normalizedPath === '/superadmin/roles-metier' ||
+                normalizedPath === '/superadmin/apk-history' ||
+                normalizedPath === '/superadmin/devices' ||
+                normalizedPath === '/superadmin/ia-especes'
+              );
+            return (
           <main
             id="main-content"
             tabIndex={-1}
@@ -515,7 +549,9 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
               "main-content flex-1 min-h-0 overflow-x-hidden transition-colors duration-200",
               isChromelessViewportLocked || hideAmodiataireChrome || hidePilotageChrome || location === '/especes-fauniques'
                 ? "overflow-hidden flex flex-col"
-                : "overflow-y-auto",
+                : isFullHeightTableRoute
+                  ? "overflow-y-auto main-content-fullheight"
+                  : "overflow-y-auto",
               hideAmodiataireChrome && !smsChatOpen
                 ? "pb-14 sm:pb-0"
                 : "",
@@ -524,7 +560,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                 : chromeless ? "bg-[#f8fafc]" : "bg-[#f4f6f9]",
             ].join(' ')}
             style={{
-              scrollbarGutter: (isChromelessViewportLocked || hideAmodiataireChrome || hidePilotageChrome || location === '/especes-fauniques') ? undefined : 'stable',
+              scrollbarGutter: (isChromelessViewportLocked || hideAmodiataireChrome || hidePilotageChrome || location === '/especes-fauniques' || isFullHeightTableRoute) ? undefined : 'stable',
               WebkitOverflowScrolling: 'touch',
               overscrollBehaviorY: 'contain',
               touchAction: 'pan-x pan-y',
@@ -597,7 +633,7 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                 </Suspense>
               </div>
             ) : (
-              <div className="page-frame-container">
+              <div className={isFullHeightTableRoute ? "page-frame-container page-frame-fullheight" : "page-frame-container"}>
                 <div className={isPilotagePage ? "page-frame-inner page-frame-wide" : "page-frame-inner"}>
                   <Suspense fallback={<PageLoader />}>
                     {children}
@@ -606,6 +642,8 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
               </div>
             )}
           </main>
+            );
+          })()}
         </div>
       </div>
 

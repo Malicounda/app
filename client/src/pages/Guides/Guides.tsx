@@ -259,11 +259,11 @@ export default function GuidesPage() {
   // Rendu du tableau virtualisé de guides (liste continue avec barre dédiée)
   const renderGuidesTable = (guides: GuideWithAssociationCounts[]) => {
     return (
-      <div className="bg-white rounded-lg border border-slate-200/80 shadow-2xs overflow-hidden">
+      <div className="scodi-table-card bg-white rounded-lg border border-slate-200/80 shadow-2xs">
         <div
           ref={guidesWindow.scrollRef}
           onScroll={guidesWindow.onScroll}
-          className="overflow-x-auto max-h-[max(260px,calc(100dvh-310px))] overflow-y-auto overscroll-y-contain"
+          className="scodi-table-scroll"
         >
         <table className="w-full min-w-[860px] table-fixed text-sm divide-y divide-slate-200">
           <colgroup>
@@ -432,7 +432,7 @@ export default function GuidesPage() {
         </table>
         </div>
         {guides.length > 0 && (
-          <div className="px-4 py-2.5 flex justify-between items-center text-xs text-muted-foreground bg-gray-50 border-t">
+          <div className="shrink-0 px-4 py-2.5 flex justify-between items-center text-xs text-muted-foreground bg-gray-50 border-t">
             <span>Total : <strong className="text-slate-900">{guides.length}</strong> guide(s)</span>
             <span className="text-[11px] text-slate-400">Liste continue</span>
           </div>
@@ -451,7 +451,7 @@ export default function GuidesPage() {
   }
 
   return (
-    <div className="flex-1 space-y-4 py-2">
+    <div className="scodi-table-page">
       {/* Boîte de dialogue pour confirmer la suppression d'un guide */}
       <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
         <AlertDialogContent>
@@ -475,12 +475,12 @@ export default function GuidesPage() {
         </AlertDialogContent>
       </AlertDialog>
       {showAddForm ? (
-        <div className="mb-6">
+        <div className="flex-1 min-h-0 overflow-y-auto pb-4">
           <HuntingGuideForm onCancel={() => setShowAddForm(false)} />
         </div>
       ) : (
-        <Tabs defaultValue="all" value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <Tabs defaultValue="all" value={activeTab} onValueChange={setActiveTab} className="scodi-table-tabs gap-3">
+          <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
               <span className="inline-flex items-center px-2 py-0.5 rounded font-medium bg-green-100 text-green-800">
                 Guides de chasse
@@ -492,7 +492,7 @@ export default function GuidesPage() {
             </Button>
           </div>
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-lg border border-slate-200/80 shadow-2xs">
+          <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-lg border border-slate-200/80 shadow-2xs">
             <div className="relative w-full sm:max-w-md">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
               <Input
@@ -509,43 +509,43 @@ export default function GuidesPage() {
             </TabsList>
           </div>
 
-          <TabsContent value="all" className="mt-0">
+          <TabsContent value="all" className="scodi-table-tab-panel mt-0">
             {isLoading ? (
-              <div className="bg-white rounded-lg border border-slate-200/80 flex justify-center py-10">
+              <div className="scodi-table-card bg-white rounded-lg border border-slate-200/80 flex items-center justify-center py-10">
                 <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
               </div>
             ) : filteredGuides.length > 0 ? (
               renderGuidesTable(filteredGuides)
             ) : (
-              <div className="bg-white rounded-lg border border-slate-200/80 flex flex-col items-center justify-center py-10 text-center">
+              <div className="scodi-table-card bg-white rounded-lg border border-slate-200/80 flex flex-col items-center justify-center py-10 text-center">
                 <p className="text-muted-foreground text-sm">Aucun guide de chasse trouvé</p>
               </div>
             )}
           </TabsContent>
 
-          <TabsContent value="active" className="mt-0">
+          <TabsContent value="active" className="scodi-table-tab-panel mt-0">
             {isLoading ? (
-              <div className="bg-white rounded-lg border border-slate-200/80 flex justify-center py-10">
+              <div className="scodi-table-card bg-white rounded-lg border border-slate-200/80 flex items-center justify-center py-10">
                 <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
               </div>
             ) : filteredGuides.filter(g => g.isActive).length > 0 ? (
               renderGuidesTable(filteredGuides.filter(g => g.isActive))
             ) : (
-              <div className="bg-white rounded-lg border border-slate-200/80 flex flex-col items-center justify-center py-10 text-center">
+              <div className="scodi-table-card bg-white rounded-lg border border-slate-200/80 flex flex-col items-center justify-center py-10 text-center">
                 <p className="text-muted-foreground text-sm">Aucun guide de chasse actif trouvé</p>
               </div>
             )}
           </TabsContent>
 
-          <TabsContent value="inactive" className="mt-0">
+          <TabsContent value="inactive" className="scodi-table-tab-panel mt-0">
             {isLoading ? (
-              <div className="bg-white rounded-lg border border-slate-200/80 flex justify-center py-10">
+              <div className="scodi-table-card bg-white rounded-lg border border-slate-200/80 flex items-center justify-center py-10">
                 <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
               </div>
             ) : filteredGuides.filter(g => !g.isActive).length > 0 ? (
               renderGuidesTable(filteredGuides.filter(g => !g.isActive))
             ) : (
-              <div className="bg-white rounded-lg border border-slate-200/80 flex flex-col items-center justify-center py-10 text-center">
+              <div className="scodi-table-card bg-white rounded-lg border border-slate-200/80 flex flex-col items-center justify-center py-10 text-center">
                 <p className="text-muted-foreground text-sm">Aucun guide de chasse inactif trouvé</p>
               </div>
             )}

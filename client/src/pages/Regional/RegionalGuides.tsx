@@ -20,6 +20,7 @@ import { HuntingGuide } from "@shared/schema";
 import { useQuery } from "@tanstack/react-query";
 import {
     CheckCircle,
+    CreditCard,
     Edit,
     Eye,
     Loader2,
@@ -28,6 +29,7 @@ import {
     Phone,
     Plus,
     Search,
+    User,
     UserX
 } from "lucide-react";
 import { useState } from "react";
@@ -67,11 +69,12 @@ export default function RegionalGuidesPage() {
     );
   });
 
-  // Visualiser les détails d'un guide
+  // Visualiser les détails d'un guide (différé d'une frame après fermeture du DropdownMenu)
   const viewGuideDetails = (guide: HuntingGuide) => {
-    console.log('[RegionalGuides] Open view modal for guide:', guide);
     setViewGuide(guide);
-    setShowViewDialog(true);
+    requestAnimationFrame(() => {
+      setShowViewDialog(true);
+    });
   };
 
   const toggleGuideStatus = async (id: number, isActive: boolean) => {
@@ -90,9 +93,10 @@ export default function RegionalGuidesPage() {
   // Rendu du tableau de guides
   const renderGuidesTable = (guides: HuntingGuide[]) => {
     return (
-      <div className="w-full overflow-x-auto bg-white rounded-lg border border-slate-200/80 shadow-2xs">
+      <div className="scodi-table-card bg-white rounded-lg border border-slate-200/80 shadow-2xs">
+        <div className="scodi-table-scroll">
         <Table className="min-w-full text-sm">
-          <TableHeader>
+          <TableHeader className="sticky top-0 z-10 bg-slate-50">
             <TableRow>
               <TableHead>Nom</TableHead>
               <TableHead>Téléphone</TableHead>
@@ -189,6 +193,7 @@ export default function RegionalGuidesPage() {
             )}
           </TableBody>
         </Table>
+        </div>
       </div>
     );
   };
@@ -203,8 +208,8 @@ export default function RegionalGuidesPage() {
   }
 
   return (
-    <ResponsivePage>
-        <div className="space-y-4">
+    <ResponsivePage fullHeight>
+        <div className="scodi-table-page">
           {showAddForm && (
             <Dialog open={showAddForm} onOpenChange={setShowAddForm}>
               <DialogContent className="max-w-2xl w-[90vw] sm:w-full max-h-[90vh] overflow-y-auto p-0">
@@ -216,8 +221,8 @@ export default function RegionalGuidesPage() {
             </Dialog>
           )}
 
-          <Tabs defaultValue="all" className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <Tabs defaultValue="all" className="scodi-table-tabs gap-3">
+            <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
                 <span className="inline-flex items-center px-2 py-0.5 rounded font-medium bg-green-100 text-green-800">
                   Guides de la région
@@ -231,7 +236,7 @@ export default function RegionalGuidesPage() {
               )}
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-lg border border-slate-200/80 shadow-2xs">
+            <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white p-3 rounded-lg border border-slate-200/80 shadow-2xs">
               <div className="relative w-full sm:max-w-md">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                 <Input
@@ -248,43 +253,43 @@ export default function RegionalGuidesPage() {
               </TabsList>
             </div>
 
-            <TabsContent value="all" className="mt-0">
+            <TabsContent value="all" className="scodi-table-tab-panel mt-0">
               {isLoading ? (
-                <div className="bg-white rounded-lg border border-slate-200/80 flex justify-center py-10">
+                <div className="scodi-table-card bg-white rounded-lg border border-slate-200/80 flex items-center justify-center py-10">
                   <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
                 </div>
               ) : filteredGuides.length > 0 ? (
                 renderGuidesTable(filteredGuides)
               ) : (
-                <div className="bg-white rounded-lg border border-slate-200/80 flex flex-col items-center justify-center py-10 text-center">
+                <div className="scodi-table-card bg-white rounded-lg border border-slate-200/80 flex flex-col items-center justify-center py-10 text-center">
                   <p className="text-muted-foreground text-sm">Aucun guide de chasse trouvé dans votre région</p>
                 </div>
               )}
             </TabsContent>
 
-            <TabsContent value="active" className="mt-0">
+            <TabsContent value="active" className="scodi-table-tab-panel mt-0">
               {isLoading ? (
-                <div className="bg-white rounded-lg border border-slate-200/80 flex justify-center py-10">
+                <div className="scodi-table-card bg-white rounded-lg border border-slate-200/80 flex items-center justify-center py-10">
                   <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
                 </div>
               ) : filteredGuides.filter(g => g.isActive).length > 0 ? (
                 renderGuidesTable(filteredGuides.filter(g => g.isActive))
               ) : (
-                <div className="bg-white rounded-lg border border-slate-200/80 flex flex-col items-center justify-center py-10 text-center">
+                <div className="scodi-table-card bg-white rounded-lg border border-slate-200/80 flex flex-col items-center justify-center py-10 text-center">
                   <p className="text-muted-foreground text-sm">Aucun guide de chasse actif trouvé dans votre région</p>
                 </div>
               )}
             </TabsContent>
 
-            <TabsContent value="inactive" className="mt-0">
+            <TabsContent value="inactive" className="scodi-table-tab-panel mt-0">
               {isLoading ? (
-                <div className="bg-white rounded-lg border border-slate-200/80 flex justify-center py-10">
+                <div className="scodi-table-card bg-white rounded-lg border border-slate-200/80 flex items-center justify-center py-10">
                   <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
                 </div>
               ) : filteredGuides.filter(g => !g.isActive).length > 0 ? (
                 renderGuidesTable(filteredGuides.filter(g => !g.isActive))
               ) : (
-                <div className="bg-white rounded-lg border border-slate-200/80 flex flex-col items-center justify-center py-10 text-center">
+                <div className="scodi-table-card bg-white rounded-lg border border-slate-200/80 flex flex-col items-center justify-center py-10 text-center">
                   <p className="text-muted-foreground text-sm">Aucun guide de chasse inactif trouvé dans votre région</p>
                 </div>
               )}
@@ -320,55 +325,98 @@ export default function RegionalGuidesPage() {
         </Dialog>
       )}
 
-      <Dialog open={showViewDialog} onOpenChange={(open) => {
-        if (!open) setViewGuide(null);
-        setShowViewDialog(open);
-      }}>
-        <DialogContent className="sm:max-w-[500px] w-[90vw] z-[1000]">
-          <DialogHeader className="text-center">
-            <DialogTitle>
-              {viewGuide ? (
-                <>Détails du Guide: {viewGuide.lastName} {viewGuide.firstName}</>
-              ) : (
-                'Détails du Guide'
-              )}
-            </DialogTitle>
-          </DialogHeader>
-          {viewGuide ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 py-2">
-              <div>
-                <div className="text-xs text-muted-foreground">Téléphone</div>
-                <div className="font-medium">{viewGuide.phone}</div>
-              </div>
-              <div>
-                <div className="text-xs text-muted-foreground">N° pièce d'identité</div>
-                <div className="font-medium">{viewGuide.idNumber}</div>
-              </div>
-              <div>
-                <div className="text-xs text-muted-foreground">Département</div>
-                <div className="font-medium">{((viewGuide as any).departement || (viewGuide as any).zone) ?? ""}</div>
-              </div>
-              <div>
-                <div className="text-xs text-muted-foreground">Région</div>
-                <div className="font-medium">{viewGuide.region}</div>
-              </div>
-              <div>
-                <div className="text-xs text-muted-foreground">Statut</div>
-                <div>
-                  <Badge
-                    variant={viewGuide.isActive ? "outline" : "destructive"}
-                    className={viewGuide.isActive ? "bg-green-50 text-green-700 hover:bg-green-50" : ""}
-                  >
-                    {viewGuide.isActive ? 'Actif' : 'Inactif'}
-                  </Badge>
+      <Dialog
+        open={showViewDialog}
+        onOpenChange={(open) => {
+          setShowViewDialog(open);
+          if (!open) setViewGuide(null);
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-md max-h-[min(88dvh,calc(100dvh-2rem))] flex flex-col p-0 gap-0 overflow-hidden rounded-2xl">
+          <DialogHeader className="shrink-0 px-5 py-4 border-b border-slate-200 bg-slate-50/80 text-left pr-5">
+            <div className="flex items-start justify-between gap-3 min-w-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="h-9 w-9 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center shrink-0">
+                  <User className="h-4 w-4" />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                    Détails du Guide
+                  </p>
+                  <DialogTitle className="text-base font-bold text-slate-900 leading-snug truncate">
+                    {viewGuide ? `${viewGuide.lastName} ${viewGuide.firstName}` : "Guide de chasse"}
+                  </DialogTitle>
                 </div>
               </div>
+              {viewGuide && (
+                <Badge
+                  variant={viewGuide.isActive ? "outline" : "destructive"}
+                  className={`shrink-0 ${viewGuide.isActive ? "bg-emerald-50 text-emerald-700 border-emerald-200" : ""}`}
+                >
+                  {viewGuide.isActive ? "Actif" : "Inactif"}
+                </Badge>
+              )}
             </div>
-          ) : (
-            <div className="py-4 text-muted-foreground text-sm">Chargement…</div>
-          )}
-          <div className="flex justify-end">
-            <Button variant="outline" onClick={() => { setShowViewDialog(false); setViewGuide(null); }}>Fermer</Button>
+          </DialogHeader>
+
+          <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4">
+            {viewGuide ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="rounded-lg border border-slate-200/80 bg-slate-50/60 px-3 py-2.5 min-w-0">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                    <Phone className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    <span>Téléphone</span>
+                  </div>
+                  <div className="mt-1 text-sm font-semibold text-slate-900 break-words tabular-nums">
+                    {viewGuide.phone || "-"}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200/80 bg-slate-50/60 px-3 py-2.5 min-w-0">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                    <CreditCard className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    <span>N° pièce d&apos;identité</span>
+                  </div>
+                  <div className="mt-1 text-sm font-semibold text-slate-900 font-mono break-all">
+                    {viewGuide.idNumber || "-"}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200/80 bg-slate-50/60 px-3 py-2.5 min-w-0">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                    <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    <span>Région</span>
+                  </div>
+                  <div className="mt-1 text-sm font-semibold text-slate-900 capitalize break-words">
+                    {viewGuide.region || "-"}
+                  </div>
+                </div>
+                <div className="rounded-lg border border-slate-200/80 bg-slate-50/60 px-3 py-2.5 min-w-0">
+                  <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+                    <MapPin className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+                    <span>Département</span>
+                  </div>
+                  <div className="mt-1 text-sm font-semibold text-slate-900 capitalize break-words">
+                    {((viewGuide as any).departement || (viewGuide as any).zone) || "-"}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="py-6 text-center text-muted-foreground text-sm">Chargement...</div>
+            )}
+          </div>
+
+          <div className="shrink-0 px-5 py-3 border-t border-slate-200 bg-slate-50/70 flex justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="whitespace-nowrap shrink-0"
+              onClick={() => {
+                setShowViewDialog(false);
+                setViewGuide(null);
+              }}
+            >
+              Fermer
+            </Button>
           </div>
         </DialogContent>
       </Dialog>

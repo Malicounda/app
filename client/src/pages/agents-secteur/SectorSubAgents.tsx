@@ -317,9 +317,9 @@ export default function SectorSubAgentsPage() {
   }
 
   return (
-    <ResponsivePage>
-      <div className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <ResponsivePage fullHeight>
+      <div className="scodi-table-page">
+        <div className="shrink-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <p className="text-sm text-muted-foreground min-w-0">
             Gestion des agents Brigade / Triage / Poste de contrôle rattachés à votre département.
           </p>
@@ -329,19 +329,19 @@ export default function SectorSubAgentsPage() {
           </Button>
         </div>
 
-        <Card>
-          <CardHeader className="pb-2">
+        <Card className="scodi-table-card">
+          <CardHeader className="shrink-0 pb-2">
             <CardTitle className="text-sm font-medium">Liste des agents</CardTitle>
           </CardHeader>
-          <CardContent>
+          <CardContent className="flex-1 min-h-0 flex flex-col overflow-hidden">
             {isLoading ? (
-              <div className="text-sm text-muted-foreground">Chargement…</div>
+              <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground">Chargement...</div>
             ) : list.length === 0 ? (
-              <div className="text-sm text-muted-foreground">Aucun agent rattaché pour le moment.</div>
+              <div className="flex-1 flex items-center justify-center text-sm text-muted-foreground">Aucun agent rattaché pour le moment.</div>
             ) : (
-              <div className="w-full overflow-x-auto rounded-md border">
+              <div className="scodi-table-scroll rounded-md border">
                 <Table className="min-w-[900px]">
-                  <TableHeader>
+                  <TableHeader className="sticky top-0 z-10 bg-slate-50">
                     <TableRow>
                       <TableHead>Username</TableHead>
                       <TableHead>Nom</TableHead>

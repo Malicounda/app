@@ -3078,8 +3078,8 @@ export default function Settings() {
           )}
 
           {/* Dialog Nouvel Item (nature/article) */}
-          <Dialog open={newItemOpen} onOpenChange={setNewItemOpen} modal={false}>
-            <DialogContent className="sm:max-w-[500px] z-[1000]">
+          <Dialog open={newItemOpen} onOpenChange={setNewItemOpen}>
+            <DialogContent className="w-[calc(100vw-1.5rem)] max-w-lg max-h-[88dvh] overflow-y-auto rounded-2xl">
               <DialogHeader>
                 <DialogTitle className="flex items-center gap-2">
                   <Plus className="h-5 w-5 text-blue-600" />
@@ -6882,8 +6882,8 @@ export default function Settings() {
           </Card>
 
           {/* Dialog Nouveau Code */}
-          <Dialog open={newCodeOpen} onOpenChange={setNewCodeOpen} modal={false}>
-            <DialogContent className="sm:max-w-[500px] z-[1000]">
+          <Dialog open={newCodeOpen} onOpenChange={setNewCodeOpen}>
+            <DialogContent className="w-[calc(100vw-1.5rem)] max-w-lg max-h-[88dvh] overflow-y-auto rounded-2xl">
               <DialogHeader>
                 <DialogTitle className="flex items-center gap-2">
                   <Plus className="h-5 w-5 text-blue-600" />

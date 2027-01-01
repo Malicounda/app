@@ -812,7 +812,7 @@ export default function AffectationsPage() {
   );
 
   return (
-    <div className="max-w-[1440px] w-full min-w-0 mx-auto px-2 sm:px-6 py-3 sm:py-5 space-y-4">
+    <div className="scodi-table-page max-w-[1440px] mx-auto px-1 sm:px-2">
       {/* Modale Synthèse / Analyse (4 cartes KPI centrées) */}
       <Dialog open={analysisModalOpen} onOpenChange={setAnalysisModalOpen}>
         <DialogContent className="w-[calc(100vw-2rem)] max-w-2xl rounded-2xl">
@@ -1229,8 +1229,8 @@ export default function AffectationsPage() {
       </Dialog>
 
       {/* Journal des Affectations (plein écran, présentation épurée) */}
-      <section className="bg-card border border-border rounded-xl overflow-hidden shadow-sm min-w-0">
-        <div className="p-4 sm:p-5 border-b border-border bg-muted/20 space-y-4">
+      <section className="scodi-table-card bg-card border border-border rounded-xl shadow-sm min-w-0">
+        <div className="shrink-0 p-4 sm:p-5 border-b border-border bg-muted/20 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h3 className="text-lg font-semibold text-foreground">Journal des Affectations</h3>
@@ -1362,11 +1362,11 @@ export default function AffectationsPage() {
         </div>
 
         {isLoading ? (
-          <div className="p-12 text-center text-muted-foreground animate-pulse">
+          <div className="flex-1 flex items-center justify-center p-12 text-center text-muted-foreground animate-pulse">
             Chargement des affectations...
           </div>
         ) : filtered.length === 0 ? (
-          <div className="p-12 text-center text-muted-foreground space-y-2">
+          <div className="flex-1 flex flex-col items-center justify-center p-12 text-center text-muted-foreground space-y-2">
             <p className="font-medium text-foreground">Aucune affectation ne correspond aux critères.</p>
             {hasActiveFilters && (
               <Button variant="outline" size="sm" onClick={resetFilters}>
@@ -1377,7 +1377,7 @@ export default function AffectationsPage() {
         ) : (
           <>
             {/* Vue Mobile (< md) : cartes empilées avec défilement borné */}
-            <div className="md:hidden divide-y divide-border max-h-[max(260px,calc(100dvh-340px))] overflow-y-auto overscroll-y-contain">
+            <div className="md:hidden divide-y divide-border scodi-table-scroll">
               {filtered.map((a) => {
                 const niveauMeta = NIVEAU_META[a.niveauHierarchique];
                 return (
@@ -1442,7 +1442,7 @@ export default function AffectationsPage() {
             <div
               ref={affectationsWindow.scrollRef}
               onScroll={affectationsWindow.onScroll}
-              className="hidden md:block overflow-x-auto max-h-[max(260px,calc(100dvh-340px))] overflow-y-auto overscroll-y-contain"
+              className="hidden md:block scodi-table-scroll"
             >
               <table className="w-full min-w-[920px] table-fixed text-sm divide-y divide-border/50">
                 <colgroup>

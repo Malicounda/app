@@ -617,8 +617,8 @@ export default function History() {
   };
 
   return (
-    <div className="space-y-4 py-2">
-      <div className="bg-white rounded-lg border border-slate-200/80 shadow-2xs p-3">
+    <div className="scodi-table-page">
+      <div className="shrink-0 bg-white rounded-lg border border-slate-200/80 shadow-2xs p-3">
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 items-end">
           <div className="space-y-1">
             <Label htmlFor="search" className="text-[11px] font-semibold uppercase tracking-wide text-slate-500">Recherche</Label>
@@ -711,6 +711,7 @@ export default function History() {
       <Tabs
         defaultValue="all"
         value={currentTab}
+        className="shrink-0"
         onValueChange={(val) => {
           setCurrentTab(val);
           setSelectedOperation("all");
@@ -731,12 +732,12 @@ export default function History() {
         </TabsList>
       </Tabs>
 
-      <div className="bg-white rounded-lg border border-slate-200/80 shadow-2xs overflow-hidden">
+      <div className="scodi-table-card bg-white rounded-lg border border-slate-200/80 shadow-2xs">
         {isDeclarationsTab ? (
           <div
             ref={declarationsWindow.scrollRef}
             onScroll={declarationsWindow.onScroll}
-            className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-330px))] overflow-y-auto overscroll-y-contain"
+            className="scodi-table-scroll"
           >
             <table className="w-full min-w-[960px] table-fixed text-sm">
               <colgroup>
@@ -892,7 +893,7 @@ export default function History() {
           <div
             ref={historyWindow.scrollRef}
             onScroll={historyWindow.onScroll}
-            className="w-full overflow-x-auto max-h-[max(260px,calc(100dvh-330px))] overflow-y-auto overscroll-y-contain"
+            className="scodi-table-scroll"
           >
           <table className="w-full min-w-[880px] table-fixed text-sm">
             <colgroup>
@@ -982,7 +983,7 @@ export default function History() {
           </div>
           )}
         {activeListLength > 0 && (
-          <div className="px-4 py-2.5 flex justify-between items-center text-xs bg-gray-50 border-t text-muted-foreground">
+          <div className="shrink-0 px-4 py-2.5 flex justify-between items-center text-xs bg-gray-50 border-t text-muted-foreground">
             <span>
               Total : <strong className="text-slate-900">{activeListLength}</strong> {isDeclarationsTab ? "déclaration(s)" : "événement(s)"}
             </span>
