@@ -35,7 +35,7 @@ import { useNavMenuPolicy } from '@/hooks/useNavMenuPolicy';
 import { cn } from '@/lib/utils';
 import { getUserSubType, isUserSuperAdmin } from '@/utils/navigation';
 import { useQuery } from '@tanstack/react-query';
-import { FileText, Activity, Server, Database, Archive, SlidersHorizontal, Globe, Lock, MonitorSmartphone, Sparkles, Rocket } from 'lucide-react';
+import { FileText, Activity, Server, Database, Archive, SlidersHorizontal, Globe, Lock, MonitorSmartphone, Sparkles, Rocket, ShieldCheck } from 'lucide-react';
 import { useAppearanceStore } from '@/stores/useAppearanceStore';
 import { resolvePageIconForPath, usePageIcons } from '@/lib/domainIcons';
 import { Children, cloneElement, isValidElement, type ComponentProps, type ReactElement, useCallback, useEffect, useState } from 'react';
@@ -600,6 +600,18 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
 
         {user?.role === 'admin' && isUserSuperAdmin(user) && (
           <>
+            <Link
+              href="/superadmin/profil"
+              onClick={handleLinkClick}
+              className={location === '/superadmin/profil' ? activeLinkStyle : linkStyle}
+              title="Mon Profil et 2FA"
+            >
+              <span className={iconWrapCls}>
+                <ShieldCheck className={cn('text-emerald-400', iconSize)} />
+              </span>
+              <span className={labelCls}>Mon Profil et 2FA</span>
+            </Link>
+
             <Link
               href="/superadmin/agents"
               onClick={handleLinkClick}

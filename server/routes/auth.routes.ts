@@ -1,11 +1,39 @@
 import { Router } from 'express';
-import { bulkDeleteActiveSessions, checkEmail, checkUsername, confirmEmailChange, deleteActiveSession, exportMyPersonalData, forgotPassword, getActiveSessions, getMe, getSessionClientConfig, heartbeat, login, logout, register, requestEmailChange, resetPassword, verifyPassword, verifyResetOtp } from '../controllers/auth.controller.js';
+import {
+  bulkDeleteActiveSessions,
+  checkEmail,
+  checkUsername,
+  confirmEmailChange,
+  deleteActiveSession,
+  disableSuperAdminTwoFactorController,
+  enableSuperAdminTwoFactorController,
+  exportMyPersonalData,
+  forgotPassword,
+  getActiveSessions,
+  getMe,
+  getSessionClientConfig,
+  getSuperAdminTwoFactorStatusController,
+  heartbeat,
+  login,
+  logout,
+  regenerateSuperAdminBackupCodesController,
+  register,
+  requestEmailChange,
+  resendLoginTwoFactorOtp,
+  resetPassword,
+  setupSuperAdminTwoFactorController,
+  verifyLoginTwoFactor,
+  verifyPassword,
+  verifyResetOtp,
+} from '../controllers/auth.controller.js';
 import { isAdmin, isAuthenticated } from './middlewares/auth.middleware.js';
 
 const router = Router();
 
 // Routes d'authentification
 router.post('/login', login);
+router.post('/login/verify-2fa', verifyLoginTwoFactor);
+router.post('/login/resend-2fa-otp', resendLoginTwoFactorOtp);
 router.post('/register', register);
 router.post('/forgot-password', forgotPassword);
 router.post('/verify-reset-otp', verifyResetOtp);
@@ -23,6 +51,13 @@ router.get('/check-email', checkEmail);
 router.post('/verify-password', isAuthenticated, verifyPassword);
 router.post('/request-email-change', isAuthenticated, requestEmailChange);
 router.post('/confirm-email-change', isAuthenticated, confirmEmailChange);
+
+// Gestion 2FA réservée au SuperAdmin
+router.get('/superadmin/2fa/status', isAuthenticated, getSuperAdminTwoFactorStatusController);
+router.post('/superadmin/2fa/setup', isAuthenticated, setupSuperAdminTwoFactorController);
+router.post('/superadmin/2fa/enable', isAuthenticated, enableSuperAdminTwoFactorController);
+router.post('/superadmin/2fa/disable', isAuthenticated, disableSuperAdminTwoFactorController);
+router.post('/superadmin/2fa/regenerate-backup-codes', isAuthenticated, regenerateSuperAdminBackupCodesController);
 
 // Historique des sessions (Audit APK - réservé Admin / SuperAdmin)
 router.get('/active-sessions', isAuthenticated, isAdmin, getActiveSessions);

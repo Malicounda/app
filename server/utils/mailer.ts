@@ -621,3 +621,243 @@ export async function sendAccountWelcomeActivationEmail(
   const info = await createResetTransporter(cfg).sendMail(buildAccountWelcomeActivationMailOptions(input, cfg));
   return { messageId: info?.messageId };
 }
+
+export interface EmailChangeConfirmedEmailInput {
+  toNewEmail: string;
+  recipientName?: string | null;
+  username?: string | null;
+  changedByAdmin?: boolean;
+  changedAt?: Date;
+}
+
+/** Confirmation envoyée à la NOUVELLE adresse e-mail après validation du changement (self ou Admin). */
+export function buildEmailChangeConfirmedMailOptions(
+  input: EmailChangeConfirmedEmailInput,
+  cfg: Pick<SmtpConfig, 'fromAddress' | 'fromName'>,
+) {
+  const toEmail = stripHeaderBreaks(input.toNewEmail);
+  const recipientName = stripHeaderBreaks(input.recipientName || '');
+  const safeUsername = stripHeaderBreaks(input.username || '');
+  const when = (input.changedAt || new Date()).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  const greeting = recipientName ? `Bonjour ${recipientName},` : 'Bonjour,';
+  const originText = input.changedByAdmin
+    ? `Un administrateur vient d'associer cette adresse e-mail à votre compte le ${when}.`
+    : `Votre nouvelle adresse e-mail a bien été confirmée et activée sur votre compte le ${when}.`;
+
+  const text = [
+    greeting,
+    '',
+    originText,
+    ...(safeUsername ? [`Identifiant de connexion : ${safeUsername}`] : []),
+    '',
+    "Les prochaines notifications de sécurité et codes de récupération seront envoyés à cette adresse.",
+    "Si vous n'êtes pas à l'origine de ce changement, contactez immédiatement votre administrateur.",
+  ].join('\n');
+
+  const html = `<!DOCTYPE html>
+<html lang="fr">
+<body style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f8fafc;color:#0f172a;padding:24px;margin:0;">
+  <div style="max-width:540px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+    <div style="background:#065f46;color:#ffffff;padding:18px 24px;">
+      <h2 style="margin:0;font-size:18px;font-weight:600;">Adresse e-mail mise à jour</h2>
+    </div>
+    <div style="padding:24px;font-size:14px;line-height:1.6;">
+      <p style="margin:0 0 12px;">${escapeHtml(greeting)}</p>
+      <p style="margin:0 0 14px;">${escapeHtml(originText)}</p>
+      ${safeUsername ? `<div style="margin:14px 0;padding:12px 16px;background:#ecfdf5;border-left:4px solid #10b981;border-radius:6px;color:#065f46;">Identifiant de connexion : <strong>${escapeHtml(safeUsername)}</strong></div>` : ''}
+      <p style="margin:0 0 8px;color:#334155;">Les prochaines notifications de sécurité et codes de récupération seront désormais envoyés à cette adresse.</p>
+      <p style="margin:12px 0 0;color:#64748b;font-size:12px;">Si vous n'êtes pas concerné par cette modification, prévenez immédiatement votre administrateur.</p>
+    </div>
+  </div>
+</body>
+</html>`;
+
+  return {
+    from: { name: cfg.fromName, address: cfg.fromAddress },
+    to: toEmail,
+    subject: 'Confirmation : votre nouvelle adresse e-mail est active',
+    text,
+    html,
+  };
+}
+
+export async function sendEmailChangeConfirmedEmail(
+  input: EmailChangeConfirmedEmailInput,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ messageId?: string; skipped?: boolean }> {
+  const cfg = resolvePasswordResetSmtpConfig(env);
+  if (!cfg) return { skipped: true };
+  const info = await createResetTransporter(cfg).sendMail(buildEmailChangeConfirmedMailOptions(input, cfg));
+  return { messageId: info?.messageId };
+}
+
+export interface TwoFactorOtpEmailInput {
+  toEmail: string;
+  recipientName?: string | null;
+  code: string;
+  ttlMinutes?: number;
+  purpose?: 'login' | 'setup';
+  ipAddress?: string | null;
+}
+
+/** Code OTP 2FA à 6 chiffres pour la connexion ou l'activation 2FA du compte SuperAdmin (zéro lien cliquable). */
+export function buildTwoFactorOtpMailOptions(
+  input: TwoFactorOtpEmailInput,
+  cfg: Pick<SmtpConfig, 'fromAddress' | 'fromName'>,
+) {
+  const toEmail = stripHeaderBreaks(input.toEmail);
+  const recipientName = stripHeaderBreaks(input.recipientName || '');
+  const safeCode = stripHeaderBreaks(input.code);
+  const ttlMinutes = Math.max(1, Math.round(Number(input.ttlMinutes || 5)));
+  const spacedCode = safeCode.split('').join(' ');
+  const greeting = recipientName ? `Bonjour ${recipientName},` : 'Bonjour,';
+  const safeIp = stripHeaderBreaks(input.ipAddress || '');
+  const isSetup = input.purpose === 'setup';
+
+  const title = isSetup
+    ? 'Activation de la double authentification (2FA)'
+    : 'Code de vérification 2FA - Connexion SuperAdmin';
+  const intro = isSetup
+    ? "Saisissez le code à 6 chiffres ci-dessous pour confirmer l'activation de la double authentification par e-mail sur votre compte SuperAdmin :"
+    : "Une tentative de connexion à votre compte SuperAdmin requiert votre code de vérification à 6 chiffres :";
+
+  const text = [
+    greeting,
+    '',
+    intro,
+    `Code 2FA : ${safeCode}`,
+    '',
+    `Ce code expire dans ${ttlMinutes} minutes et ne peut être utilisé qu'une seule fois.`,
+    ...(safeIp ? [`Adresse IP détectée : ${safeIp}`] : []),
+    "Si vous n'êtes pas à l'origine de cette connexion, changez immédiatement votre mot de passe.",
+  ].join('\n');
+
+  const html = `<!DOCTYPE html>
+<html lang="fr">
+<body style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f8fafc;color:#0f172a;padding:24px;margin:0;">
+  <div style="max-width:540px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+    <div style="background:#0f172a;color:#ffffff;padding:18px 24px;">
+      <h2 style="margin:0;font-size:18px;font-weight:600;">${escapeHtml(title)}</h2>
+    </div>
+    <div style="padding:24px;font-size:14px;line-height:1.6;">
+      <p style="margin:0 0 12px;">${escapeHtml(greeting)}</p>
+      <p style="margin:0 0 16px;">${escapeHtml(intro)}</p>
+      <div style="text-align:center;margin:20px 0;padding:18px;background:#f1f5f9;border:1px dashed #64748b;border-radius:10px;">
+        <span style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:30px;font-weight:700;letter-spacing:6px;color:#0f172a;">${escapeHtml(spacedCode)}</span>
+      </div>
+      <p style="margin:0 0 8px;color:#334155;">Valable pendant <strong>${ttlMinutes} minutes</strong> (usage unique).</p>
+      ${safeIp ? `<p style="margin:0 0 8px;color:#475569;font-size:12px;">Adresse IP : <strong>${escapeHtml(safeIp)}</strong></p>` : ''}
+      <p style="margin:14px 0 0;color:#991b1b;font-size:12px;font-weight:600;">Si vous n'êtes pas à l'origine de cette demande, ignorez ce code et modifiez immédiatement votre mot de passe.</p>
+    </div>
+  </div>
+</body>
+</html>`;
+
+  return {
+    from: { name: cfg.fromName, address: cfg.fromAddress },
+    to: toEmail,
+    subject: title,
+    text,
+    html,
+  };
+}
+
+export async function sendTwoFactorOtpEmail(
+  input: TwoFactorOtpEmailInput,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ messageId?: string; skipped?: boolean }> {
+  const cfg = resolvePasswordResetSmtpConfig(env);
+  if (!cfg) return { skipped: true };
+  const info = await createResetTransporter(cfg).sendMail(buildTwoFactorOtpMailOptions(input, cfg));
+  return { messageId: info?.messageId };
+}
+
+export interface TwoFactorSecurityAlertEmailInput {
+  toEmail: string;
+  recipientName?: string | null;
+  action: 'enabled' | 'disabled' | 'backup_regenerated' | 'backup_used';
+  methodLabel?: string;
+  ipAddress?: string | null;
+  occurredAt?: Date;
+}
+
+/** Alerte de sécurité envoyée au SuperAdmin lors de tout changement de configuration 2FA. */
+export function buildTwoFactorSecurityAlertMailOptions(
+  input: TwoFactorSecurityAlertEmailInput,
+  cfg: Pick<SmtpConfig, 'fromAddress' | 'fromName'>,
+) {
+  const toEmail = stripHeaderBreaks(input.toEmail);
+  const recipientName = stripHeaderBreaks(input.recipientName || '');
+  const safeIp = stripHeaderBreaks(input.ipAddress || '');
+  const safeMethod = stripHeaderBreaks(input.methodLabel || '');
+  const when = (input.occurredAt || new Date()).toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  const greeting = recipientName ? `Bonjour ${recipientName},` : 'Bonjour,';
+
+  const summaryMap: Record<TwoFactorSecurityAlertEmailInput['action'], { subject: string; headerBg: string; line: string }> = {
+    enabled: {
+      subject: 'Sécurité SuperAdmin : double authentification (2FA) activée',
+      headerBg: '#065f46',
+      line: `La double authentification (2FA${safeMethod ? ` - ${safeMethod}` : ''}) vient d'être activée sur votre compte SuperAdmin le ${when}.`,
+    },
+    disabled: {
+      subject: 'Alerte sécurité SuperAdmin : double authentification (2FA) désactivée',
+      headerBg: '#991b1b',
+      line: `La double authentification (2FA) vient d'être désactivée sur votre compte SuperAdmin le ${when}.`,
+    },
+    backup_regenerated: {
+      subject: 'Sécurité SuperAdmin : codes de secours 2FA régénérés',
+      headerBg: '#1e3a8a',
+      line: `De nouveaux codes de secours 2FA ont été générés pour votre compte SuperAdmin le ${when}. Les anciens codes ont été invalidés.`,
+    },
+    backup_used: {
+      subject: 'Alerte sécurité SuperAdmin : connexion avec un code de secours 2FA',
+      headerBg: '#b45309',
+      line: `Un code de secours 2FA à usage unique vient d'être utilisé pour se connecter à votre compte SuperAdmin le ${when}.`,
+    },
+  };
+  const meta = summaryMap[input.action];
+
+  const text = [
+    greeting,
+    '',
+    meta.line,
+    ...(safeIp ? [`Adresse IP : ${safeIp}`] : []),
+    '',
+    "Si vous n'êtes pas à l'origine de cette opération, utilisez immédiatement l'outil de secours local AS000491_Fixi pour révoquer vos sessions et sécuriser votre compte.",
+  ].join('\n');
+
+  const html = `<!DOCTYPE html>
+<html lang="fr">
+<body style="font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;background:#f8fafc;color:#0f172a;padding:24px;margin:0;">
+  <div style="max-width:540px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+    <div style="background:${meta.headerBg};color:#ffffff;padding:18px 24px;">
+      <h2 style="margin:0;font-size:18px;font-weight:600;">${escapeHtml(meta.subject)}</h2>
+    </div>
+    <div style="padding:24px;font-size:14px;line-height:1.6;">
+      <p style="margin:0 0 12px;">${escapeHtml(greeting)}</p>
+      <p style="margin:0 0 14px;">${escapeHtml(meta.line)}</p>
+      ${safeIp ? `<p style="margin:0 0 12px;color:#475569;font-size:13px;">Adresse IP : <strong>${escapeHtml(safeIp)}</strong></p>` : ''}
+      <p style="margin:12px 0 0;color:#991b1b;font-size:12px;font-weight:600;">Si vous n'avez pas autorisé cette opération, révoquez immédiatement vos sessions et réinitialisez votre mot de passe.</p>
+    </div>
+  </div>
+</body>
+</html>`;
+
+  return {
+    from: { name: cfg.fromName, address: cfg.fromAddress },
+    to: toEmail,
+    subject: meta.subject,
+    text,
+    html,
+  };
+}
+
+export async function sendTwoFactorSecurityAlertEmail(
+  input: TwoFactorSecurityAlertEmailInput,
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<{ messageId?: string; skipped?: boolean }> {
+  const cfg = resolvePasswordResetSmtpConfig(env);
+  if (!cfg) return { skipped: true };
+  const info = await createResetTransporter(cfg).sendMail(buildTwoFactorSecurityAlertMailOptions(input, cfg));
+  return { messageId: info?.messageId };
+}

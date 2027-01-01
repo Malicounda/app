@@ -20,6 +20,12 @@ import {
   maybeSendDeferredWelcomeOnEmailFix,
   notifyNewAccountWelcomeActivation,
 } from '../lib/passwordReset.js';
+import { maskEmailForAlert } from '../lib/emailChange.js';
+import {
+  isPasswordResetSmtpConfigured,
+  sendEmailChangeConfirmedEmail,
+  sendEmailChangedAlertEmail,
+} from '../utils/mailer.js';
 import { ensureNavMenuAndPasswordAuditSchema } from '../controllers/navMenuRules.controller.js';
 import { isAdmin, isAdminAgentOrSubAgent } from '../src/middleware/roles.js';
 import { DatabaseStorage } from '../storage.js';
@@ -28,6 +34,75 @@ import { isAuthenticated } from './middlewares/auth.middleware.js';
 
 const storage = new DatabaseStorage();
 const router: Router = express.Router();
+
+/**
+ * Traduit toute erreur Drizzle / PostgreSQL en message français clair sans jamais exposer
+ * de requête SQL, de paramètres ni de hash de mot de passe au client.
+ */
+function formatSafeUserDbError(
+  error: any,
+  fallbackMessage = "Une erreur est survenue lors de l'enregistrement. Veuillez vérifier les informations saisies."
+): { status: number; message: string } {
+  const pgErr = error?.cause ?? error;
+  const code = String(pgErr?.code || error?.code || '');
+  const constraint = String(pgErr?.constraint_name || pgErr?.constraint || '').toLowerCase();
+  const detail = String(pgErr?.detail || '').toLowerCase();
+  const pgMsg = String(pgErr?.message || '').toLowerCase();
+
+  if (code === '23505') {
+    if (constraint.includes('email') || detail.includes('(email)')) {
+      return {
+        status: 409,
+        message: "Cette adresse e-mail est déjà utilisée par un autre compte. Veuillez en saisir une autre.",
+      };
+    }
+    if (constraint.includes('username') || detail.includes('(username)')) {
+      return {
+        status: 409,
+        message: "Ce nom d'utilisateur est déjà utilisé par un autre compte. Veuillez en choisir un autre.",
+      };
+    }
+    if (constraint.includes('matricule') || detail.includes('(matricule)')) {
+      return {
+        status: 409,
+        message: "Ce matricule est déjà associé à un autre compte.",
+      };
+    }
+    if (constraint.includes('id_number') || detail.includes('(id_number)')) {
+      return {
+        status: 409,
+        message: "Ce numéro de pièce d'identité est déjà enregistré.",
+      };
+    }
+    return {
+      status: 409,
+      message: "Un compte avec ces informations existe déjà dans le système.",
+    };
+  }
+
+  if (code === '23502') {
+    return {
+      status: 400,
+      message: "Certains champs obligatoires sont manquants. Veuillez vérifier le formulaire.",
+    };
+  }
+
+  if (code === '23503') {
+    return {
+      status: 400,
+      message: "Référence invalide (région, département ou domaine introuvable).",
+    };
+  }
+
+  if (pgMsg.includes('superadmin') || pgMsg.includes('super_admin') || pgMsg.includes('protect_superadmin')) {
+    return {
+      status: 403,
+      message: "Ce compte dispose d'un rôle protégé qui ne peut pas être modifié depuis cet écran.",
+    };
+  }
+
+  return { status: 500, message: fallbackMessage };
+}
 
 // Sous-agents créés par un agent secteur (Brigade/Triage/Poste de contrôle)
 router.get('/sector-subagents', isAuthenticated, async (req, res) => {
@@ -230,7 +305,8 @@ router.put('/:id/location', isAuthenticated, async (req, res) => {
       return res.status(400).json({ message: 'Données de localisation invalides', errors: error.errors });
     }
     console.error('Erreur lors de la mise à jour de la localisation:', error);
-    return res.status(500).json({ message: error.message || 'Erreur interne du serveur' });
+    const safeErr = formatSafeUserDbError(error, 'Impossible de mettre à jour la localisation.');
+    return res.status(safeErr.status).json({ message: safeErr.message });
   }
 });
 
@@ -605,6 +681,25 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
             });
           }
 
+          if ((existingByMatricule as any).isSuperAdmin) {
+            return res.status(403).json({
+              message: "Ce matricule correspond à un compte SuperAdmin protégé et ne peut pas être converti en agent de secteur.",
+            });
+          }
+
+          // Vérifier si l'adresse e-mail saisie appartient déjà à un autre compte avant de mettre à jour
+          const emailToSet = validatedData.email ? String(validatedData.email).trim().toLowerCase() : '';
+          if (emailToSet && emailToSet !== String((existingByMatricule as any).email || '').trim().toLowerCase()) {
+            const otherEmailUser = await db.query.users.findFirst({
+              where: ilike(usersTableSchema.email, emailToSet),
+            });
+            if (otherEmailUser && Number((otherEmailUser as any).id) !== existingUserId) {
+              return res.status(409).json({
+                message: "Cette adresse e-mail est déjà utilisée par un autre compte. Veuillez saisir une autre adresse e-mail.",
+              });
+            }
+          }
+
           // Mettre à jour le compte existant pour correspondre à une création d'agent secteur
           // (username + password + role + région + département + lieu de service)
           let usernameToSet = String(validatedData.username || '').trim();
@@ -826,6 +921,25 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
             code: 'AGENT_EXISTS',
             existingUser: { id: existingUserId, username: (existingByMatricule as any).username },
           });
+        }
+
+        if ((existingByMatricule as any).isSuperAdmin) {
+          return res.status(403).json({
+            message: "Ce matricule correspond à un compte SuperAdmin protégé et ne peut pas être converti en agent.",
+          });
+        }
+
+        // Vérifier si l'adresse e-mail saisie appartient déjà à un autre compte avant de mettre à jour
+        const emailToSetExisting = validatedData.email ? String(validatedData.email).trim().toLowerCase() : '';
+        if (emailToSetExisting && emailToSetExisting !== String((existingByMatricule as any).email || '').trim().toLowerCase()) {
+          const otherEmailUser = await db.query.users.findFirst({
+            where: ilike(usersTableSchema.email, emailToSetExisting),
+          });
+          if (otherEmailUser && Number((otherEmailUser as any).id) !== existingUserId) {
+            return res.status(409).json({
+              message: "Cette adresse e-mail est déjà utilisée par un autre compte. Veuillez saisir une autre adresse e-mail.",
+            });
+          }
         }
 
         // Déterminer le rôle final selon la création demandée
@@ -1063,7 +1177,8 @@ router.post('/create-agent', isAuthenticated, async (req, res) => {
       });
     }
     console.error("Erreur lors de la création de l'agent:", error);
-    res.status(500).json({ message: error.message || "Erreur interne du serveur" });
+    const safeErr = formatSafeUserDbError(error, "Impossible d'enregistrer cet agent. Veuillez vérifier les informations saisies.");
+    res.status(safeErr.status).json({ message: safeErr.message });
   }
 });
 
@@ -1870,11 +1985,39 @@ router.put('/:id', isAuthenticated, async (req, res) => {
     });
 
     if (!isSelfUpdate && isChangingEmail && updatedDbUser.email) {
+      // Resynchroniser agents.contact->>'email' si le compte possède une fiche agent
+      if (agentRow?.idAgent) {
+        await db.execute(
+          sql`UPDATE agents SET contact = jsonb_set(COALESCE(contact::jsonb, '{}'::jsonb), '{email}', to_jsonb(${String(updatedDbUser.email)}::text), true) WHERE user_id = ${updatedDbUser.id}`
+        ).catch(() => {});
+      }
+
       maybeSendDeferredWelcomeOnEmailFix({
         userId: updatedDbUser.id,
         newEmail: updatedDbUser.email,
         domain: String(req.headers['x-domain'] || 'CHASSE'),
       });
+
+      if (isPasswordResetSmtpConfigured()) {
+        const oldEmail = String((targetUser as any)?.email || '').trim().toLowerCase();
+        const newEmail = String(updatedDbUser.email || '').trim().toLowerCase();
+        const recipientName = [updatedDbUser.firstName, updatedDbUser.lastName].filter(Boolean).join(' ').trim();
+        if (oldEmail && oldEmail !== newEmail) {
+          void sendEmailChangedAlertEmail({
+            toOldEmail: oldEmail,
+            recipientName: recipientName || undefined,
+            maskedNewEmail: maskEmailForAlert(newEmail),
+          }).catch(() => {});
+        }
+        if (newEmail) {
+          void sendEmailChangeConfirmedEmail({
+            toNewEmail: newEmail,
+            recipientName: recipientName || undefined,
+            username: updatedDbUser.username || undefined,
+            changedByAdmin: true,
+          }).catch(() => {});
+        }
+      }
     }
 
     res.json(responsePayload);
@@ -1882,22 +2025,9 @@ router.put('/:id', isAuthenticated, async (req, res) => {
     if (error instanceof z.ZodError) {
       return res.status(400).json({ message: "Données de mise à jour invalides", errors: error.errors });
     }
-    const pgErr = error?.cause ?? error;
-    if (pgErr?.code === '23505') {
-      const constraint = String(pgErr?.constraint_name || pgErr?.constraint || '').toLowerCase();
-      if (constraint.includes('email')) {
-        return res.status(409).json({ message: "Impossible d'utiliser cette adresse e-mail. Veuillez en choisir une autre." });
-      }
-      if (constraint.includes('username')) {
-        return res.status(409).json({ message: "Impossible d'utiliser ce nom d'utilisateur. Veuillez en choisir un autre." });
-      }
-      if (constraint.includes('matricule')) {
-        return res.status(409).json({ message: "Impossible d'utiliser ce matricule. Veuillez vérifier votre saisie." });
-      }
-      return res.status(409).json({ message: "Impossible d'enregistrer ces informations. Veuillez vérifier votre saisie." });
-    }
     console.error("Erreur lors de la mise à jour de l'utilisateur:", error);
-    res.status(500).json({ message: error.message || "Erreur interne du serveur lors de la mise à jour" });
+    const safeErr = formatSafeUserDbError(error, "Impossible de mettre à jour cet utilisateur.");
+    res.status(safeErr.status).json({ message: safeErr.message });
   }
 });
 
@@ -1942,7 +2072,8 @@ router.put('/:id/activate', isAuthenticated, async (req, res) => {
     res.json({ message: `Utilisateur ${activatedUser.username} activé.`, user: activatedUser });
   } catch (error: any) {
     console.error("Erreur activation utilisateur:", error);
-    res.status(500).json({ message: error.message || 'Erreur serveur' });
+    const safeErr = formatSafeUserDbError(error, "Impossible d'activer cet utilisateur.");
+    res.status(safeErr.status).json({ message: safeErr.message });
   }
 });
 
@@ -1987,7 +2118,8 @@ router.put('/:id/suspend', isAuthenticated, async (req, res) => {
     res.json({ message: `Utilisateur ${suspendedUser.username} suspendu.`, user: suspendedUser });
   } catch (error: any) {
     console.error("Erreur suspension utilisateur:", error);
-    res.status(500).json({ message: error.message || 'Erreur serveur' });
+    const safeErr = formatSafeUserDbError(error, "Impossible de suspendre cet utilisateur.");
+    res.status(safeErr.status).json({ message: safeErr.message });
   }
 });
 
@@ -2096,9 +2228,9 @@ router.put('/me/hunter-profile', isAuthenticated, async (req, res) => {
 
   } catch (error: any) {
     console.error('Erreur lors de la complétion du profil chasseur:', error);
-    res.status(500).json({
-      message: 'Erreur lors de la complétion du profil chasseur',
-      error: error.message
+    const safeErr = formatSafeUserDbError(error, 'Erreur lors de la complétion du profil chasseur.');
+    res.status(safeErr.status).json({
+      message: safeErr.message,
     });
   }
 });

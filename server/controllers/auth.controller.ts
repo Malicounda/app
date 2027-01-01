@@ -28,16 +28,31 @@ import {
     verifyAndConsumeEmailChangeOtp,
 } from '../lib/emailChange.js';
 import {
+    beginSuperAdminTwoFactorSetup,
+    confirmEnableSuperAdminTwoFactor,
+    createLoginTwoFactorChallenge,
+    disableSuperAdminTwoFactor,
+    getSuperAdminTwoFactorRecord,
+    getSuperAdminTwoFactorStatus,
+    regenerateSuperAdminBackupCodes,
+    resendLoginTwoFactorEmailOtp,
+    verifyAndConsumeLoginTwoFactorChallenge,
+    verifySuperAdminSensitiveActionCode,
+} from '../lib/superAdminTwoFactor.js';
+import {
     ensureNavMenuAndPasswordAuditSchema,
     resolveDisabledNavKeysForUser,
 } from './navMenuRules.controller.js';
 import { validateEmailDomainDeliverable } from '../lib/emailDomainValidation.js';
 import {
     isPasswordResetSmtpConfigured,
+    sendEmailChangeConfirmedEmail,
     sendEmailChangedAlertEmail,
     sendEmailChangeOtpEmail,
     sendPasswordChangedConfirmEmail,
     sendPasswordResetOtpEmail,
+    sendTwoFactorOtpEmail,
+    sendTwoFactorSecurityAlertEmail,
 } from '../utils/mailer.js';
 import {
     activateSingleUserSession,
@@ -438,6 +453,50 @@ export const login = async (req: Request, res: Response) => {
         }
         if (deviceEval?.updateRecommended) {
             res.setHeader('X-Update-Recommended', 'true');
+        }
+
+        // Étape 2FA SuperAdmin : si activée, ne jamais émettre de session ni de JWT avant validation du 2e facteur
+        if (isSuperAdmin) {
+            const saTwoFactor = await getSuperAdminTwoFactorRecord(user.id).catch(() => null);
+            if (saTwoFactor?.enabled) {
+                const loginIp = extractClientIp(req);
+                const challenge = await createLoginTwoFactorChallenge({
+                    userId: user.id,
+                    method: saTwoFactor.method,
+                    ipAddress: loginIp,
+                    loginContext: {
+                        domain: currentDomain || 'SYSTEM',
+                        isAlerteLogin,
+                        isSupervisorRole,
+                        lat: (req.body as any)?.lat ? parseFloat((req.body as any).lat) : null,
+                        lon: (req.body as any)?.lon ? parseFloat((req.body as any).lon) : null,
+                    },
+                });
+                if (saTwoFactor.method === 'email' && challenge.emailOtpCode && user.email) {
+                    const recipientName = [user.firstName, user.lastName].filter(Boolean).join(' ').trim();
+                    void sendTwoFactorOtpEmail({
+                        toEmail: user.email,
+                        recipientName: recipientName || undefined,
+                        code: challenge.emailOtpCode,
+                        ttlMinutes: Math.max(1, Math.round(challenge.expiresInSeconds / 60)),
+                        purpose: 'login',
+                        ipAddress: loginIp,
+                    }).catch((mailErr) => {
+                        console.error('[LOGIN-2FA] Échec envoi OTP 2FA e-mail:', mailErr);
+                    });
+                }
+                return res.status(200).json({
+                    requiresTwoFactor: true,
+                    method: saTwoFactor.method,
+                    challengeToken: challenge.challengeToken,
+                    maskedEmail: user.email ? maskEmailForAlert(user.email) : null,
+                    expiresInSeconds: challenge.expiresInSeconds,
+                    message:
+                        saTwoFactor.method === 'email'
+                            ? 'Code de vérification 2FA envoyé par e-mail (valable 5 minutes).'
+                            : "Saisissez le code à 6 chiffres de votre application d'authentification.",
+                });
+            }
         }
 
         // Générer un identifiant unique + carte d'URLs opaques pour cette connexion
@@ -2000,6 +2059,7 @@ export const resetPassword = async (req: Request, res: Response) => {
 const requestEmailChangeSchema = z.object({
     newEmail: z.string().trim().email('Veuillez saisir une nouvelle adresse e-mail valide'),
     currentPassword: z.string().min(1, 'Veuillez saisir votre mot de passe actuel pour confirmer'),
+    twoFactorCode: z.string().trim().max(32).optional(),
 });
 
 const confirmEmailChangeSchema = z.object({
@@ -2058,6 +2118,23 @@ export const requestEmailChange = async (req: Request, res: Response) => {
                 code: 'INVALID_CURRENT_PASSWORD',
                 message: 'Mot de passe actuel incorrect.',
             });
+        }
+
+        // Garde-fou supplémentaire SuperAdmin : si le 2FA TOTP est actif, exiger aussi un code 2FA ou code de secours
+        if (Boolean(sessionUser?.isSuperAdmin)) {
+            const saTwoFactor = await getSuperAdminTwoFactorRecord(userId).catch(() => null);
+            if (saTwoFactor?.enabled && saTwoFactor.method === 'totp') {
+                const check = await verifySuperAdminSensitiveActionCode({
+                    userId,
+                    code: parsed.data.twoFactorCode || '',
+                });
+                if (!check.ok) {
+                    return res.status(403).json({
+                        code: 'TWO_FACTOR_REQUIRED',
+                        message: "Veuillez saisir un code 2FA valide (application Authenticator ou code de secours) pour modifier l'adresse e-mail du SuperAdmin.",
+                    });
+                }
+            }
         }
 
         const currentNorm = normalizeResetEmail(account.email);
@@ -2188,6 +2265,14 @@ export const confirmEmailChange = async (req: Request, res: Response) => {
             (req.session.user as any).email = newEmail;
         }
 
+        // Resynchroniser agents.contact->>'email' si le compte possède une fiche agent
+        await pg.query(
+            `UPDATE agents
+             SET contact = jsonb_set(COALESCE(contact::jsonb, '{}'::jsonb), '{email}', to_jsonb($1::text), true)
+             WHERE user_id = $2`,
+            [newEmail, userId],
+        ).catch(() => {});
+
         await storage.createHistory({
             userId,
             operation: 'update',
@@ -2196,28 +2281,610 @@ export const confirmEmailChange = async (req: Request, res: Response) => {
             details: `Changement d'adresse e-mail confirmé par OTP pour ${updatedAccount?.username || userId}.`,
         }).catch(() => {});
 
-        // Notification de sécurité envoyée à l'ANCIENNE adresse e-mail
-        if (oldEmail && oldEmail !== newEmail && isPasswordResetSmtpConfigured()) {
+        // Notifications de sécurité envoyées à l'ANCIENNE adresse ET confirmation à la NOUVELLE adresse
+        if (isPasswordResetSmtpConfigured()) {
             const recipientName = [updatedAccount?.first_name, updatedAccount?.last_name].filter(Boolean).join(' ').trim();
-            void sendEmailChangedAlertEmail({
-                toOldEmail: oldEmail,
-                recipientName: recipientName || undefined,
-                maskedNewEmail: maskEmailForAlert(newEmail),
-            }).catch((mailErr) => {
-                console.error('[AUTH] Échec envoi alerte ancienne adresse e-mail:', mailErr);
-            });
+            if (oldEmail && oldEmail !== newEmail) {
+                void sendEmailChangedAlertEmail({
+                    toOldEmail: oldEmail,
+                    recipientName: recipientName || undefined,
+                    maskedNewEmail: maskEmailForAlert(newEmail),
+                }).catch((mailErr) => {
+                    console.error('[AUTH] Échec envoi alerte ancienne adresse e-mail:', mailErr);
+                });
+            }
+            if (newEmail) {
+                void sendEmailChangeConfirmedEmail({
+                    toNewEmail: newEmail,
+                    recipientName: recipientName || undefined,
+                    username: updatedAccount?.username || undefined,
+                    changedByAdmin: false,
+                }).catch((mailErr) => {
+                    console.error('[AUTH] Échec envoi confirmation nouvelle adresse e-mail:', mailErr);
+                });
+            }
         }
 
         return res.status(200).json({
             ok: true,
             email: newEmail,
             message:
-                "Votre adresse e-mail a été mise à jour avec succès. Une notification de sécurité a été envoyée à votre ancienne adresse.",
+                "Votre adresse e-mail a été mise à jour avec succès. Une confirmation a été envoyée à votre nouvelle adresse et une alerte de sécurité à l'ancienne.",
         });
     } catch (error) {
         console.error('[AUTH] Erreur dans confirmEmailChange:', error);
         return res.status(500).json({
             message: "Erreur lors de la confirmation du changement d'adresse e-mail.",
         });
+    }
+};
+
+// ============================================================================
+// DOUBLE AUTHENTIFICATION (2FA) EXCLUSIVE SUPERADMIN
+// ============================================================================
+
+const verifyLoginTwoFactorSchema = z.object({
+    challengeToken: z.string().trim().min(16, 'Jeton de vérification invalide').max(256),
+    code: z.string().trim().min(6, 'Code de vérification invalide').max(32),
+});
+
+const resendLoginTwoFactorSchema = z.object({
+    challengeToken: z.string().trim().min(16, 'Jeton de vérification invalide').max(256),
+});
+
+const setupSuperAdminTwoFactorSchema = z.object({
+    method: z.enum(['totp', 'email']),
+    currentPassword: z.string().min(1, 'Veuillez saisir votre mot de passe actuel'),
+});
+
+const enableSuperAdminTwoFactorSchema = z.object({
+    code: z.string().trim().regex(/^\d{6}$/, 'Le code de confirmation doit contenir exactement 6 chiffres'),
+});
+
+const sensitiveTwoFactorActionSchema = z.object({
+    currentPassword: z.string().min(1, 'Veuillez saisir votre mot de passe actuel'),
+    code: z.string().trim().min(6, 'Veuillez saisir un code 2FA ou un code de secours valide').max(32),
+});
+
+/** Étape 2 de connexion SuperAdmin : valide le code TOTP / Email OTP / code de secours et émet la session + JWT. */
+export const verifyLoginTwoFactor = async (req: Request, res: Response) => {
+    try {
+        const parsed = verifyLoginTwoFactorSchema.safeParse(req.body || {});
+        if (!parsed.success) {
+            return res.status(400).json({
+                message: parsed.error.issues[0]?.message || 'Code de vérification invalide',
+            });
+        }
+
+        const loginIp = extractClientIp(req);
+        const ipLimit = await checkDistributedRateLimit(`sa-2fa-verify:ip:${loginIp}`, 20, 15 * 60);
+        if (!ipLimit.allowed) {
+            return res.status(429).json({
+                message: 'Trop de tentatives de vérification 2FA. Veuillez patienter quelques minutes.',
+            });
+        }
+
+        const result = await verifyAndConsumeLoginTwoFactorChallenge({
+            challengeToken: parsed.data.challengeToken,
+            code: parsed.data.code,
+        });
+        if (!result.ok) {
+            const reason = 'reason' in result ? result.reason : 'INVALID_CODE';
+            if (reason === 'MAX_ATTEMPTS') {
+                return res.status(400).json({
+                    code: 'TWO_FACTOR_MAX_ATTEMPTS',
+                    message: 'Trop de tentatives incorrectes. Veuillez vous reconnecter.',
+                });
+            }
+            if (reason === 'EXPIRED' || reason === 'NOT_FOUND') {
+                return res.status(400).json({
+                    code: 'TWO_FACTOR_EXPIRED',
+                    message: 'Session de vérification 2FA expirée. Veuillez ressaisir vos identifiants.',
+                });
+            }
+            return res.status(400).json({
+                code: 'TWO_FACTOR_INVALID',
+                message: 'Code 2FA ou code de secours incorrect.',
+            });
+        }
+
+        const user = await storage.getUser(result.userId);
+        if (!user || !user.isActive || (user as any).isSuspended || !(user as any).isSuperAdmin) {
+            return res.status(403).json({ message: 'Compte SuperAdmin introuvable ou inactif.' });
+        }
+
+        const normalizedRole = String((user as any).role || '').toLowerCase().replace(/_/g, '-');
+        let deviceEval: Awaited<ReturnType<typeof evaluateLoginDeviceSecurity>> | null = null;
+        try {
+            deviceEval = await evaluateLoginDeviceSecurity({
+                userId: user.id,
+                username: user.username,
+                role: normalizedRole,
+                isSuperAdmin: true,
+                req,
+            });
+        } catch (devSecErr) {
+            if (process.env.NODE_ENV !== 'test') {
+                console.warn('[LOGIN-2FA] Échec contrôle sécurité terminal (repli non bloquant):', devSecErr);
+            }
+        }
+        if (deviceEval && !deviceEval.allowed) {
+            return res.status(deviceEval.httpStatus || 403).json({
+                code: deviceEval.errorCode || 'DEVICE_POLICY_DENIED',
+                message: deviceEval.errorMessage || 'Connexion refusée par la politique de sécurité des terminaux.',
+            });
+        }
+
+        const loginTime = new Date();
+        const sessionToken = crypto.randomUUID();
+        const sessionRouteMap = generateSessionRouteMap();
+        if (req.session && (req.session as any).user && typeof req.session.regenerate === 'function') {
+            await new Promise<void>((resolve) => {
+                req.session.regenerate(() => resolve());
+            });
+        }
+
+        const ctx = result.loginContext || {};
+        const domain = String(ctx.domain || 'SYSTEM');
+        const lat = typeof ctx.lat === 'number' && Number.isFinite(ctx.lat) ? ctx.lat : null;
+        const lon = typeof ctx.lon === 'number' && Number.isFinite(ctx.lon) ? ctx.lon : null;
+
+        (req.session as any).routeMap = sessionRouteMap;
+        req.session.user = {
+            id: user.id,
+            publicId: (user as any).publicId ?? null,
+            username: user.username,
+            email: user.email,
+            firstName: user.firstName,
+            lastName: user.lastName,
+            phone: user.phone,
+            matricule: user.matricule,
+            serviceLocation: user.serviceLocation,
+            role: normalizedRole as any,
+            region: user.region,
+            departement: null,
+            hunterId: (user as any).hunterId ?? null,
+            guideId: null,
+            sid: sessionToken,
+            isSuperAdmin: true,
+            isDefaultRole: false,
+            isSupervisorRole: false,
+            createdAt: user.createdAt,
+            lastLogin: loginTime,
+            isActive: user.isActive,
+            allow_screenshots: deviceEval?.allowScreenshots ?? false,
+            client_type: deviceEval?.normalizedDeviceInfo.client_type ?? 'WEB',
+            device_type: deviceEval?.normalizedDeviceInfo.device_type ?? 'WEB_BROWSER',
+            device_uuid: deviceEval?.normalizedDeviceInfo.device_uuid ?? null,
+            token_version: deviceEval?.tokenVersion ?? 1,
+            update_recommended: deviceEval?.updateRecommended ?? false,
+        } as any;
+
+        const userAgent = req.headers['user-agent'] || 'Unknown';
+        const routeMapJson = JSON.stringify(sessionRouteMap);
+
+        await Promise.all([
+            activateSingleUserSession({
+                userId: user.id,
+                newSid: sessionToken,
+                routeMap: sessionRouteMap,
+                lastLogin: loginTime,
+            }).catch((singleErr) => {
+                console.error('[LOGIN-2FA] Erreur activation session unique:', singleErr);
+            }),
+            db.execute(sql`
+                INSERT INTO active_sessions (
+                    user_id, session_token, ip_address, user_agent,
+                    device_info, lat, lon, domain, is_active, route_map, created_at, last_activity
+                ) VALUES (
+                    ${user.id}, ${sessionToken}, ${loginIp}, ${userAgent},
+                    ${userAgent}, ${lat}, ${lon},
+                    ${domain}, true, ${routeMapJson}::jsonb, NOW(), NOW()
+                )
+                ON CONFLICT (session_token) DO UPDATE SET
+                    user_id = EXCLUDED.user_id,
+                    ip_address = EXCLUDED.ip_address,
+                    user_agent = EXCLUDED.user_agent,
+                    device_info = EXCLUDED.device_info,
+                    lat = EXCLUDED.lat,
+                    lon = EXCLUDED.lon,
+                    domain = EXCLUDED.domain,
+                    is_active = true,
+                    blocked_reason = NULL,
+                    route_map = EXCLUDED.route_map,
+                    last_activity = NOW()
+            `).catch(() => {}),
+        ]);
+
+        disconnectReplacedUserSockets(
+            (req.app as any)?.io,
+            (req.app as any)?.userSockets,
+            user.id,
+            sessionToken,
+            {
+                code: 'SESSION_REPLACED',
+                reason: 'replaced_by_new_login',
+                message:
+                    "Vous avez été déconnecté car votre compte vient d'être ouvert sur un autre appareil ou navigateur.",
+            },
+        );
+
+        void storage.createHistory({
+            userId: user.id,
+            operation: 'login',
+            entityType: 'auth',
+            entityId: user.id,
+            details: `Connexion SuperAdmin 2FA (${result.usedBackupCode ? 'code de secours' : result.method}) réussie - IP: ${loginIp}`,
+        }).catch(() => {});
+
+        if (result.usedBackupCode && user.email && isPasswordResetSmtpConfigured()) {
+            const recipientName = [user.firstName, user.lastName].filter(Boolean).join(' ').trim();
+            void sendTwoFactorSecurityAlertEmail({
+                toEmail: user.email,
+                recipientName: recipientName || undefined,
+                action: 'backup_used',
+                ipAddress: loginIp,
+            }).catch(() => {});
+        }
+
+        const PERSISTENT_CLIENT_SESSION_MAX_AGE_MS = 365 * 24 * 60 * 60 * 1000;
+        const loginClientType = deviceEval?.normalizedDeviceInfo.client_type ?? 'WEB';
+        const isPersistentClient =
+            loginClientType === 'APK' ||
+            loginClientType === 'DESKTOP' ||
+            detectClientChannel(req).channel !== 'web';
+        if (req.session?.cookie) {
+            req.session.cookie.maxAge = isPersistentClient
+                ? PERSISTENT_CLIENT_SESSION_MAX_AGE_MS
+                : getSessionMaxAgeMs();
+        }
+
+        req.session.save((err) => {
+            if (err) {
+                console.error('[LOGIN-2FA] Erreur sauvegarde session:', err);
+                return res.status(500).json({ message: 'Erreur lors de la sauvegarde de la session' });
+            }
+            const token = storage.generateAuthToken({
+                id: user.id,
+                publicId: (user as any).publicId ?? null,
+                role: String((user as any).role || ''),
+                region: (user as any).region,
+                isSuperAdmin: true,
+                sid: sessionToken,
+                client_type: deviceEval?.normalizedDeviceInfo.client_type ?? 'WEB',
+                device_type: deviceEval?.normalizedDeviceInfo.device_type ?? 'WEB_BROWSER',
+                device_uuid: deviceEval?.normalizedDeviceInfo.device_uuid ?? null,
+                allow_screenshots: deviceEval?.allowScreenshots ?? false,
+                token_version: deviceEval?.tokenVersion ?? 1,
+                update_recommended: deviceEval?.updateRecommended ?? false,
+            } as any);
+            const { password: _pwd, activeSessionId: _asi, ...safeUser } = user as any;
+            return res.json({
+                message: 'Connexion réussie',
+                usedBackupCode: result.usedBackupCode,
+                update_recommended: deviceEval?.updateRecommended ?? false,
+                user: {
+                    ...safeUser,
+                    isSuperAdmin: true,
+                    isDefaultRole: false,
+                    isSupervisorRole: false,
+                    disabledNavKeys: [],
+                    lockedNavKeys: [],
+                    allow_screenshots: deviceEval?.allowScreenshots ?? false,
+                },
+                token,
+                routeMap: sessionRouteMap,
+            });
+        });
+    } catch (error) {
+        console.error('[AUTH] Erreur dans verifyLoginTwoFactor:', error);
+        return res.status(500).json({ message: 'Erreur lors de la vérification 2FA.' });
+    }
+};
+
+/** Renvoi d'un code OTP 2FA par e-mail pendant l'étape de connexion SuperAdmin. */
+export const resendLoginTwoFactorOtp = async (req: Request, res: Response) => {
+    try {
+        const parsed = resendLoginTwoFactorSchema.safeParse(req.body || {});
+        if (!parsed.success) {
+            return res.status(400).json({ message: 'Jeton de vérification invalide.' });
+        }
+        const loginIp = extractClientIp(req);
+        const ipLimit = await checkDistributedRateLimit(`sa-2fa-resend:ip:${loginIp}`, 5, 15 * 60);
+        if (!ipLimit.allowed) {
+            return res.status(429).json({ message: 'Trop de renvois demandés. Veuillez patienter quelques minutes.' });
+        }
+        if (!isPasswordResetSmtpConfigured()) {
+            return res.status(503).json({ message: "Le service d'envoi d'e-mail n'est pas configuré." });
+        }
+
+        const resent = await resendLoginTwoFactorEmailOtp(parsed.data.challengeToken);
+        if (!resent.ok) {
+            return res.status(400).json({
+                message: 'Session de vérification expirée. Veuillez vous reconnecter.',
+            });
+        }
+        const user = await storage.getUser(resent.userId);
+        if (!user?.email) {
+            return res.status(400).json({ message: 'Adresse e-mail introuvable pour ce compte.' });
+        }
+        const recipientName = [user.firstName, user.lastName].filter(Boolean).join(' ').trim();
+        await sendTwoFactorOtpEmail({
+            toEmail: user.email,
+            recipientName: recipientName || undefined,
+            code: resent.code,
+            ttlMinutes: resent.ttlMinutes,
+            purpose: 'login',
+            ipAddress: loginIp,
+        });
+        return res.json({
+            ok: true,
+            message: 'Un nouveau code de vérification à 6 chiffres a été envoyé par e-mail.',
+        });
+    } catch (error) {
+        console.error('[AUTH] Erreur dans resendLoginTwoFactorOtp:', error);
+        return res.status(500).json({ message: 'Impossible de renvoyer le code 2FA pour le moment.' });
+    }
+};
+
+function requireSuperAdminSessionUser(req: Request): { id: number; username: string; email: string } | null {
+    const u: any = (req.session as any)?.user || (req as any).user;
+    if (!u || !u.isSuperAdmin || !Number.isInteger(Number(u.id)) || Number(u.id) <= 0) {
+        return null;
+    }
+    return { id: Number(u.id), username: String(u.username || ''), email: String(u.email || '') };
+}
+
+export const getSuperAdminTwoFactorStatusController = async (req: Request, res: Response) => {
+    try {
+        const sa = requireSuperAdminSessionUser(req);
+        if (!sa) return res.status(403).json({ message: 'Accès réservé au SuperAdmin.' });
+        const status = await getSuperAdminTwoFactorStatus(sa.id);
+        return res.json({
+            ...status,
+            smtpConfigured: isPasswordResetSmtpConfigured(),
+        });
+    } catch (error) {
+        console.error('[AUTH] Erreur getSuperAdminTwoFactorStatus:', error);
+        return res.status(500).json({ message: 'Impossible de lire le statut 2FA.' });
+    }
+};
+
+export const setupSuperAdminTwoFactorController = async (req: Request, res: Response) => {
+    try {
+        const sa = requireSuperAdminSessionUser(req);
+        if (!sa) return res.status(403).json({ message: 'Accès réservé au SuperAdmin.' });
+        const parsed = setupSuperAdminTwoFactorSchema.safeParse(req.body || {});
+        if (!parsed.success) {
+            return res.status(400).json({ message: parsed.error.issues[0]?.message || 'Paramètres invalides.' });
+        }
+
+        const userRes = await pg.query(
+            `SELECT id, username, email, password, first_name, last_name FROM users WHERE id = $1 LIMIT 1`,
+            [sa.id],
+        );
+        const account = userRes?.rows?.[0];
+        if (!account) return res.status(404).json({ message: 'Compte introuvable.' });
+        const okPwd = account.password ? await comparePassword(parsed.data.currentPassword, account.password) : false;
+        if (!okPwd) {
+            return res.status(403).json({ message: 'Mot de passe actuel incorrect.' });
+        }
+
+        if (parsed.data.method === 'email') {
+            if (!account.email) {
+                return res.status(400).json({ message: "Aucune adresse e-mail n'est configurée sur ce compte." });
+            }
+            if (!isPasswordResetSmtpConfigured()) {
+                return res.status(503).json({ message: "Le service d'envoi d'e-mail (SMTP) n'est pas configuré." });
+            }
+        }
+
+        const setup = await beginSuperAdminTwoFactorSetup({
+            userId: sa.id,
+            method: parsed.data.method,
+            accountLabel: account.email || account.username || `superadmin-${sa.id}`,
+        });
+
+        if (setup.method === 'email' && setup.emailOtpCode) {
+            const recipientName = [account.first_name, account.last_name].filter(Boolean).join(' ').trim();
+            await sendTwoFactorOtpEmail({
+                toEmail: account.email,
+                recipientName: recipientName || undefined,
+                code: setup.emailOtpCode,
+                ttlMinutes: setup.ttlMinutes || 10,
+                purpose: 'setup',
+                ipAddress: extractClientIp(req),
+            });
+            return res.json({
+                ok: true,
+                method: 'email',
+                maskedEmail: maskEmailForAlert(account.email),
+                message: 'Un code de confirmation à 6 chiffres a été envoyé à votre adresse e-mail.',
+            });
+        }
+
+        return res.json({
+            ok: true,
+            method: 'totp',
+            secretBase32: setup.secretBase32,
+            otpAuthUri: setup.otpAuthUri,
+            qrDataUrl: setup.qrDataUrl,
+            message: "Scannez le QR code dans Google Authenticator, Microsoft Authenticator ou Authy puis saisissez le code à 6 chiffres.",
+        });
+    } catch (error) {
+        console.error('[AUTH] Erreur setupSuperAdminTwoFactor:', error);
+        return res.status(500).json({ message: "Impossible d'initialiser la configuration 2FA." });
+    }
+};
+
+export const enableSuperAdminTwoFactorController = async (req: Request, res: Response) => {
+    try {
+        const sa = requireSuperAdminSessionUser(req);
+        if (!sa) return res.status(403).json({ message: 'Accès réservé au SuperAdmin.' });
+        const parsed = enableSuperAdminTwoFactorSchema.safeParse(req.body || {});
+        if (!parsed.success) {
+            return res.status(400).json({ message: parsed.error.issues[0]?.message || 'Code invalide.' });
+        }
+
+        const result = await confirmEnableSuperAdminTwoFactor({ userId: sa.id, code: parsed.data.code });
+        if (!result.ok) {
+            const reason = 'reason' in result ? result.reason : 'INVALID_CODE';
+            const msg =
+                reason === 'NO_PENDING_SETUP'
+                    ? "Aucune configuration 2FA en attente. Relancez l'étape d'initialisation."
+                    : reason === 'EXPIRED'
+                      ? 'Le code a expiré. Relancez la configuration.'
+                      : reason === 'MAX_ATTEMPTS'
+                        ? 'Trop de tentatives incorrectes. Relancez la configuration.'
+                        : 'Code à 6 chiffres incorrect. Vérifiez votre application ou votre boîte mail.';
+            return res.status(400).json({ message: msg });
+        }
+
+        const clientIp = extractClientIp(req);
+        const methodLabel = result.method === 'totp' ? 'Application Authenticator (TOTP)' : 'Code OTP par e-mail';
+        await storage.createHistory({
+            userId: sa.id,
+            operation: 'update',
+            entityType: 'auth',
+            entityId: sa.id,
+            details: `Activation du 2FA SuperAdmin (${methodLabel}) - IP: ${clientIp}`,
+        }).catch(() => {});
+
+        const user = await storage.getUser(sa.id);
+        if (user?.email && isPasswordResetSmtpConfigured()) {
+            const recipientName = [user.firstName, user.lastName].filter(Boolean).join(' ').trim();
+            void sendTwoFactorSecurityAlertEmail({
+                toEmail: user.email,
+                recipientName: recipientName || undefined,
+                action: 'enabled',
+                methodLabel,
+                ipAddress: clientIp,
+            }).catch(() => {});
+        }
+
+        return res.json({
+            ok: true,
+            enabled: true,
+            method: result.method,
+            backupCodes: result.backupCodes,
+            message: 'Double authentification (2FA) activée avec succès. Conservez précieusement vos 8 codes de secours.',
+        });
+    } catch (error) {
+        console.error('[AUTH] Erreur enableSuperAdminTwoFactor:', error);
+        return res.status(500).json({ message: "Impossible d'activer le 2FA." });
+    }
+};
+
+export const disableSuperAdminTwoFactorController = async (req: Request, res: Response) => {
+    try {
+        const sa = requireSuperAdminSessionUser(req);
+        if (!sa) return res.status(403).json({ message: 'Accès réservé au SuperAdmin.' });
+        const parsed = sensitiveTwoFactorActionSchema.safeParse(req.body || {});
+        if (!parsed.success) {
+            return res.status(400).json({ message: parsed.error.issues[0]?.message || 'Paramètres invalides.' });
+        }
+
+        const userRes = await pg.query(
+            `SELECT id, username, email, password, first_name, last_name FROM users WHERE id = $1 LIMIT 1`,
+            [sa.id],
+        );
+        const account = userRes?.rows?.[0];
+        if (!account) return res.status(404).json({ message: 'Compte introuvable.' });
+        const okPwd = account.password ? await comparePassword(parsed.data.currentPassword, account.password) : false;
+        if (!okPwd) {
+            return res.status(403).json({ message: 'Mot de passe actuel incorrect.' });
+        }
+
+        const check = await verifySuperAdminSensitiveActionCode({ userId: sa.id, code: parsed.data.code });
+        if (!check.ok) {
+            return res.status(403).json({
+                message: 'Code 2FA ou code de secours invalide. En mode e-mail, utilisez un de vos codes de secours pour désactiver le 2FA.',
+            });
+        }
+
+        await disableSuperAdminTwoFactor(sa.id);
+        const clientIp = extractClientIp(req);
+        await storage.createHistory({
+            userId: sa.id,
+            operation: 'update',
+            entityType: 'auth',
+            entityId: sa.id,
+            details: `Désactivation du 2FA SuperAdmin - IP: ${clientIp}`,
+        }).catch(() => {});
+
+        if (account.email && isPasswordResetSmtpConfigured()) {
+            const recipientName = [account.first_name, account.last_name].filter(Boolean).join(' ').trim();
+            void sendTwoFactorSecurityAlertEmail({
+                toEmail: account.email,
+                recipientName: recipientName || undefined,
+                action: 'disabled',
+                ipAddress: clientIp,
+            }).catch(() => {});
+        }
+
+        return res.json({
+            ok: true,
+            enabled: false,
+            message: 'Double authentification (2FA) désactivée. Une alerte de sécurité a été envoyée par e-mail.',
+        });
+    } catch (error) {
+        console.error('[AUTH] Erreur disableSuperAdminTwoFactor:', error);
+        return res.status(500).json({ message: 'Impossible de désactiver le 2FA.' });
+    }
+};
+
+export const regenerateSuperAdminBackupCodesController = async (req: Request, res: Response) => {
+    try {
+        const sa = requireSuperAdminSessionUser(req);
+        if (!sa) return res.status(403).json({ message: 'Accès réservé au SuperAdmin.' });
+        const parsed = sensitiveTwoFactorActionSchema.safeParse(req.body || {});
+        if (!parsed.success) {
+            return res.status(400).json({ message: parsed.error.issues[0]?.message || 'Paramètres invalides.' });
+        }
+
+        const userRes = await pg.query(
+            `SELECT id, username, email, password, first_name, last_name FROM users WHERE id = $1 LIMIT 1`,
+            [sa.id],
+        );
+        const account = userRes?.rows?.[0];
+        if (!account) return res.status(404).json({ message: 'Compte introuvable.' });
+        const okPwd = account.password ? await comparePassword(parsed.data.currentPassword, account.password) : false;
+        if (!okPwd) {
+            return res.status(403).json({ message: 'Mot de passe actuel incorrect.' });
+        }
+
+        const check = await verifySuperAdminSensitiveActionCode({ userId: sa.id, code: parsed.data.code });
+        if (!check.ok) {
+            return res.status(403).json({ message: 'Code 2FA ou code de secours invalide.' });
+        }
+
+        const backupCodes = await regenerateSuperAdminBackupCodes(sa.id);
+        const clientIp = extractClientIp(req);
+        await storage.createHistory({
+            userId: sa.id,
+            operation: 'update',
+            entityType: 'auth',
+            entityId: sa.id,
+            details: `Régénération des codes de secours 2FA SuperAdmin - IP: ${clientIp}`,
+        }).catch(() => {});
+
+        if (account.email && isPasswordResetSmtpConfigured()) {
+            const recipientName = [account.first_name, account.last_name].filter(Boolean).join(' ').trim();
+            void sendTwoFactorSecurityAlertEmail({
+                toEmail: account.email,
+                recipientName: recipientName || undefined,
+                action: 'backup_regenerated',
+                ipAddress: clientIp,
+            }).catch(() => {});
+        }
+
+        return res.json({
+            ok: true,
+            backupCodes,
+            message: '8 nouveaux codes de secours générés. Les anciens codes ont été révoqués.',
+        });
+    } catch (error) {
+        console.error('[AUTH] Erreur regenerateSuperAdminBackupCodes:', error);
+        return res.status(500).json({ message: 'Impossible de régénérer les codes de secours.' });
     }
 };

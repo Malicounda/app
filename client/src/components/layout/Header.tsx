@@ -25,6 +25,7 @@ const ROUTE_TITLE_MAP: Array<{ match: (path: string) => boolean; label: string }
   { match: (p) => p.includes("/apk-history"), label: "Sessions et Diagnostics" },
   { match: (p) => p.includes("/superadmin/devices"), label: "Device" },
   { match: (p) => p.includes("/superadmin/ia-especes"), label: "Assistant Espèces" },
+  { match: (p) => p.includes("/superadmin/profil"), label: "Profil SuperAdmin et 2FA" },
   { match: (p) => p.includes("/superadmin/mises-a-jour"), label: "Mises à jour par canal" },
   { match: (p) => p.includes("/database"), label: "Base de données" },
   { match: (p) => p.includes("/theme"), label: "Thème" },
@@ -303,9 +304,9 @@ export default function Header({ hideMenuToggle = false, isPilotage = false, sho
               </div>
             }
             showNetworkStatus={false}
-            showProfile={!isSuperAdmin}
-            profileLabel="Mon Profil"
-            onProfileClick={() => setLocation("/profile")}
+            showProfile
+            profileLabel={isSuperAdmin ? "Mon Profil et 2FA" : "Mon Profil"}
+            onProfileClick={() => setLocation(isSuperAdmin ? "/superadmin/profil" : "/profile")}
             showAbout
             showLogout={showLogout}
             onLogout={() => logout()}

@@ -141,6 +141,7 @@ const DevicesPage = lazy(() => import("@/pages/SuperAdmin/DevicesPage"));
 const ApiCenterPage = lazy(() => import("@/pages/SuperAdmin/ApiCenterPage"));
 const DatabaseExplorerPage = lazy(() => import("@/pages/SuperAdmin/DatabaseExplorerPage"));
 const SuperAdminMessagesPage = lazy(() => import("@/pages/SuperAdmin/MessagesPage"));
+const SuperAdminProfilePage = lazy(() => import("@/pages/SuperAdmin/SuperAdminProfilePage"));
 const TerritorialDashboardPage = lazy(() => import("@/pages/Pilotage/TerritorialDashboardPage"));
 const SupervisorPage = lazy(() => import("@/pages/Supervisor/SupervisorPage"));
 const Taxes = lazy(() => import("@/pages/Taxes"));
@@ -149,6 +150,7 @@ const TriageDashboard = lazy(() => import("@/pages/triage/TriageDashboard"));
 import AppErrorDialog from "@/components/ui/AppErrorDialog";
 import AppearanceManager from "@/components/appearance/AppearanceManager";
 import AppearanceDialog from "@/components/appearance/AppearanceDialog";
+import SuperAdminTwoFactorDialog from "@/components/auth/SuperAdminTwoFactorDialog";
 import { queryClient } from "./lib/queryClient";
 
 function ProfileRouteGuard() {
@@ -157,7 +159,7 @@ function ProfileRouteGuard() {
 
   useEffect(() => {
     if ((user as any)?.isSuperAdmin) {
-      setLocation('/superadmin/agents');
+      setLocation('/superadmin/profil');
     }
   }, [user, setLocation]);
 
@@ -1021,6 +1023,13 @@ function Router() {
             </ProtectedRoute>
           </ChasseRoute>
         </Route>
+        <Route path="/superadmin/profil">
+          <ChasseRoute>
+            <ProtectedRoute adminOnly superAdminOnly>
+              <SuperAdminProfilePage />
+            </ProtectedRoute>
+          </ChasseRoute>
+        </Route>
         <Route
           path="/agents"
           component={() => {
@@ -1528,6 +1537,7 @@ function AppContent() {
       import("@/pages/SuperAdmin/OtaChannelsPage").catch(() => {});
       import("@/pages/SuperAdmin/DatabaseExplorerPage").catch(() => {});
       import("@/pages/SuperAdmin/MessagesPage").catch(() => {});
+      import("@/pages/SuperAdmin/SuperAdminProfilePage").catch(() => {});
       import("@/pages/ConfigSysteme/Accounts").catch(() => {});
       import("@/pages/ConfigSysteme/Settings").catch(() => {});
     }, 300);
@@ -1624,6 +1634,7 @@ function AppContent() {
       <MobileBackButtonHandler />
       <AppearanceManager />
       <AppearanceDialog />
+      <SuperAdminTwoFactorDialog />
       <NetworkStatusBanner />
       <Suspense fallback={<PageLoader />}>
         <Router />

@@ -3208,7 +3208,7 @@ function AlertsPage() {
                     ) : isFlatDesktopAlerts ? (
                       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch lg:h-full lg:min-h-0">
                         {/* Colonne gauche : Liste des alertes (défilement indépendant avec barre plate) */}
-                        <div className="lg:col-span-5 flex flex-col gap-2.5 min-w-0 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-1.5 pb-2 [scrollbar-width:thin] [scrollbar-color:rgba(148,163,184,0.85)_transparent] [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-slate-300 [&::-webkit-scrollbar-thumb]:rounded-full hover:[&::-webkit-scrollbar-thumb]:bg-slate-400">
+                        <div className="lg:col-span-5 flex flex-col gap-2.5 min-w-0 lg:h-full lg:min-h-0 lg:overflow-y-auto lg:pr-1.5 pb-2 overscroll-contain [scrollbar-width:thin] [scrollbar-color:rgba(148,163,184,0.85)_transparent] [&::-webkit-scrollbar]:w-2 [&::-webkit-scrollbar-track]:bg-transparent [&::-webkit-scrollbar-thumb]:bg-slate-300/90 [&::-webkit-scrollbar-thumb]:rounded-full hover:[&::-webkit-scrollbar-thumb]:bg-slate-400">
                           {filteredInbox.map((alert: Alert) => {
                             const isSelected = selectedDesktopAlert && String(selectedDesktopAlert.id) === String(alert.id);
                             const createdAtDate = alert.createdAt ? new Date(alert.createdAt) : null;
@@ -3256,7 +3256,7 @@ function AlertsPage() {
                                     }
                                   }
                                 }}
-                                className={`relative overflow-hidden rounded-xl border transition-all cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0b5d3f] ${
+                                className={`shrink-0 relative overflow-hidden rounded-xl border transition-all cursor-pointer select-none focus:outline-none focus-visible:ring-2 focus-visible:ring-[#0b5d3f] ${
                                   isSelected
                                     ? "border-[#0b5d3f] bg-emerald-50/40 shadow-xs ring-1 ring-[#0b5d3f]/25"
                                     : "border-slate-200/90 bg-white hover:border-slate-300 shadow-2xs"
@@ -3318,7 +3318,7 @@ function AlertsPage() {
                             );
                           })}
 
-                          <div className="pt-1 pb-2 text-center text-xs text-slate-500">
+                          <div className="shrink-0 pt-1 pb-2 text-center text-xs text-slate-500">
                             Total d&apos;alertes reçues : {filteredInbox.length}
                             {filteredInbox.length !== alerts.length ? ` / ${alerts.length}` : ""}
                           </div>

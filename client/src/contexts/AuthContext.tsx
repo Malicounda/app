@@ -96,6 +96,14 @@ interface User {
   };
 }
 
+export interface PendingTwoFactorState {
+  challengeToken: string;
+  method: "totp" | "email";
+  maskedEmail: string | null;
+  expiresInSeconds: number;
+  message?: string;
+}
+
 /* ========================= */
 interface AuthContextType {
   user: User | null;
@@ -104,11 +112,15 @@ interface AuthContextType {
   authInitialized: boolean;
   serverUnavailable: boolean;
   lastSuccessfulAuthSync: string | null;
+  pendingTwoFactor: PendingTwoFactorState | null;
 
   login: (
     identifier: string,
     password?: string
-  ) => Promise<void>;
+  ) => Promise<{ requiresTwoFactor?: boolean } | void>;
+  verifyTwoFactor: (code: string) => Promise<{ usedBackupCode?: boolean }>;
+  resendTwoFactorOtp: () => Promise<string>;
+  cancelTwoFactor: () => void;
 
   logout: () => Promise<void>;
   forceLogout: () => Promise<void>;
@@ -124,7 +136,11 @@ const defaultContext: AuthContextType = {
   authInitialized: false,
   serverUnavailable: false,
   lastSuccessfulAuthSync: null,
+  pendingTwoFactor: null,
   login: async () => { },
+  verifyTwoFactor: async () => ({ usedBackupCode: false }),
+  resendTwoFactorOtp: async () => "",
+  cancelTwoFactor: () => { },
   logout: async () => { },
   forceLogout: async () => { },
   refreshUser: async () => { },
@@ -209,8 +225,11 @@ export function AuthProvider({
   const [lastSuccessfulAuthSync, setLastSuccessfulAuthSync] =
     React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
+  const [pendingTwoFactor, setPendingTwoFactor] =
+    React.useState<PendingTwoFactorState | null>(null);
 
   const isLoggingOutRef = React.useRef(false);
+  const pendingTwoFactorPasswordRef = React.useRef<string | undefined>(undefined);
 
   const [, setLocation] = useLocation();
   const { subscribe: subscribePush } = usePushNotifications();
@@ -253,17 +272,136 @@ export function AuthProvider({
   };
 
   /* ========================= */
+  const finalizeAuthenticatedLogin = async (
+    response: {
+      user?: User;
+      token?: string;
+      routeMap?: SessionRouteMap;
+      update_recommended?: boolean;
+    },
+    password?: string
+  ) => {
+    if (response?.update_recommended) {
+      notifyUpdateRecommended(true);
+    }
+
+    if (import.meta.env.DEV) console.log("[AuthContext] Backend Response:", { status: 200, data: { ...response, token: "[REDACTED]" } });
+    if (response?.token) {
+      if (import.meta.env.DEV) console.log("[AuthContext] Token reçu: (redacted)");
+    }
+
+    if (!response?.user) throw new Error("Utilisateur invalide");
+
+    if (response.token) {
+      localStorage.setItem("token", response.token);
+      await setPreference("token", response.token);
+    }
+
+    if (response.routeMap && response.user?.id) {
+      await setOpaqueRouteMap(response.user.id, response.routeMap);
+    }
+
+    try {
+      localStorage.removeItem("scodi_session_lock_state");
+      localStorage.setItem("scodi_last_activity_at", String(Date.now()));
+    } catch {}
+
+    // Changement de compte sur le même appareil : purger les données carnet et pièces sensibles du compte précédent
+    try {
+      const prevSessionStr = await getPreference(SESSION_KEY);
+      if (prevSessionStr) {
+        const prevUser = JSON.parse(prevSessionStr);
+        if (prevUser?.id && Number(prevUser.id) !== Number(response.user.id)) {
+          clearOfflineUnlockVerifier();
+          await wipeCarnetOfflineData();
+          clearAllOfflineSnapshots();
+        }
+      }
+    } catch {}
+
+    // Desktop Chasse : enregistrer une empreinte PBKDF2 salée (jamais en clair) pour autoriser
+    // le déverrouillage de l'écran de verrouillage si la connexion Internet est coupée.
+    if (isOfflineSessionUnlockSupported()) {
+      const unlockSecret =
+        (password && password.trim()) ||
+        ((response.user.isDefaultRole || response.user.isSupervisorRole)
+          ? String(response.user.matricule || "").trim()
+          : "");
+      if (unlockSecret) {
+        void saveOfflineUnlockVerifier(response.user.id, unlockSecret);
+      }
+    }
+
+    const isSuperAdmin = isUserSuperAdmin(response.user);
+
+    let homePage: string;
+
+    if (isSuperAdmin) {
+      await removePreference("domain");
+      homePage = "/superadmin/agents";
+    } else {
+      homePage = getHomePage(
+        response.user.role,
+        response.user.type,
+        (response.user as any)?.isSuperAdmin,
+        (response.user as any)?.isDefaultRole,
+        (response.user as any)?.isSupervisorRole,
+        response.user
+      );
+    }
+
+    // Positionner l'URL cible AVANT de publier l'état utilisateur pour éviter tout flash 404
+    // lorsqu'une ancienne URL opaque (/c/<uuid-expiré>) était encore dans la barre d'adresse.
+    setLocation(homePage, { replace: true });
+    setUser(response.user);
+    setIsAuthenticated(true);
+    setAuthInitialized(true);
+
+    // Appliquer immédiatement la politique anti-capture native (Electron / APK)
+    void syncClientScreenProtection(Boolean((response.user as any)?.allow_screenshots));
+
+    await saveSession(response.user);
+
+    import("@/lib/pwaUtils").then(({ syncPendingRequests }) => {
+      syncPendingRequests().catch(err => {
+        if (import.meta.env.DEV) console.warn('[AuthContext] syncPendingRequests background run error:', err);
+      });
+    }).catch(() => {});
+
+    // Reprendre l'outbox carnet si elle était en pause sur 401
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('carnet-auth-resumed'));
+    }
+
+    // S'abonner aux notifications push silencieusement
+    subscribePush().catch(err => console.warn('Erreur push auth:', err));
+
+    setLocation(homePage, { replace: true });
+  };
+
+  /* ========================= */
   const login = async (
     identifier: string,
     password?: string
-  ) => {
+  ): Promise<{ requiresTwoFactor?: boolean } | void> => {
     setError(null);
     setIsLoading(true);
 
     try {
       if (import.meta.env.DEV) console.log(`[AuthContext] Envoi POST /api/auth/login, identifier=${identifier}, domain=${localStorage.getItem("domain")}`);
       const deviceInfo = await collectClientDeviceInfo().catch(() => null);
-      const response = await apiRequest<{ user: User; token: string; routeMap?: SessionRouteMap; update_recommended?: boolean }>({
+      const response = await apiRequest<{
+        requiresTwoFactor?: boolean;
+        method?: "totp" | "email";
+        challengeToken?: string;
+        maskedEmail?: string | null;
+        expiresInSeconds?: number;
+        message?: string;
+        user?: User;
+        token?: string;
+        routeMap?: SessionRouteMap;
+        update_recommended?: boolean;
+      }>({
         url: "/api/auth/login",
         method: "POST",
         data: {
@@ -273,102 +411,20 @@ export function AuthProvider({
           ...(deviceInfo ? { device_info: deviceInfo } : {}),
         },
       });
-      if (response?.update_recommended) {
-        notifyUpdateRecommended(true);
-      }
 
-      if (import.meta.env.DEV) console.log("[AuthContext] Backend Response:", { status: 200, data: { ...response, token: "[REDACTED]" } });
-      if (response?.token) {
-        if (import.meta.env.DEV) console.log("[AuthContext] Token reçu: (redacted)");
-      }
-
-      if (!response?.user) throw new Error("Utilisateur invalide");
-
-      if (response.token) {
-        localStorage.setItem("token", response.token);
-        await setPreference("token", response.token);
-      }
-
-      if (response.routeMap && response.user?.id) {
-        await setOpaqueRouteMap(response.user.id, response.routeMap);
-      }
-
-      try {
-        localStorage.removeItem("scodi_session_lock_state");
-        localStorage.setItem("scodi_last_activity_at", String(Date.now()));
-      } catch {}
-
-      // Changement de compte sur le même appareil : purger les données carnet et pièces sensibles du compte précédent
-      try {
-        const prevSessionStr = await getPreference(SESSION_KEY);
-        if (prevSessionStr) {
-          const prevUser = JSON.parse(prevSessionStr);
-          if (prevUser?.id && Number(prevUser.id) !== Number(response.user.id)) {
-            clearOfflineUnlockVerifier();
-            await wipeCarnetOfflineData();
-            clearAllOfflineSnapshots();
-          }
-        }
-      } catch {}
-
-      // Desktop Chasse : enregistrer une empreinte PBKDF2 salée (jamais en clair) pour autoriser
-      // le déverrouillage de l'écran de verrouillage si la connexion Internet est coupée.
-      if (isOfflineSessionUnlockSupported()) {
-        const unlockSecret =
-          (password && password.trim()) ||
-          ((response.user.isDefaultRole || response.user.isSupervisorRole)
-            ? String(response.user.matricule || "").trim()
-            : "");
-        if (unlockSecret) {
-          void saveOfflineUnlockVerifier(response.user.id, unlockSecret);
-        }
-      }
-
-      const isSuperAdmin = isUserSuperAdmin(response.user);
-
-      let homePage: string;
-
-      if (isSuperAdmin) {
-        await removePreference("domain");
-        homePage = "/superadmin/agents";
-      } else {
-        homePage = getHomePage(
-          response.user.role,
-          response.user.type,
-          (response.user as any)?.isSuperAdmin,
-          (response.user as any)?.isDefaultRole,
-          (response.user as any)?.isSupervisorRole,
-          response.user
-        );
-      }
-
-      // Positionner l'URL cible AVANT de publier l'état utilisateur pour éviter tout flash 404
-      // lorsqu'une ancienne URL opaque (/c/<uuid-expiré>) était encore dans la barre d'adresse.
-      setLocation(homePage, { replace: true });
-      setUser(response.user);
-      setIsAuthenticated(true);
-      setAuthInitialized(true);
-
-      // Appliquer immédiatement la politique anti-capture native (Electron / APK)
-      void syncClientScreenProtection(Boolean((response.user as any)?.allow_screenshots));
-
-      await saveSession(response.user);
-
-      import("@/lib/pwaUtils").then(({ syncPendingRequests }) => {
-        syncPendingRequests().catch(err => {
-          if (import.meta.env.DEV) console.warn('[AuthContext] syncPendingRequests background run error:', err);
+      if (response?.requiresTwoFactor && response?.challengeToken) {
+        pendingTwoFactorPasswordRef.current = password;
+        setPendingTwoFactor({
+          challengeToken: response.challengeToken,
+          method: response.method === "email" ? "email" : "totp",
+          maskedEmail: response.maskedEmail ?? null,
+          expiresInSeconds: Number(response.expiresInSeconds || 300),
+          message: response.message,
         });
-      }).catch(() => {});
-
-      // Reprendre l'outbox carnet si elle était en pause sur 401
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('carnet-auth-resumed'));
+        return { requiresTwoFactor: true };
       }
 
-      // S'abonner aux notifications push silencieusement
-      subscribePush().catch(err => console.warn('Erreur push auth:', err));
-
-      setLocation(homePage, { replace: true });
+      await finalizeAuthenticatedLogin(response, password);
     } catch (err: any) {
       if (import.meta.env.DEV) console.error("[AuthContext] Erreur détaillée backend:", err);
       if (err.response) {
@@ -379,6 +435,52 @@ export function AuthProvider({
     } finally {
       setIsLoading(false);
     }
+  };
+
+  /* ========================= */
+  const verifyTwoFactor = async (code: string): Promise<{ usedBackupCode?: boolean }> => {
+    if (!pendingTwoFactor?.challengeToken) {
+      throw new Error("Session de vérification 2FA introuvable. Veuillez vous reconnecter.");
+    }
+    const deviceInfo = await collectClientDeviceInfo().catch(() => null);
+    const response = await apiRequest<{
+      user: User;
+      token: string;
+      routeMap?: SessionRouteMap;
+      update_recommended?: boolean;
+      usedBackupCode?: boolean;
+    }>({
+      url: "/api/auth/login/verify-2fa",
+      method: "POST",
+      data: {
+        challengeToken: pendingTwoFactor.challengeToken,
+        code: String(code || "").trim(),
+        ...(deviceInfo ? { device_info: deviceInfo } : {}),
+      },
+    });
+
+    const savedPassword = pendingTwoFactorPasswordRef.current;
+    pendingTwoFactorPasswordRef.current = undefined;
+    setPendingTwoFactor(null);
+    await finalizeAuthenticatedLogin(response, savedPassword);
+    return { usedBackupCode: Boolean(response?.usedBackupCode) };
+  };
+
+  const resendTwoFactorOtp = async (): Promise<string> => {
+    if (!pendingTwoFactor?.challengeToken) {
+      throw new Error("Session de vérification 2FA introuvable.");
+    }
+    const response = await apiRequest<{ message?: string }>({
+      url: "/api/auth/login/resend-2fa-otp",
+      method: "POST",
+      data: { challengeToken: pendingTwoFactor.challengeToken },
+    });
+    return response?.message || "Un nouveau code de vérification a été envoyé.";
+  };
+
+  const cancelTwoFactor = () => {
+    pendingTwoFactorPasswordRef.current = undefined;
+    setPendingTwoFactor(null);
   };
 
   /* ========================= */
@@ -750,7 +852,11 @@ export function AuthProvider({
         authInitialized,
         serverUnavailable,
         lastSuccessfulAuthSync,
+        pendingTwoFactor,
         login,
+        verifyTwoFactor,
+        resendTwoFactorOtp,
+        cancelTwoFactor,
         logout,
         forceLogout,
         refreshUser,
