@@ -14,7 +14,9 @@ import {
   setDomaineActive,
   setDomaineChannels,
   setDomainePasswordReset,
+  setDomainePasswordResetChannels,
   setDomaineSelfRegistration,
+  setDomaineSelfRegistrationChannels,
   setDomaineVisible,
   updateDomaine,
   updateExportActionRule,
@@ -60,7 +62,9 @@ router.patch('/:id/channels', setDomaineChannels);
 router.patch('/:id/active/:active', setDomaineActive);
 router.patch('/:id/visible/:visible', setDomaineVisible);
 router.patch('/:id/registration/:enabled', setDomaineSelfRegistration);
+router.patch('/:id/registration-channels', setDomaineSelfRegistrationChannels);
 router.patch('/:id/password-reset/:enabled', setDomainePasswordReset);
+router.patch('/:id/password-reset-channels', setDomainePasswordResetChannels);
 router.delete('/:id/hard', deleteDomaine);
 
 export default router;

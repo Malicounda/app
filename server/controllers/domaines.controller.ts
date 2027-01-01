@@ -60,6 +60,45 @@ export async function ensureDomaineVisibilityColumn(): Promise<void> {
         ADD COLUMN IF NOT EXISTS allow_desktop BOOLEAN NOT NULL DEFAULT true,
         ADD COLUMN IF NOT EXISTS allow_apk BOOLEAN NOT NULL DEFAULT true
       `);
+      // Ajout idempotent des colonnes par canal (Desktop et APK) pour auto-inscription et mot de passe oublié.
+      // À la première création uniquement, synchronise chaque nouvelle colonne avec la valeur existante du domaine
+      // afin de préserver exactement les réglages en production sans changement inattendu.
+      await db.execute(sql`
+        DO $$
+        BEGIN
+          IF NOT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'domaines' AND column_name = 'allow_self_registration_desktop'
+          ) THEN
+            ALTER TABLE domaines ADD COLUMN allow_self_registration_desktop BOOLEAN NOT NULL DEFAULT true;
+            UPDATE domaines SET allow_self_registration_desktop = allow_self_registration;
+          END IF;
+
+          IF NOT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'domaines' AND column_name = 'allow_self_registration_apk'
+          ) THEN
+            ALTER TABLE domaines ADD COLUMN allow_self_registration_apk BOOLEAN NOT NULL DEFAULT true;
+            UPDATE domaines SET allow_self_registration_apk = allow_self_registration;
+          END IF;
+
+          IF NOT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'domaines' AND column_name = 'allow_password_reset_desktop'
+          ) THEN
+            ALTER TABLE domaines ADD COLUMN allow_password_reset_desktop BOOLEAN NOT NULL DEFAULT true;
+            UPDATE domaines SET allow_password_reset_desktop = allow_password_reset;
+          END IF;
+
+          IF NOT EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = 'domaines' AND column_name = 'allow_password_reset_apk'
+          ) THEN
+            ALTER TABLE domaines ADD COLUMN allow_password_reset_apk BOOLEAN NOT NULL DEFAULT true;
+            UPDATE domaines SET allow_password_reset_apk = allow_password_reset;
+          END IF;
+        END $$;
+      `);
       await db.execute(sql`
         INSERT INTO domaines (
           nom_domaine, code_slug, description, couleur_theme,
@@ -170,11 +209,26 @@ const createSchema = z.object({
   isActive: z.boolean().optional(),
   isVisible: z.boolean().optional(),
   allowSelfRegistration: z.boolean().optional(),
+  allowSelfRegistrationDesktop: z.boolean().optional(),
+  allowSelfRegistrationApk: z.boolean().optional(),
   allowPasswordReset: z.boolean().optional(),
+  allowPasswordResetDesktop: z.boolean().optional(),
+  allowPasswordResetApk: z.boolean().optional(),
   allowWeb: z.boolean().optional(),
   allowDesktop: z.boolean().optional(),
   allowApk: z.boolean().optional(),
 });
+
+const featureChannelsPatchSchema = z
+  .object({
+    web: z.boolean().optional(),
+    desktop: z.boolean().optional(),
+    apk: z.boolean().optional(),
+  })
+  .refine(
+    (data) => data.web !== undefined || data.desktop !== undefined || data.apk !== undefined,
+    { message: 'Au moins un canal (web, desktop ou apk) doit être fourni.' }
+  );
 
 const channelsPatchSchema = z
   .object({
@@ -255,7 +309,19 @@ export const createDomaine = async (req: Request, res: Response) => {
     const isActive = parsed.data.isActive ?? true;
     const isVisible = isActive ? (parsed.data.isVisible ?? true) : false;
     const allowSelfRegistration = isActive ? (parsed.data.allowSelfRegistration ?? true) : false;
+    const allowSelfRegistrationDesktop = isActive
+      ? (parsed.data.allowSelfRegistrationDesktop ?? allowSelfRegistration)
+      : false;
+    const allowSelfRegistrationApk = isActive
+      ? (parsed.data.allowSelfRegistrationApk ?? allowSelfRegistration)
+      : false;
     const allowPasswordReset = isActive ? (parsed.data.allowPasswordReset ?? true) : false;
+    const allowPasswordResetDesktop = isActive
+      ? (parsed.data.allowPasswordResetDesktop ?? allowPasswordReset)
+      : false;
+    const allowPasswordResetApk = isActive
+      ? (parsed.data.allowPasswordResetApk ?? allowPasswordReset)
+      : false;
     const allowWeb = parsed.data.allowWeb ?? true;
     const allowDesktop = parsed.data.allowDesktop ?? true;
     const allowApk = parsed.data.allowApk ?? true;
@@ -267,7 +333,11 @@ export const createDomaine = async (req: Request, res: Response) => {
       isActive,
       isVisible,
       allowSelfRegistration,
+      allowSelfRegistrationDesktop,
+      allowSelfRegistrationApk,
       allowPasswordReset,
+      allowPasswordResetDesktop,
+      allowPasswordResetApk,
       allowWeb,
       allowDesktop,
       allowApk,
@@ -302,7 +372,11 @@ export const updateDomaine = async (req: Request, res: Response) => {
     }
     if (parsed.data.isVisible !== undefined) patch.isVisible = parsed.data.isVisible;
     if (parsed.data.allowSelfRegistration !== undefined) patch.allowSelfRegistration = parsed.data.allowSelfRegistration;
+    if (parsed.data.allowSelfRegistrationDesktop !== undefined) patch.allowSelfRegistrationDesktop = parsed.data.allowSelfRegistrationDesktop;
+    if (parsed.data.allowSelfRegistrationApk !== undefined) patch.allowSelfRegistrationApk = parsed.data.allowSelfRegistrationApk;
     if (parsed.data.allowPasswordReset !== undefined) patch.allowPasswordReset = parsed.data.allowPasswordReset;
+    if (parsed.data.allowPasswordResetDesktop !== undefined) patch.allowPasswordResetDesktop = parsed.data.allowPasswordResetDesktop;
+    if (parsed.data.allowPasswordResetApk !== undefined) patch.allowPasswordResetApk = parsed.data.allowPasswordResetApk;
     if (parsed.data.allowWeb !== undefined) patch.allowWeb = parsed.data.allowWeb;
     if (parsed.data.allowDesktop !== undefined) patch.allowDesktop = parsed.data.allowDesktop;
     if (parsed.data.allowApk !== undefined) patch.allowApk = parsed.data.allowApk;
@@ -419,9 +493,10 @@ const canonicalDomainFamily = (name?: string | null, slug?: string | null): stri
   return String(name || slug || '').trim().toUpperCase().replace(/\s+/g, '_');
 };
 
-/** Vérifie en base si l'auto-inscription publique est autorisée pour un domaine donné. */
+/** Vérifie en base si l'auto-inscription publique est autorisée pour un domaine et un canal donnés. */
 export async function isDomainSelfRegistrationAllowed(
-  domainIdentifier?: string | null
+  domainIdentifier?: string | null,
+  channel: ClientChannel = 'web'
 ): Promise<{ allowed: boolean; reason?: 'DOMAIN_INACTIVE' | 'SELF_REGISTRATION_DISABLED'; domaineName?: string }> {
   await ensureDomaineVisibilityColumn();
   const rows = await db.select().from(domaines);
@@ -451,7 +526,14 @@ export async function isDomainSelfRegistrationAllowed(
     return { allowed: false, reason: 'DOMAIN_INACTIVE', domaineName: matched.nomDomaine };
   }
 
-  if (matched.allowSelfRegistration === false) {
+  const allowedForChannel =
+    channel === 'desktop'
+      ? (matched.allowSelfRegistrationDesktop ?? matched.allowSelfRegistration) !== false
+      : channel === 'apk'
+        ? (matched.allowSelfRegistrationApk ?? matched.allowSelfRegistration) !== false
+        : matched.allowSelfRegistration !== false;
+
+  if (!allowedForChannel) {
     return { allowed: false, reason: 'SELF_REGISTRATION_DISABLED', domaineName: matched.nomDomaine };
   }
 
@@ -479,9 +561,14 @@ export const setDomaineSelfRegistration = async (req: Request, res: Response) =>
 
     const updated = await db
       .update(domaines)
-      .set({ allowSelfRegistration } as any)
+      .set({
+        allowSelfRegistration,
+        allowSelfRegistrationDesktop: allowSelfRegistration,
+        allowSelfRegistrationApk: allowSelfRegistration,
+      } as any)
       .where(eq(domaines.id, id))
       .returning();
+    clearDomainesPolicyCaches();
     return res.json(updated[0]);
   } catch (err) {
     console.error('[domaines.setSelfRegistration] failed', err);
@@ -489,9 +576,50 @@ export const setDomaineSelfRegistration = async (req: Request, res: Response) =>
   }
 };
 
-/** Vérifie en base si la réinitialisation de mot de passe ("Mot de passe oublié") est autorisée pour un domaine donné. */
+export const setDomaineSelfRegistrationChannels = async (req: Request, res: Response) => {
+  try {
+    await ensureDomaineVisibilityColumn();
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ message: 'ID de domaine invalide' });
+    }
+    const parsed = featureChannelsPatchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ message: 'Paramètres de canaux invalides', errors: parsed.error.issues });
+    }
+
+    const [existing] = await db.select().from(domaines).where(eq(domaines.id, id)).limit(1);
+    if (!existing) return res.status(404).json({ message: 'Domaine introuvable' });
+
+    const wantsEnable = parsed.data.web === true || parsed.data.desktop === true || parsed.data.apk === true;
+    if (wantsEnable && !existing.isActive) {
+      return res.status(400).json({
+        message: "Un domaine inactif ne peut pas autoriser l'auto-inscription. Activez d'abord son statut.",
+      });
+    }
+
+    const patch: Record<string, boolean> = {};
+    if (parsed.data.web !== undefined) patch.allowSelfRegistration = parsed.data.web;
+    if (parsed.data.desktop !== undefined) patch.allowSelfRegistrationDesktop = parsed.data.desktop;
+    if (parsed.data.apk !== undefined) patch.allowSelfRegistrationApk = parsed.data.apk;
+
+    const updated = await db
+      .update(domaines)
+      .set(patch as any)
+      .where(eq(domaines.id, id))
+      .returning();
+    clearDomainesPolicyCaches();
+    return res.json(updated[0]);
+  } catch (err) {
+    console.error('[domaines.setSelfRegistrationChannels] failed', err);
+    return res.status(500).json({ message: "Erreur lors de la mise à jour des canaux d'auto-inscription" });
+  }
+};
+
+/** Vérifie en base si la réinitialisation de mot de passe ("Mot de passe oublié") est autorisée pour un domaine et un canal donnés. */
 export async function isDomainPasswordResetAllowed(
-  domainIdentifier?: string | null
+  domainIdentifier?: string | null,
+  channel: ClientChannel = 'web'
 ): Promise<{ allowed: boolean; reason?: 'DOMAIN_INACTIVE' | 'PASSWORD_RESET_DISABLED'; domaineName?: string }> {
   await ensureDomaineVisibilityColumn();
   const rows = await db.select().from(domaines);
@@ -520,7 +648,14 @@ export async function isDomainPasswordResetAllowed(
     return { allowed: false, reason: 'DOMAIN_INACTIVE', domaineName: matched.nomDomaine };
   }
 
-  if (matched.allowPasswordReset === false) {
+  const allowedForChannel =
+    channel === 'desktop'
+      ? (matched.allowPasswordResetDesktop ?? matched.allowPasswordReset) !== false
+      : channel === 'apk'
+        ? (matched.allowPasswordResetApk ?? matched.allowPasswordReset) !== false
+        : matched.allowPasswordReset !== false;
+
+  if (!allowedForChannel) {
     return { allowed: false, reason: 'PASSWORD_RESET_DISABLED', domaineName: matched.nomDomaine };
   }
 
@@ -548,7 +683,11 @@ export const setDomainePasswordReset = async (req: Request, res: Response) => {
 
     const updated = await db
       .update(domaines)
-      .set({ allowPasswordReset } as any)
+      .set({
+        allowPasswordReset,
+        allowPasswordResetDesktop: allowPasswordReset,
+        allowPasswordResetApk: allowPasswordReset,
+      } as any)
       .where(eq(domaines.id, id))
       .returning();
     clearDomainesPolicyCaches();
@@ -556,6 +695,46 @@ export const setDomainePasswordReset = async (req: Request, res: Response) => {
   } catch (err) {
     console.error('[domaines.setPasswordReset] failed', err);
     return res.status(500).json({ message: 'Erreur lors de la mise à jour de la réinitialisation de mot de passe' });
+  }
+};
+
+export const setDomainePasswordResetChannels = async (req: Request, res: Response) => {
+  try {
+    await ensureDomaineVisibilityColumn();
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ message: 'ID de domaine invalide' });
+    }
+    const parsed = featureChannelsPatchSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ message: 'Paramètres de canaux invalides', errors: parsed.error.issues });
+    }
+
+    const [existing] = await db.select().from(domaines).where(eq(domaines.id, id)).limit(1);
+    if (!existing) return res.status(404).json({ message: 'Domaine introuvable' });
+
+    const wantsEnable = parsed.data.web === true || parsed.data.desktop === true || parsed.data.apk === true;
+    if (wantsEnable && !existing.isActive) {
+      return res.status(400).json({
+        message: "Un domaine inactif ne peut pas autoriser la réinitialisation de mot de passe. Activez d'abord son statut.",
+      });
+    }
+
+    const patch: Record<string, boolean> = {};
+    if (parsed.data.web !== undefined) patch.allowPasswordReset = parsed.data.web;
+    if (parsed.data.desktop !== undefined) patch.allowPasswordResetDesktop = parsed.data.desktop;
+    if (parsed.data.apk !== undefined) patch.allowPasswordResetApk = parsed.data.apk;
+
+    const updated = await db
+      .update(domaines)
+      .set(patch as any)
+      .where(eq(domaines.id, id))
+      .returning();
+    clearDomainesPolicyCaches();
+    return res.json(updated[0]);
+  } catch (err) {
+    console.error('[domaines.setPasswordResetChannels] failed', err);
+    return res.status(500).json({ message: 'Erreur lors de la mise à jour des canaux de réinitialisation' });
   }
 };
 

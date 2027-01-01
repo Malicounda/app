@@ -39,7 +39,11 @@ type Domaine = {
   isActive: boolean;
   isVisible?: boolean;
   allowSelfRegistration?: boolean;
+  allowSelfRegistrationDesktop?: boolean;
+  allowSelfRegistrationApk?: boolean;
   allowPasswordReset?: boolean;
+  allowPasswordResetDesktop?: boolean;
+  allowPasswordResetApk?: boolean;
   allowWeb?: boolean;
   allowDesktop?: boolean;
   allowApk?: boolean;
@@ -244,6 +248,88 @@ export default function DomainesPage() {
     onError: (e: any) => {
       toast({ title: "Erreur", description: e?.message || "Mise à jour de la réinitialisation impossible", variant: "destructive" });
     },
+  });
+
+  const [pendingFeatureKey, setPendingFeatureKey] = useState<string | null>(null);
+
+  const updateRegistrationChannelsMutation = useMutation({
+    mutationFn: async (vars: {
+      id: number;
+      nomDomaine?: string;
+      web?: boolean;
+      desktop?: boolean;
+      apk?: boolean;
+    }) => {
+      const { id, nomDomaine: _ignoredName, ...body } = vars;
+      return apiRequest<Domaine>({
+        url: `/api/domaines/${id}/registration-channels`,
+        method: "PATCH",
+        data: body,
+      });
+    },
+    onMutate: (vars) => {
+      const ch = vars.web !== undefined ? "web" : vars.desktop !== undefined ? "desktop" : "apk";
+      setPendingFeatureKey(`reg:${vars.id}:${ch}`);
+    },
+    onSuccess: async (updated, vars) => {
+      if (updated && typeof updated.id === "number") {
+        qc.setQueryData<Domaine[]>(["/api/domaines"], (prev) =>
+          Array.isArray(prev) ? prev.map((item) => (item.id === updated.id ? updated : item)) : prev
+        );
+      }
+      await qc.invalidateQueries({ queryKey: ["/api/domaines"] });
+      await qc.invalidateQueries({ queryKey: ["/api/domaines/public/active"] });
+      const chLabel = vars.web !== undefined ? "Web" : vars.desktop !== undefined ? "Desktop" : "APK";
+      const val = vars.web ?? vars.desktop ?? vars.apk;
+      toast({
+        title: `Auto-inscription ${chLabel} - ${updated?.nomDomaine || vars.nomDomaine || ""}`,
+        description: `Auto-inscription ${val ? "activée" : "désactivée"} sur ${chLabel}.`,
+      });
+    },
+    onError: (e: any) => {
+      toast({ title: "Erreur", description: e?.message || "Mise à jour impossible", variant: "destructive" });
+    },
+    onSettled: () => setPendingFeatureKey(null),
+  });
+
+  const updatePasswordResetChannelsMutation = useMutation({
+    mutationFn: async (vars: {
+      id: number;
+      nomDomaine?: string;
+      web?: boolean;
+      desktop?: boolean;
+      apk?: boolean;
+    }) => {
+      const { id, nomDomaine: _ignoredName, ...body } = vars;
+      return apiRequest<Domaine>({
+        url: `/api/domaines/${id}/password-reset-channels`,
+        method: "PATCH",
+        data: body,
+      });
+    },
+    onMutate: (vars) => {
+      const ch = vars.web !== undefined ? "web" : vars.desktop !== undefined ? "desktop" : "apk";
+      setPendingFeatureKey(`pwd:${vars.id}:${ch}`);
+    },
+    onSuccess: async (updated, vars) => {
+      if (updated && typeof updated.id === "number") {
+        qc.setQueryData<Domaine[]>(["/api/domaines"], (prev) =>
+          Array.isArray(prev) ? prev.map((item) => (item.id === updated.id ? updated : item)) : prev
+        );
+      }
+      await qc.invalidateQueries({ queryKey: ["/api/domaines"] });
+      await qc.invalidateQueries({ queryKey: ["/api/domaines/public/active"] });
+      const chLabel = vars.web !== undefined ? "Web" : vars.desktop !== undefined ? "Desktop" : "APK";
+      const val = vars.web ?? vars.desktop ?? vars.apk;
+      toast({
+        title: `Mot de passe oublié ${chLabel} - ${updated?.nomDomaine || vars.nomDomaine || ""}`,
+        description: `Réinitialisation par e-mail ${val ? "affichée" : "masquée"} sur ${chLabel}.`,
+      });
+    },
+    onError: (e: any) => {
+      toast({ title: "Erreur", description: e?.message || "Mise à jour impossible", variant: "destructive" });
+    },
+    onSettled: () => setPendingFeatureKey(null),
   });
 
   const [pendingChannelKey, setPendingChannelKey] = useState<string | null>(null);
@@ -534,8 +620,22 @@ export default function DomainesPage() {
                       <TableBody>
                         {filteredDomaines.map((d) => {
                           const effectivelyVisible = d.isActive && d.isVisible !== false;
-                          const effectivelyAllowsRegistration = d.isActive && d.allowSelfRegistration !== false;
-                          const effectivelyAllowsPasswordReset = d.isActive && d.allowPasswordReset !== false;
+                          const regWeb = d.isActive && d.allowSelfRegistration !== false;
+                          const regDesktop =
+                            d.isActive && (d.allowSelfRegistrationDesktop ?? d.allowSelfRegistration) !== false;
+                          const regApk =
+                            d.isActive && (d.allowSelfRegistrationApk ?? d.allowSelfRegistration) !== false;
+                          const regEnabledCount = [regWeb, regDesktop, regApk].filter(Boolean).length;
+                          const effectivelyAllowsRegistration = regEnabledCount > 0;
+
+                          const pwdWeb = d.isActive && d.allowPasswordReset !== false;
+                          const pwdDesktop =
+                            d.isActive && (d.allowPasswordResetDesktop ?? d.allowPasswordReset) !== false;
+                          const pwdApk =
+                            d.isActive && (d.allowPasswordResetApk ?? d.allowPasswordReset) !== false;
+                          const pwdEnabledCount = [pwdWeb, pwdDesktop, pwdApk].filter(Boolean).length;
+                          const effectivelyAllowsPasswordReset = pwdEnabledCount > 0;
+
                           const allowsWeb = d.isActive && d.allowWeb !== false;
                           const allowsDesktop = d.isActive && d.allowDesktop !== false;
                           const allowsApk = d.isActive && d.allowApk !== false;
@@ -575,7 +675,7 @@ export default function DomainesPage() {
                                 </div>
                               </TableCell>
                               <TableCell className="py-3">
-                                <div className="space-y-1.5">
+                                <div className="space-y-2.5">
                                   <div className="flex items-center gap-2">
                                     <Switch
                                       checked={effectivelyVisible}
@@ -597,55 +697,165 @@ export default function DomainesPage() {
                                       </strong>
                                     </span>
                                   </div>
-                                  <div className="flex items-center gap-2">
-                                    <Switch
-                                      checked={effectivelyAllowsRegistration}
-                                      disabled={!d.isActive || toggleRegistrationMutation.isPending}
-                                      className="scale-90 origin-left data-[state=checked]:bg-emerald-600"
-                                      title={
-                                        !d.isActive
-                                          ? "Activez d'abord le statut du domaine pour gérer l'auto-inscription"
-                                          : "Autoriser ou bloquer l'auto-inscription publique pour ce domaine (les agents restent habilités)"
-                                      }
-                                      onCheckedChange={(checked) =>
-                                        toggleRegistrationMutation.mutate({ id: d.id, allowSelfRegistration: checked })
-                                      }
-                                    />
-                                    <span className="text-xs text-slate-600 whitespace-nowrap">
-                                      Auto-inscription :{" "}
-                                      <strong
-                                        className={
-                                          effectivelyAllowsRegistration ? "text-slate-900" : "text-slate-500 font-normal"
+
+                                  {/* Auto-inscription : interrupteur global + 3 pilules indépendantes Web / Desktop / APK */}
+                                  <div className="space-y-1">
+                                    <div className="flex items-center gap-2">
+                                      <Switch
+                                        checked={effectivelyAllowsRegistration}
+                                        disabled={!d.isActive || toggleRegistrationMutation.isPending}
+                                        className="scale-90 origin-left data-[state=checked]:bg-emerald-600"
+                                        title={
+                                          !d.isActive
+                                            ? "Activez d'abord le statut du domaine pour gérer l'auto-inscription"
+                                            : "Activer ou désactiver l'auto-inscription sur tous les appareils (Web, Desktop et APK)"
                                         }
-                                      >
-                                        {effectivelyAllowsRegistration ? "Autorisée" : "Désactivée"}
-                                      </strong>
-                                    </span>
+                                        onCheckedChange={(checked) =>
+                                          toggleRegistrationMutation.mutate({ id: d.id, allowSelfRegistration: checked })
+                                        }
+                                      />
+                                      <span className="text-xs text-slate-600 whitespace-nowrap">
+                                        Auto-inscription :{" "}
+                                        <strong
+                                          className={
+                                            effectivelyAllowsRegistration ? "text-slate-900" : "text-slate-500 font-normal"
+                                          }
+                                        >
+                                          {regEnabledCount === 3
+                                            ? "Tous"
+                                            : regEnabledCount === 0
+                                              ? "Désactivée"
+                                              : `${regEnabledCount}/3 canaux`}
+                                        </strong>
+                                      </span>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1 pl-9">
+                                      {([
+                                        {
+                                          key: "web" as const,
+                                          label: "Web",
+                                          active: regWeb,
+                                          onCls: "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100",
+                                          icon: <Globe className="h-2.5 w-2.5 shrink-0" />,
+                                        },
+                                        {
+                                          key: "desktop" as const,
+                                          label: "Desktop",
+                                          active: regDesktop,
+                                          onCls: "bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100",
+                                          icon: <Monitor className="h-2.5 w-2.5 shrink-0" />,
+                                        },
+                                        {
+                                          key: "apk" as const,
+                                          label: "APK",
+                                          active: regApk,
+                                          onCls: "bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100",
+                                          icon: <Smartphone className="h-2.5 w-2.5 shrink-0" />,
+                                        },
+                                      ]).map((ch) => (
+                                        <button
+                                          key={`reg-${ch.key}`}
+                                          type="button"
+                                          disabled={!d.isActive || pendingFeatureKey === `reg:${d.id}:${ch.key}`}
+                                          onClick={() =>
+                                            updateRegistrationChannelsMutation.mutate({
+                                              id: d.id,
+                                              nomDomaine: d.nomDomaine,
+                                              [ch.key]: !ch.active,
+                                            })
+                                          }
+                                          title={`Auto-inscription ${ch.label} pour ${d.nomDomaine} : ${ch.active ? "activée" : "désactivée"} - cliquer pour basculer`}
+                                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-45 ${
+                                            ch.active
+                                              ? ch.onCls
+                                              : "bg-slate-50 text-slate-400 border-slate-200 hover:bg-slate-100 line-through"
+                                          }`}
+                                        >
+                                          {ch.icon}
+                                          <span>{ch.label}</span>
+                                        </button>
+                                      ))}
+                                    </div>
                                   </div>
-                                  <div className="flex items-center gap-2">
-                                    <Switch
-                                      checked={effectivelyAllowsPasswordReset}
-                                      disabled={!d.isActive || togglePasswordResetMutation.isPending}
-                                      className="scale-90 origin-left data-[state=checked]:bg-emerald-600"
-                                      title={
-                                        !d.isActive
-                                          ? "Activez d'abord le statut du domaine pour gérer la réinitialisation"
-                                          : "Afficher ou masquer « Mot de passe oublié ? » sur la page de connexion de ce domaine"
-                                      }
-                                      onCheckedChange={(checked) =>
-                                        togglePasswordResetMutation.mutate({ id: d.id, allowPasswordReset: checked })
-                                      }
-                                    />
-                                    <span className="text-xs text-slate-600 whitespace-nowrap">
-                                      Mot de passe oublié :{" "}
-                                      <strong
-                                        className={
-                                          effectivelyAllowsPasswordReset ? "text-slate-900" : "text-slate-500 font-normal"
+
+                                  {/* Mot de passe oublié : interrupteur global + 3 pilules indépendantes Web / Desktop / APK */}
+                                  <div className="space-y-1">
+                                    <div className="flex items-center gap-2">
+                                      <Switch
+                                        checked={effectivelyAllowsPasswordReset}
+                                        disabled={!d.isActive || togglePasswordResetMutation.isPending}
+                                        className="scale-90 origin-left data-[state=checked]:bg-emerald-600"
+                                        title={
+                                          !d.isActive
+                                            ? "Activez d'abord le statut du domaine pour gérer la réinitialisation"
+                                            : "Afficher ou masquer « Mot de passe oublié ? » sur tous les appareils (Web, Desktop et APK)"
                                         }
-                                      >
-                                        {effectivelyAllowsPasswordReset ? "Affiché" : "Masqué"}
-                                      </strong>
-                                    </span>
+                                        onCheckedChange={(checked) =>
+                                          togglePasswordResetMutation.mutate({ id: d.id, allowPasswordReset: checked })
+                                        }
+                                      />
+                                      <span className="text-xs text-slate-600 whitespace-nowrap">
+                                        Mot de passe oublié :{" "}
+                                        <strong
+                                          className={
+                                            effectivelyAllowsPasswordReset ? "text-slate-900" : "text-slate-500 font-normal"
+                                          }
+                                        >
+                                          {pwdEnabledCount === 3
+                                            ? "Tous"
+                                            : pwdEnabledCount === 0
+                                              ? "Masqué"
+                                              : `${pwdEnabledCount}/3 canaux`}
+                                        </strong>
+                                      </span>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1 pl-9">
+                                      {([
+                                        {
+                                          key: "web" as const,
+                                          label: "Web",
+                                          active: pwdWeb,
+                                          onCls: "bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100",
+                                          icon: <Globe className="h-2.5 w-2.5 shrink-0" />,
+                                        },
+                                        {
+                                          key: "desktop" as const,
+                                          label: "Desktop",
+                                          active: pwdDesktop,
+                                          onCls: "bg-blue-50 text-blue-700 border-blue-200 hover:bg-blue-100",
+                                          icon: <Monitor className="h-2.5 w-2.5 shrink-0" />,
+                                        },
+                                        {
+                                          key: "apk" as const,
+                                          label: "APK",
+                                          active: pwdApk,
+                                          onCls: "bg-violet-50 text-violet-700 border-violet-200 hover:bg-violet-100",
+                                          icon: <Smartphone className="h-2.5 w-2.5 shrink-0" />,
+                                        },
+                                      ]).map((ch) => (
+                                        <button
+                                          key={`pwd-${ch.key}`}
+                                          type="button"
+                                          disabled={!d.isActive || pendingFeatureKey === `pwd:${d.id}:${ch.key}`}
+                                          onClick={() =>
+                                            updatePasswordResetChannelsMutation.mutate({
+                                              id: d.id,
+                                              nomDomaine: d.nomDomaine,
+                                              [ch.key]: !ch.active,
+                                            })
+                                          }
+                                          title={`Mot de passe oublié ${ch.label} pour ${d.nomDomaine} : ${ch.active ? "affiché" : "masqué"} - cliquer pour basculer`}
+                                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-medium whitespace-nowrap shrink-0 transition-colors disabled:opacity-45 ${
+                                            ch.active
+                                              ? ch.onCls
+                                              : "bg-slate-50 text-slate-400 border-slate-200 hover:bg-slate-100 line-through"
+                                          }`}
+                                        >
+                                          {ch.icon}
+                                          <span>{ch.label}</span>
+                                        </button>
+                                      ))}
+                                    </div>
                                   </div>
                                 </div>
                               </TableCell>

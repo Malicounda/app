@@ -1,6 +1,6 @@
 import { resolveDomainConfig } from "@/lib/domainConfig";
 import { apiRequest } from "@/lib/queryClient";
-import { isCapacitorNative } from "@/utils/environment";
+import { getClientChannel, isCapacitorNative } from "@/utils/environment";
 import {
   PORTAL_DOMAINS_QUERY_KEY,
   resolveDomainLoginTarget,
@@ -101,28 +101,35 @@ export function usePortalDomains() {
     });
   };
 
+  const currentChannel = getClientChannel();
+
   /**
-   * Indique si l'auto-inscription publique est activée pour un domaine donné.
+   * Indique si l'auto-inscription publique est activée pour un domaine donné sur le canal courant (web | desktop | apk).
    * Tant que le chargement est en cours, retourne false pour éviter tout clignotement du lien.
    */
   const isDomainRegistrationEnabled = (domainKeyOrName: string): boolean => {
     if (isLoading) return false;
     if (isError) return true;
     const matched = findDomaineByKeyOrName(domainKeyOrName);
-    if (!matched) {
-      // Si aucun domaine correspondant n'est actif, l'auto-inscription n'est pas ouverte.
+    if (!matched || matched.isActive === false) {
       return false;
     }
-    return matched.isActive !== false && matched.allowSelfRegistration !== false;
+    if (currentChannel === "desktop") {
+      return (matched.allowSelfRegistrationDesktop ?? matched.allowSelfRegistration) !== false;
+    }
+    if (currentChannel === "apk") {
+      return (matched.allowSelfRegistrationApk ?? matched.allowSelfRegistration) !== false;
+    }
+    return matched.allowSelfRegistration !== false;
   };
 
   /**
-   * Indique si le lien "Mot de passe oublié ?" est activé pour un domaine donné.
+   * Indique si le lien "Mot de passe oublié ?" est activé pour un domaine donné sur le canal courant (web | desktop | apk).
    * Pour le portail SYSTEM (sans ligne dédiée par défaut), reste autorisé sauf si un domaine SYSTEM le désactive.
    */
   const isDomainPasswordResetEnabled = (domainKeyOrName: string): boolean => {
     if (isLoading) {
-      // Sur APK natif, afficher immédiatement le lien dès le premier lancement (le serveur valide toujours la politique)
+      // Sur APK natif sans cache préalable, afficher immédiatement (le serveur valide toujours la politique par canal)
       return isCapacitorNative();
     }
     if (isError) return true;
@@ -130,7 +137,16 @@ export function usePortalDomains() {
     if (!matched) {
       return String(domainKeyOrName || "").trim().toLowerCase() === "system";
     }
-    return matched.isActive !== false && matched.allowPasswordReset !== false;
+    if (matched.isActive === false) {
+      return false;
+    }
+    if (currentChannel === "desktop") {
+      return (matched.allowPasswordResetDesktop ?? matched.allowPasswordReset) !== false;
+    }
+    if (currentChannel === "apk") {
+      return (matched.allowPasswordResetApk ?? matched.allowPasswordReset) !== false;
+    }
+    return matched.allowPasswordReset !== false;
   };
 
   /**

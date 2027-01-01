@@ -723,7 +723,8 @@ export const register = async (req: Request, res: Response) => {
         const rawDomainHeader = req.headers['x-domain'];
         const domainFromHeader = Array.isArray(rawDomainHeader) ? rawDomainHeader[0] : rawDomainHeader;
         const targetDomain = String((req.body as any)?.domain || domainFromHeader || 'CHASSE').trim() || 'CHASSE';
-        const regPolicy = await isDomainSelfRegistrationAllowed(targetDomain);
+        const regChannel = detectClientChannel(req).channel;
+        const regPolicy = await isDomainSelfRegistrationAllowed(targetDomain, regChannel);
         if (!regPolicy.allowed) {
             console.warn(`[REGISTER] Auto-inscription bloquée pour le domaine ${regPolicy.domaineName || targetDomain} (${regPolicy.reason})`);
             return res.status(403).json({
@@ -1416,7 +1417,7 @@ export const checkUsername = async (req: Request, res: Response) => {
         const isSignedIn = Boolean((req.session as any)?.user || (req as any).user);
         if (!isSignedIn) {
             const domain = resolveAuthDomain(req);
-            const policy = await isDomainSelfRegistrationAllowed(domain);
+            const policy = await isDomainSelfRegistrationAllowed(domain, detectClientChannel(req).channel);
             if (!policy.allowed) {
                 return res.status(403).json({ message: 'Vérification indisponible.' });
             }
@@ -1437,7 +1438,7 @@ export const checkEmail = async (req: Request, res: Response) => {
         const isSignedIn = Boolean((req.session as any)?.user || (req as any).user);
         if (!isSignedIn) {
             const domain = resolveAuthDomain(req);
-            const policy = await isDomainSelfRegistrationAllowed(domain);
+            const policy = await isDomainSelfRegistrationAllowed(domain, detectClientChannel(req).channel);
             if (!policy.allowed) {
                 return res.status(403).json({ message: 'Vérification indisponible.' });
             }
@@ -1698,14 +1699,14 @@ export const forgotPassword = async (req: Request, res: Response) => {
 
         const rawInput = String(parsed.data.identifier || parsed.data.email || '').trim();
         const domain = resolveAuthDomain(req, parsed.data.domain);
-        const policy = await isDomainPasswordResetAllowed(domain);
+        const policy = await isDomainPasswordResetAllowed(domain, detectClientChannel(req).channel);
         if (!policy.allowed) {
             return res.status(403).json({
                 code: policy.reason || 'PASSWORD_RESET_DISABLED',
                 message:
                     policy.reason === 'DOMAIN_INACTIVE'
                         ? 'Ce domaine est actuellement inactif.'
-                        : "La réinitialisation de mot de passe n'est pas activée pour ce domaine.",
+                        : "La réinitialisation de mot de passe n'est pas activée pour ce domaine sur cet appareil.",
             });
         }
 
@@ -1798,14 +1799,14 @@ export const verifyResetOtp = async (req: Request, res: Response) => {
 
         const rawInput = String(parsed.data.identifier || parsed.data.email || '').trim();
         const domain = resolveAuthDomain(req, parsed.data.domain);
-        const policy = await isDomainPasswordResetAllowed(domain);
+        const policy = await isDomainPasswordResetAllowed(domain, detectClientChannel(req).channel);
         if (!policy.allowed) {
             return res.status(403).json({
                 code: policy.reason || 'PASSWORD_RESET_DISABLED',
                 message:
                     policy.reason === 'DOMAIN_INACTIVE'
                         ? 'Ce domaine est actuellement inactif.'
-                        : "La réinitialisation de mot de passe n'est pas activée pour ce domaine.",
+                        : "La réinitialisation de mot de passe n'est pas activée pour ce domaine sur cet appareil.",
             });
         }
 
@@ -1900,14 +1901,14 @@ export const resetPassword = async (req: Request, res: Response) => {
         }
 
         const domain = resolveAuthDomain(req, parsed.data.domain);
-        const policy = await isDomainPasswordResetAllowed(domain);
+        const policy = await isDomainPasswordResetAllowed(domain, detectClientChannel(req).channel);
         if (!policy.allowed) {
             return res.status(403).json({
                 code: policy.reason || 'PASSWORD_RESET_DISABLED',
                 message:
                     policy.reason === 'DOMAIN_INACTIVE'
                         ? 'Ce domaine est actuellement inactif.'
-                        : "La réinitialisation de mot de passe n'est pas activée pour ce domaine.",
+                        : "La réinitialisation de mot de passe n'est pas activée pour ce domaine sur cet appareil.",
             });
         }
 

@@ -29,6 +29,7 @@ import {
   sendPasswordChangedConfirmEmail,
 } from '../utils/mailer.js';
 import { isDomainPasswordResetAllowed, isDomainSelfRegistrationAllowed } from './domaines.controller.js';
+import { detectClientChannel } from '../lib/clientChannel.js';
 import { ensureNavMenuAndPasswordAuditSchema } from './navMenuRules.controller.js';
 import {
   CITES_AGENT_ROLES,
@@ -3436,10 +3437,10 @@ async function sendCitesOtpEmail(email: string, code: string, purpose: 'REGISTER
 export async function publicRequestCitesRegisterOtp(req: Request, res: Response) {
   try {
     await ensureCitesTables();
-    const regPolicy = await isDomainSelfRegistrationAllowed('CITES');
+    const regPolicy = await isDomainSelfRegistrationAllowed('CITES', detectClientChannel(req).channel);
     if (!regPolicy.allowed) {
       return res.status(403).json({
-        message: "L'inscription publique sur le portail e-CITES est actuellement désactivée.",
+        message: "L'inscription publique sur le portail e-CITES est actuellement désactivée sur cet appareil.",
       });
     }
 
@@ -3542,6 +3543,12 @@ export async function publicRequestCitesRegisterOtp(req: Request, res: Response)
 export async function publicVerifyCitesRegisterOtp(req: Request, res: Response) {
   try {
     await ensureCitesTables();
+    const regPolicy = await isDomainSelfRegistrationAllowed('CITES', detectClientChannel(req).channel);
+    if (!regPolicy.allowed) {
+      return res.status(403).json({
+        message: "L'inscription publique sur le portail e-CITES est actuellement désactivée sur cet appareil.",
+      });
+    }
     const parsed = z
       .object({
         challengeToken: z.string().trim().min(10).max(120),
@@ -3688,10 +3695,10 @@ export async function publicRequestCitesPasswordResetOtp(req: Request, res: Resp
   const startedAt = Date.now();
   try {
     await ensureCitesTables();
-    const resetPolicy = await isDomainPasswordResetAllowed('CITES');
+    const resetPolicy = await isDomainPasswordResetAllowed('CITES', detectClientChannel(req).channel);
     if (!resetPolicy.allowed) {
       return res.status(403).json({
-        message: 'La réinitialisation de mot de passe est actuellement désactivée pour e-CITES.',
+        message: 'La réinitialisation de mot de passe est actuellement désactivée pour e-CITES sur cet appareil.',
       });
     }
 
@@ -3810,6 +3817,12 @@ export async function publicRequestCitesPasswordResetOtp(req: Request, res: Resp
 export async function publicVerifyCitesPasswordResetOtp(req: Request, res: Response) {
   try {
     await ensureCitesTables();
+    const resetPolicy = await isDomainPasswordResetAllowed('CITES', detectClientChannel(req).channel);
+    if (!resetPolicy.allowed) {
+      return res.status(403).json({
+        message: 'La réinitialisation de mot de passe est actuellement désactivée pour e-CITES sur cet appareil.',
+      });
+    }
     const parsed = z
       .object({
         challengeToken: z.string().trim().min(10).max(120),
@@ -3911,6 +3924,12 @@ export async function publicVerifyCitesPasswordResetOtp(req: Request, res: Respo
 export async function publicConfirmCitesPasswordReset(req: Request, res: Response) {
   try {
     await ensureCitesTables();
+    const resetPolicy = await isDomainPasswordResetAllowed('CITES', detectClientChannel(req).channel);
+    if (!resetPolicy.allowed) {
+      return res.status(403).json({
+        message: 'La réinitialisation de mot de passe est actuellement désactivée pour e-CITES sur cet appareil.',
+      });
+    }
     const parsed = z
       .object({
         challengeToken: z.string().trim().min(10).max(120),
@@ -4108,10 +4127,10 @@ export async function publicResendCitesOtp(req: Request, res: Response) {
 export async function publicRegisterCitesApplicant(req: Request, res: Response) {
   try {
     await ensureCitesTables();
-    const regPolicy = await isDomainSelfRegistrationAllowed('CITES');
+    const regPolicy = await isDomainSelfRegistrationAllowed('CITES', detectClientChannel(req).channel);
     if (!regPolicy.allowed) {
       return res.status(403).json({
-        message: "L'inscription publique sur le portail e-CITES est actuellement désactivée.",
+        message: "L'inscription publique sur le portail e-CITES est actuellement désactivée sur cet appareil.",
       });
     }
 

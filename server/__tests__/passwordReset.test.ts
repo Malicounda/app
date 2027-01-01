@@ -143,4 +143,33 @@ describe('Password reset OTP cryptography & validation', () => {
     });
     expect(failOpen.valid).toBe(true);
   });
+
+  test('10. Contrôle par canal (Web, Desktop, APK) pour auto-inscription et mot de passe oublié', () => {
+    const rootDir = process.cwd();
+    const schemaSrc = fs.readFileSync(path.join(rootDir, 'shared/schema.ts'), 'utf8');
+    const domainesCtrlSrc = fs.readFileSync(path.join(rootDir, 'server/controllers/domaines.controller.ts'), 'utf8');
+    const domainesRoutesSrc = fs.readFileSync(path.join(rootDir, 'server/routes/domaines.routes.ts'), 'utf8');
+    const authCtrlSrc = fs.readFileSync(path.join(rootDir, 'server/controllers/auth.controller.ts'), 'utf8');
+    const citesCtrlSrc = fs.readFileSync(path.join(rootDir, 'server/controllers/cites.controller.ts'), 'utf8');
+    const portalHookSrc = fs.readFileSync(path.join(rootDir, 'client/src/hooks/usePortalDomains.ts'), 'utf8');
+
+    expect(schemaSrc).toContain('allow_self_registration_desktop');
+    expect(schemaSrc).toContain('allow_self_registration_apk');
+    expect(schemaSrc).toContain('allow_password_reset_desktop');
+    expect(schemaSrc).toContain('allow_password_reset_apk');
+
+    expect(domainesRoutesSrc).toContain('/:id/registration-channels');
+    expect(domainesRoutesSrc).toContain('/:id/password-reset-channels');
+
+    expect(domainesCtrlSrc).toContain('allowSelfRegistrationDesktop');
+    expect(domainesCtrlSrc).toContain('allowSelfRegistrationApk');
+    expect(domainesCtrlSrc).toContain('allowPasswordResetDesktop');
+    expect(domainesCtrlSrc).toContain('allowPasswordResetApk');
+
+    expect(authCtrlSrc).toContain('isDomainPasswordResetAllowed(domain, detectClientChannel(req).channel)');
+    expect(authCtrlSrc).toContain('isDomainSelfRegistrationAllowed(targetDomain, regChannel)');
+    expect(citesCtrlSrc).toContain("isDomainSelfRegistrationAllowed('CITES', detectClientChannel(req).channel)");
+    expect(citesCtrlSrc).toContain("isDomainPasswordResetAllowed('CITES', detectClientChannel(req).channel)");
+    expect(portalHookSrc).toContain('getClientChannel()');
+  });
 });
