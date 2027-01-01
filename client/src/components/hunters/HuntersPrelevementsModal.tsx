@@ -251,7 +251,7 @@ export default function HuntersPrelevementsModal({
   const [locationDetailItem, setLocationDetailItem] = useState<PrelevementRecord | null>(null);
   const [verifyingKey, setVerifyingKey] = useState<string | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
-  const [savingPhotoOnly, setSavingPhotoOnly] = useState(false);
+  const [draftPhotoAiAnalysis, setDraftPhotoAiAnalysis] = useState<PrelevementAiAnalysis | null>(null);
   const [unlockedFields, setUnlockedFields] = useState<Record<string, boolean>>({});
   const toggleFieldUnlock = (field: string) =>
     setUnlockedFields((prev) => ({ ...prev, [field]: !prev[field] }));
@@ -528,6 +528,7 @@ export default function HuntersPrelevementsModal({
 
   const openEditDialog = (item: PrelevementRecord) => {
     setEditingItem(item);
+    setDraftPhotoAiAnalysis(null);
     setUnlockedFields({});
     setEditForm({
       speciesId: item.speciesId != null ? String(item.speciesId) : "",
@@ -592,23 +593,43 @@ export default function HuntersPrelevementsModal({
     },
   });
 
-  const handleRunAiVerify = async (item: PrelevementRecord) => {
+  const handleRunAiVerify = async (
+    item: PrelevementRecord,
+    draftPhoto?: { photoDataUrl: string; photoMime?: string; declaredSpeciesName?: string } | null
+  ) => {
     const key = `${item.recordSource}-${item.id}`;
+    const isDraftPreview = Boolean(draftPhoto?.photoDataUrl);
     setVerifyingKey(key);
     try {
       const res: any = await apiRequest({
         url: `/api/hunting-activities/admin/prelevements/${item.recordSource}/${item.id}/ai-verify`,
         method: "POST",
+        ...(isDraftPreview
+          ? {
+              data: {
+                photoDataUrl: draftPhoto!.photoDataUrl,
+                photoMime: draftPhoto!.photoMime || "image/webp",
+                declaredSpeciesName: draftPhoto!.declaredSpeciesName || item.speciesName || undefined,
+              },
+            }
+          : {}),
       });
       const analysis: PrelevementAiAnalysis | null = res?.analysis || null;
-      if (analysis) {
-        setEditingItem((prev) =>
-          prev && prev.recordSource === item.recordSource && prev.id === item.id
-            ? { ...prev, aiAnalysis: analysis }
-            : prev
-        );
+      if (isDraftPreview) {
+        setDraftPhotoAiAnalysis(analysis);
+        if (analysis?.matchStatus === "no_animal") {
+          setEditForm((prev) => ({ ...prev, validateAfterSave: false }));
+        }
+      } else {
+        if (analysis) {
+          setEditingItem((prev) =>
+            prev && prev.recordSource === item.recordSource && prev.id === item.id
+              ? { ...prev, aiAnalysis: analysis }
+              : prev
+          );
+        }
+        await queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements"] });
       }
-      await queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements"] });
       toast({
         title: analysis?.matchStatus === "no_animal" ? "Photo non conforme" : "Analyse Assistant terminée",
         description:
@@ -616,7 +637,7 @@ export default function HuntersPrelevementsModal({
             ? "Cette photo a été classée non conforme."
             : analysis?.primarySpeciesFr
               ? `${analysis.primarySpeciesFr} (${analysis.confidencePct} %)`
-              : "Vérification Assistant enregistrée.",
+              : "Vérification Assistant terminée.",
         variant: analysis?.matchStatus === "no_animal" ? "destructive" : "default",
       });
     } catch (err: any) {
@@ -627,69 +648,6 @@ export default function HuntersPrelevementsModal({
       });
     } finally {
       setVerifyingKey(null);
-    }
-  };
-
-  const handleSaveNewPhotoOnly = async () => {
-    if (!editingItem || !editForm.photoDataUrl) return;
-    const targetItem = editingItem;
-    setSavingPhotoOnly(true);
-    let syncedItem: PrelevementRecord | null = null;
-    try {
-      const res: any = await apiRequest({
-        url: `/api/hunting-activities/admin/prelevements/${targetItem.recordSource}/${targetItem.id}`,
-        method: "PATCH",
-        data: {
-          photoDataUrl: editForm.photoDataUrl,
-          photoMime: editForm.photoMime || "image/webp",
-          photoName: editForm.photoName || `prelevement-${targetItem.id}.webp`,
-          photoOnly: true,
-        },
-      });
-      const freshUrl: string =
-        res?.photoUrl ||
-        (targetItem.recordSource === "declaration"
-          ? `/api/hunting-reports/${targetItem.id}/photo?v=${Date.now()}`
-          : `/api/hunting-activities/${targetItem.id}/photo?v=${Date.now()}`);
-      syncedItem = {
-        ...targetItem,
-        hasPhoto: true,
-        hasCustomPhoto: true,
-        photoUrl: freshUrl,
-        aiAnalysis: null,
-      };
-      setEditForm((prev) => ({
-        ...prev,
-        photoDataUrl: "",
-        photoMime: "",
-        photoName: "",
-        appliedAiSuggestion: false,
-      }));
-      setEditingItem((prev) =>
-        prev && prev.recordSource === targetItem.recordSource && prev.id === targetItem.id
-          ? syncedItem
-          : prev
-      );
-      setFailedThumbKeys({});
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements"] }),
-        queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements/correction-logs"] }),
-        queryClient.invalidateQueries({ queryKey: ["/api/superadmin/ai-species/correction-logs"] }),
-        queryClient.invalidateQueries({ queryKey: ["/api/superadmin/ai-species/stats"] }),
-      ]);
-    } catch (err: any) {
-      toast({
-        title: "Erreur d'enregistrement",
-        description: err?.message || "Impossible d'enregistrer cette nouvelle photo en base.",
-        variant: "destructive",
-      });
-    } finally {
-      setSavingPhotoOnly(false);
-    }
-
-    // Déclencher automatiquement la vérification IA juste après la synchronisation sablier
-    if (syncedItem) {
-      await handleRunAiVerify(syncedItem);
     }
   };
 
@@ -784,6 +742,7 @@ export default function HuntersPrelevementsModal({
         reader.readAsDataURL(compressed);
       });
       const mime = compressed.type || "image/webp";
+      setDraftPhotoAiAnalysis(null);
       setEditForm((prev) => ({
         ...prev,
         photoDataUrl: dataUrl,
@@ -791,6 +750,13 @@ export default function HuntersPrelevementsModal({
         photoName: compressed.name || file.name,
         appliedAiSuggestion: false,
       }));
+      if (editingItem) {
+        void handleRunAiVerify(editingItem, {
+          photoDataUrl: dataUrl,
+          photoMime: mime,
+          declaredSpeciesName: editForm.speciesName || editingItem.speciesName || undefined,
+        });
+      }
     } catch {
       toast({
         title: "Erreur",
@@ -843,6 +809,7 @@ export default function HuntersPrelevementsModal({
       });
       const hId = editingItem?.hunterId;
       setEditingItem(null);
+      setDraftPhotoAiAnalysis(null);
       setFailedThumbKeys({});
       queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements"] });
       queryClient.invalidateQueries({ queryKey: ["/api/hunting-activities/admin/prelevements/correction-logs"] });
@@ -1770,17 +1737,25 @@ export default function HuntersPrelevementsModal({
       </Dialog>
 
       {/* Modale de correction d'un prélèvement */}
-      <Dialog open={Boolean(editingItem)} onOpenChange={(o) => !o && setEditingItem(null)}>
+      <Dialog
+        open={Boolean(editingItem)}
+        onOpenChange={(o) => {
+          if (!o) {
+            setEditingItem(null);
+            setDraftPhotoAiAnalysis(null);
+          }
+        }}
+      >
         <DialogContent className="w-[calc(100vw-1.5rem)] max-w-lg max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-2xl p-4 sm:p-5">
           <DialogHeader>
             <DialogTitle className="text-base">Corriger le prélèvement</DialogTitle>
             <DialogDescription className="text-xs">
-              {editingItem?.hunterName} - Permis {editingItem?.permitNumber}. Les modifications seront immédiatement visibles sur le carnet du chasseur.
+              {editingItem?.hunterName} - Permis {editingItem?.permitNumber}. Les modifications ne sont appliquées qu&apos;au clic sur « Enregistrer ».
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-3 py-1">
-            {/* Aperçu + Sablier d'enregistrement photo en base + bouton Changer la photo à droite */}
+            {/* Aperçu photo (en brouillon local tant que non enregistré) + boutons Retirer / Changer la photo */}
             {(() => {
               const currentEditPhoto =
                 editForm.photoDataUrl ||
@@ -1792,9 +1767,16 @@ export default function HuntersPrelevementsModal({
                     <Label className="text-xs font-semibold text-slate-700">
                       Photo du prélèvement
                     </Label>
-                    <Badge variant="outline" className="text-[10px] bg-white border-slate-200 text-slate-600">
+                    <Badge
+                      variant="outline"
+                      className={`text-[10px] ${
+                        hasPendingNewPhoto
+                          ? "bg-amber-50 border-amber-300 text-amber-800"
+                          : "bg-white border-slate-200 text-slate-600"
+                      }`}
+                    >
                       {hasPendingNewPhoto
-                        ? "Nouvelle photo prête"
+                        ? "Aperçu non enregistré"
                         : editingItem?.hasCustomPhoto
                         ? "Photo personnalisée"
                         : editingItem?.hasPhoto
@@ -1835,27 +1817,6 @@ export default function HuntersPrelevementsModal({
                           <Camera className="h-6 w-6" />
                         </div>
                       )}
-
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="icon"
-                        disabled={!hasPendingNewPhoto || savingPhotoOnly || uploadingPhoto}
-                        onClick={() => void handleSaveNewPhotoOnly()}
-                        className={`h-9 w-9 shrink-0 transition-all ${
-                          hasPendingNewPhoto
-                            ? "border-emerald-500 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 ring-2 ring-emerald-200 shadow-xs"
-                            : "border-slate-200 bg-white text-slate-400 opacity-60"
-                        }`}
-                        title={
-                          hasPendingNewPhoto
-                            ? "Enregistrer la nouvelle photo en base pour activer la vérification Assistant"
-                            : "Chargez une nouvelle photo pour activer ce bouton"
-                        }
-                        aria-label="Enregistrer la nouvelle photo en base"
-                      >
-                        <Hourglass className={`h-4 w-4 ${savingPhotoOnly ? "animate-spin" : ""}`} />
-                      </Button>
                     </div>
 
                     <label className="inline-flex items-center gap-1.5 h-8 px-3 rounded-md border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0">
@@ -1869,7 +1830,7 @@ export default function HuntersPrelevementsModal({
                         type="file"
                         accept="image/*"
                         className="sr-only"
-                        disabled={uploadingPhoto || savingPhotoOnly}
+                        disabled={uploadingPhoto}
                         onChange={(e) => {
                           const f = e.target.files?.[0];
                           e.target.value = "";
@@ -1882,91 +1843,87 @@ export default function HuntersPrelevementsModal({
               );
             })()}
 
-            {/* Assistant IA de vérification de l'espèce (désactivé tant qu'une nouvelle photo n'est pas enregistrée en base via le sablier) */}
+            {/* Assistant de vérification de l'espèce (analyse en mémoire sur la photo brouillon sans modifier la base) */}
             {editingItem && (() => {
-              const aiDisabledPendingPhoto = Boolean(editForm.photoDataUrl);
+              const hasDraftPhoto = Boolean(editForm.photoDataUrl);
+              const activeAiAnalysis = hasDraftPhoto ? draftPhotoAiAnalysis : editingItem.aiAnalysis;
+              const isVerifyingNow = verifyingKey === `${editingItem.recordSource}-${editingItem.id}`;
               return (
-              <div
-                className={`rounded-xl border p-3 space-y-2 transition-opacity ${
-                  aiDisabledPendingPhoto
-                    ? "border-slate-200 bg-slate-100/80 opacity-65"
-                    : "border-emerald-200 bg-emerald-50/50"
-                }`}
-              >
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-950">
                     <Sparkles className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
                     <span>Vérification Assistant de la photo</span>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {editingItem.aiAnalysis?.primarySpeciesFr && editingItem.aiAnalysis.status === "completed" && (
+                    {activeAiAnalysis?.primarySpeciesFr && activeAiAnalysis.status === "completed" && (
                       <Button
                         type="button"
                         size="sm"
-                        disabled={aiDisabledPendingPhoto}
                         className="h-7 px-2.5 text-[11px] bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap shrink-0"
                         onClick={() =>
                           applyAiCandidateToEditForm({
-                            speciesFr: editingItem.aiAnalysis?.primarySpeciesFr,
-                            scientificName: editingItem.aiAnalysis?.primaryScientificName,
-                            matchedEspeceId: editingItem.aiAnalysis?.matchedEspeceId,
-                            matchedEspeceNom: editingItem.aiAnalysis?.matchedEspeceNom,
+                            speciesFr: activeAiAnalysis?.primarySpeciesFr,
+                            scientificName: activeAiAnalysis?.primaryScientificName,
+                            matchedEspeceId: activeAiAnalysis?.matchedEspeceId,
+                            matchedEspeceNom: activeAiAnalysis?.matchedEspeceNom,
                           })
                         }
                       >
                         Appliquer Assistant
                       </Button>
                     )}
-                    {(editingItem.hasPhoto || aiDisabledPendingPhoto) && (
+                    {(editingItem.hasPhoto || hasDraftPhoto) && (
                       <Button
                         type="button"
                         variant="outline"
                         size="sm"
-                        disabled={
-                          aiDisabledPendingPhoto ||
-                          savingPhotoOnly ||
-                          verifyingKey === `${editingItem.recordSource}-${editingItem.id}`
+                        disabled={isVerifyingNow || uploadingPhoto}
+                        onClick={() =>
+                          void handleRunAiVerify(
+                            editingItem,
+                            hasDraftPhoto
+                              ? {
+                                  photoDataUrl: editForm.photoDataUrl,
+                                  photoMime: editForm.photoMime || "image/webp",
+                                  declaredSpeciesName: editForm.speciesName || editingItem.speciesName || undefined,
+                                }
+                              : null
+                          )
                         }
-                        onClick={() => void handleRunAiVerify(editingItem)}
                         className="h-7 px-2.5 text-[11px] bg-white whitespace-nowrap shrink-0"
                       >
-                        {savingPhotoOnly || verifyingKey === `${editingItem.recordSource}-${editingItem.id}` ? (
+                        {isVerifyingNow ? (
                           <Loader2 className="h-3 w-3 mr-1 animate-spin" />
                         ) : (
                           <Sparkles className="h-3 w-3 mr-1" />
                         )}
-                        {savingPhotoOnly
-                          ? "Synchronisation..."
-                          : verifyingKey === `${editingItem.recordSource}-${editingItem.id}`
-                            ? "Analyse..."
-                            : editingItem.aiAnalysis
-                              ? "Relancer Assistant"
-                              : "Analyser"}
+                        {isVerifyingNow
+                          ? "Analyse..."
+                          : activeAiAnalysis
+                            ? "Relancer Assistant"
+                            : "Analyser"}
                       </Button>
                     )}
                   </div>
                 </div>
 
-                {aiDisabledPendingPhoto ? (
-                  <p className="text-[11px] font-medium text-slate-700">
-                    Cliquez sur l&apos;icône sablier à côté de la photo : l&apos;enregistrement en base puis la vérification Assistant se lanceront automatiquement.
-                  </p>
-                ) : verifyingKey === `${editingItem.recordSource}-${editingItem.id}` && !editingItem.aiAnalysis ? (
+                {isVerifyingNow ? (
                   <div className="flex items-center gap-2 text-[11px] text-emerald-800 py-1">
                     <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
                     <span>Analyse Assistant de la photo en cours...</span>
                   </div>
-                ) : editingItem.aiAnalysis && editingItem.aiAnalysis.status === "completed" ? (
-                  editingItem.aiAnalysis.matchStatus === "no_animal" ? (
+                ) : activeAiAnalysis && activeAiAnalysis.status === "completed" ? (
+                  activeAiAnalysis.matchStatus === "no_animal" ? (
                     <div className="space-y-2">
                       <div className="rounded-lg border border-red-300 bg-red-50 px-2.5 py-2 flex items-center">
                         <Badge className="bg-red-600 text-white text-[11px]">
                           Photo non conforme
                         </Badge>
                       </div>
-                      {editingItem.aiAnalysis.duplicateWarningFr && (
+                      {activeAiAnalysis.duplicateWarningFr && (
                         <div className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] font-medium text-rose-900">
-                          {editingItem.aiAnalysis.duplicateWarningFr}
+                          {activeAiAnalysis.duplicateWarningFr}
                         </div>
                       )}
                     </div>
@@ -1974,39 +1931,38 @@ export default function HuntersPrelevementsModal({
                   <div className="space-y-1.5">
                     <div className="flex flex-wrap items-center gap-1.5 text-xs">
                       <Badge className="bg-emerald-700 text-white text-[11px]">
-                        {editingItem.aiAnalysis.primarySpeciesFr || "Non concluant"} -{" "}
-                        {editingItem.aiAnalysis.confidencePct} %
+                        {activeAiAnalysis.primarySpeciesFr || "Non concluant"} -{" "}
+                        {activeAiAnalysis.confidencePct} %
                       </Badge>
-                      {editingItem.aiAnalysis.primaryScientificName && (
+                      {activeAiAnalysis.primaryScientificName && (
                         <span className="italic text-slate-600 text-[11px]">
-                          {editingItem.aiAnalysis.primaryScientificName}
+                          {activeAiAnalysis.primaryScientificName}
                         </span>
                       )}
                       <Badge variant="outline" className="text-[10px] bg-white">
-                        {editingItem.aiAnalysis.inCatalog ? "Catalogue SCODI" : "Hors catalogue"}
+                        {activeAiAnalysis.inCatalog ? "Catalogue SCODI" : "Hors catalogue"}
                       </Badge>
                     </div>
-                    {editingItem.aiAnalysis.recaptureSuspect && (
+                    {activeAiAnalysis.recaptureSuspect && (
                       <div className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-900">
-                        {editingItem.aiAnalysis.recaptureReasonFr ||
+                        {activeAiAnalysis.recaptureReasonFr ||
                           "Suspicion de photo prise par interposition (écran ou tirage papier) - vérification visuelle recommandée."}
                       </div>
                     )}
-                    {editingItem.aiAnalysis.duplicateWarningFr && (
+                    {activeAiAnalysis.duplicateWarningFr && (
                       <div className="rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1.5 text-[11px] font-medium text-rose-900">
-                        {editingItem.aiAnalysis.duplicateWarningFr}
+                        {activeAiAnalysis.duplicateWarningFr}
                       </div>
                     )}
-                    {editingItem.aiAnalysis.reasoningFr && (
-                      <p className="text-[11px] text-slate-700">{editingItem.aiAnalysis.reasoningFr}</p>
+                    {activeAiAnalysis.reasoningFr && (
+                      <p className="text-[11px] text-slate-700">{activeAiAnalysis.reasoningFr}</p>
                     )}
-                    {editingItem.aiAnalysis.top3.length > 1 && (
+                    {activeAiAnalysis.top3.length > 1 && (
                       <div className="flex flex-wrap gap-1 pt-0.5">
-                        {editingItem.aiAnalysis.top3.map((cand, idx) => (
+                        {activeAiAnalysis.top3.map((cand, idx) => (
                           <button
                             key={idx}
                             type="button"
-                            disabled={aiDisabledPendingPhoto}
                             onClick={() => applyAiCandidateToEditForm(cand)}
                             className="rounded border border-emerald-200 bg-white hover:bg-emerald-100/70 px-2 py-0.5 text-[10.5px] text-slate-800 transition-colors"
                             title="Cliquer pour pré-remplir avec cette proposition"
@@ -2323,7 +2279,7 @@ export default function HuntersPrelevementsModal({
 
             {editingItem?.recordSource === "declaration" &&
               (editingItem.status === "rejected" || editingItem.status === "pending") &&
-              (editingItem.aiAnalysis?.matchStatus !== "no_animal" || Boolean(editForm.photoDataUrl)) && (
+              ((editForm.photoDataUrl ? draftPhotoAiAnalysis?.matchStatus : editingItem.aiAnalysis?.matchStatus) !== "no_animal") && (
               <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3 flex items-start gap-2.5">
                 <Checkbox
                   id="validate-after-save"
@@ -2373,7 +2329,10 @@ export default function HuntersPrelevementsModal({
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setEditingItem(null)}
+                onClick={() => {
+                  setEditingItem(null);
+                  setDraftPhotoAiAnalysis(null);
+                }}
                 className="whitespace-nowrap"
               >
                 Annuler

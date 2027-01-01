@@ -932,7 +932,9 @@ router.post('/admin/prelevements/:recordSource/:id/ai-verify', async (req, res) 
         return res.status(400).json({ ok: false, message: 'Photo vide ou trop volumineuse (max 12 Mo).' });
       }
       const declaredName = parsedBody.data.declaredSpeciesName?.trim() || null;
-      const result = await analyzePhotoBufferWithAi(rawBuffer, detectedMime, declaredName);
+      const result = await analyzePhotoBufferWithAi(rawBuffer, detectedMime, declaredName, undefined, {
+        exclude: { recordSource: recordSource as 'activity' | 'declaration', recordId },
+      });
       return res.json({
         ok: true,
         preview: true,
@@ -952,6 +954,14 @@ router.post('/admin/prelevements/:recordSource/:id/ai-verify', async (req, res) 
           inCatalog: result.inCatalog,
           confidencePct: result.confidencePct,
           matchStatus: result.matchStatus,
+          invalidCategory: result.invalidCategory,
+          invalidLabelFr: result.invalidLabelFr,
+          recaptureSuspect: result.recaptureSuspect,
+          recaptureType: result.recaptureType,
+          recaptureScorePct: result.recaptureScorePct,
+          recaptureReasonFr: result.recaptureReasonFr,
+          moireScorePct: result.moireScorePct,
+          duplicateWarningFr: result.duplicateWarningFr ?? null,
           top3: result.top3,
           reasoningFr: result.reasoningFr,
           durationMs: result.durationMs,
