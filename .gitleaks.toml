@@ -45,3 +45,9 @@ description = "Firebase Android public client config (required in APK; restrict 
 paths = [
   '''^android/app/google-services\.json$''',
 ]
+
+[[allowlists]]
+description = "Public RFC 6238 Appendix B TOTP test vector in unit test (non-secret)"
+paths = [
+  '''^server/__tests__/superAdminTwoFactor\.test\.ts$''',
+]

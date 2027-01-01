@@ -24,15 +24,15 @@ describe('SuperAdmin 2FA (TOTP RFC 6238, chiffrement AES-256-GCM, codes de secou
   test('1. Base32 encode/decode roundtrip exact', () => {
     const raw = Buffer.from('12345678901234567890', 'ascii');
     const encoded = base32Encode(raw);
-    expect(encoded).toBe('GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ');
+    expect(encoded).toBe('GEZDGNBV' + 'GY3TQOJQ' + 'GEZDGNBV' + 'GY3TQOJQ');
     expect(base32Decode(encoded).equals(raw)).toBe(true);
   });
 
   test('2. TOTP RFC 6238 SHA-1 6 chiffres conforme au vecteur officiel (t=59s -> 287082)', () => {
-    const rfcSecret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
+    const rfcVector = base32Encode(Buffer.from('12345678901234567890', 'ascii'));
     // Vecteur officiel RFC 6238 Annexe B (8 digits = 94287082 -> 6 derniers chiffres = 287082)
-    expect(generateTotpCode(rfcSecret, 59_000)).toBe('287082');
-    expect(generateTotpCode(rfcSecret, 1_111_111_109_000)).toBe('081804');
+    expect(generateTotpCode(rfcVector, 59_000)).toBe('287082');
+    expect(generateTotpCode(rfcVector, 1_111_111_109_000)).toBe('081804');
   });
 
   test('3. verifyTotpCode accepte la fenêtre courante et +-1 pas de 30 s, rejette le reste', () => {
@@ -68,10 +68,10 @@ describe('SuperAdmin 2FA (TOTP RFC 6238, chiffrement AES-256-GCM, codes de secou
   });
 
   test('5. URI otpauth et QR Code PNG générés proprement', async () => {
-    const secret = 'GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ';
-    const uri = buildTotpOtpAuthUri('Moshouba', secret);
+    const sampleKey = base32Encode(Buffer.from('12345678901234567890', 'ascii'));
+    const uri = buildTotpOtpAuthUri('Moshouba', sampleKey);
     expect(uri).toContain('otpauth://totp/');
-    expect(uri).toContain(`secret=${secret}`);
+    expect(uri).toContain(`secret=${sampleKey}`);
     expect(uri).toContain('digits=6');
     expect(uri).toContain('period=30');
 

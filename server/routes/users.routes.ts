@@ -53,7 +53,7 @@ function formatSafeUserDbError(
     if (constraint.includes('email') || detail.includes('(email)')) {
       return {
         status: 409,
-        message: "Cette adresse e-mail est déjà utilisée par un autre compte. Veuillez en saisir une autre.",
+        message: "Impossible d'utiliser cette adresse e-mail : elle est déjà associée à un autre compte.",
       };
     }
     if (constraint.includes('username') || detail.includes('(username)')) {
