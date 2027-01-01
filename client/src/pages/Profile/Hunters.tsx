@@ -3,6 +3,11 @@ import HunterDetails from "@/components/hunters/HunterDetails";
 import HunterForm from "@/components/hunters/HunterForm";
 import { ToCompleteBadge, isHunterProfileIncomplete } from "@/components/hunters/ToCompleteBadge";
 import HuntersPrelevementsModal from "@/components/hunters/HuntersPrelevementsModal";
+import HuntersRegionSyntheseContent, {
+  getHunterRegistrationDepartement,
+  getHunterRegistrationRegion,
+  normalizeHunterGeoKey,
+} from "@/components/hunters/HuntersRegionSyntheseContent";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -13,6 +18,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import {
@@ -29,11 +41,12 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useAuth } from "@/contexts/AuthContext";
 import { useActionPolicy } from "@/hooks/useActionPolicy";
 import { useToast } from "@/hooks/use-toast";
-import { useHunters, useNationalHunters } from "@/lib/hooks/useHunters";
+import { useHunters, useNationalHunters, useSectorHuntersCreatedByMe } from "@/lib/hooks/useHunters";
 import { apiRequest } from "@/lib/queryClient";
 import { exportArrayToCsv } from "@/utils/export";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
+  BarChart3,
   BookOpen,
   MoreHorizontal,
   Printer,
@@ -70,6 +83,15 @@ export default function Hunters() {
   const [regionFilter, setRegionFilter] = useState<string>("all");
   const [departementFilter, setDepartementFilter] = useState<string>("all");
   const [showPrelevementsModal, setShowPrelevementsModal] = useState(false);
+  const [showSyntheseModal, setShowSyntheseModal] = useState(false);
+
+  const normalizedUserRole = String(user?.role || "").trim().toLowerCase().replace(/[_\s]+/g, "-");
+  const isAdminOrSuper =
+    Boolean((user as any)?.isSuperAdmin) ||
+    normalizedUserRole === "admin" ||
+    normalizedUserRole === "super-admin" ||
+    normalizedUserRole === "superadmin";
+  const isOperationalAgent = Boolean(user) && !isAdminOrSuper;
 
   // Compteur total des prélèvements pour la pastille informative sur le bouton Prélèvements
   const { data: prelevementsSummary, refetch: refetchPrelevementsSummary } = useQuery<{
@@ -106,39 +128,28 @@ export default function Hunters() {
       void refetchPrelevementsSummary();
     }
   }, [showPrelevementsModal, refetchPrelevementsSummary]);
-  const [activeTab, setActiveTab] = useState(() => {
-    const role = typeof window !== 'undefined' ? localStorage.getItem('userRole') : null;
-    return role === 'agent' ? 'region' : role === 'sub-agent' ? 'zone' : 'all';
+  const [activeTab, setActiveTab] = useState<"registered" | "all">(() => {
+    const role = typeof window !== 'undefined' ? String(localStorage.getItem('userRole') || '').toLowerCase() : '';
+    return role === 'admin' || role === 'super-admin' || role === 'superadmin' ? 'all' : 'registered';
   });
 
   // Synchroniser l'onglet actif avec le rôle de l'utilisateur
   useEffect(() => {
     if (!user) return;
-    const desired = user.role === "agent" ? "region" : user.role === "sub-agent" ? "zone" : "all";
-    setActiveTab(desired);
-  }, [user]);
+    setActiveTab(isAdminOrSuper ? "all" : "registered");
+  }, [user, isAdminOrSuper]);
 
-  // Récupérer tous les chasseurs (portée dépend de l'utilisateur connecté)
-  const { allHunters, huntersLoading: isLoadingAll, error: errorAll } = useHunters();
-  // Récupérer la liste nationale
+  // Chasseurs enregistrés par l'agent connecté (?createdByMe=true)
+  const { mySectorHunters, isLoading: isLoadingRegistered, error: errorRegistered } = useSectorHuntersCreatedByMe();
+  // Liste nationale complète (pour l'onglet Liste Nationale et la vue Admin/SuperAdmin)
   const { nationalHunters, nationalLoading, nationalError } = useNationalHunters();
+  // Compatibilité cache existant
+  const { allHunters } = useHunters();
 
-  // Dériver la liste par département (utile pour sub-agent)
-  const zoneHunters = (allHunters || []).filter((h: any) =>
-    user?.departement ? (h.departement || "").toLowerCase() === String(user.departement).toLowerCase() : false
-  );
-
-  // Déterminer quels chasseurs afficher en fonction de l'onglet actif
-  // "all" = liste nationale (via /hunters/all)
-  // "region" = liste régionale (via /hunters qui inclut agent + secteurs de la région)
-  const hunters = activeTab === "all" ? nationalHunters :
-    activeTab === "region" ? allHunters :
-      activeTab === "zone" ? zoneHunters :
-        allHunters;
-
-  const isLoading = activeTab === "all" ? nationalLoading : isLoadingAll;
-
-  const error = activeTab === "all" ? nationalError : errorAll;
+  // Déterminer quels chasseurs afficher selon l'onglet actif
+  const hunters = activeTab === "all" ? (nationalHunters?.length ? nationalHunters : allHunters) : mySectorHunters;
+  const isLoading = activeTab === "all" ? nationalLoading : isLoadingRegistered;
+  const error = activeTab === "all" ? nationalError : errorRegistered;
 
   // Mutation pour supprimer un chasseur
   const deleteHunterMutation = useMutation({
@@ -302,6 +313,7 @@ export default function Hunters() {
   }, [searchTerm]);
 
   const baseList = hunters || [];
+
   const availableCategories = useMemo(() => {
     const set = new Set<string>();
     baseList.forEach((h: any) => {
@@ -310,24 +322,46 @@ export default function Hunters() {
     return Array.from(set).sort((a, b) => a.localeCompare(b, "fr"));
   }, [baseList]);
 
-  const availableRegions = useMemo(() => {
-    const set = new Set<string>();
+  // Régions classées par nombre de chasseurs enregistrés (décroissant)
+  const availableRegistrationRegions = useMemo(() => {
+    const map = new Map<string, { label: string; count: number }>();
     baseList.forEach((h: any) => {
-      if (h?.region && String(h.region).trim()) set.add(String(h.region).trim());
+      const reg = getHunterRegistrationRegion(h);
+      if (!reg) return;
+      const key = normalizeHunterGeoKey(reg);
+      const prev = map.get(key);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        map.set(key, { label: reg, count: 1 });
+      }
     });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, "fr"));
+    return Array.from(map.values()).sort(
+      (a, b) => b.count - a.count || a.label.localeCompare(b.label, "fr")
+    );
   }, [baseList]);
 
-  const availableDepartements = useMemo(() => {
-    const set = new Set<string>();
+  // Départements d'enregistrement filtrés par la région d'enregistrement sélectionnée
+  const availableRegistrationDepartements = useMemo(() => {
+    const map = new Map<string, { label: string; count: number }>();
+    const targetRegKey = regionFilter !== "all" ? normalizeHunterGeoKey(regionFilter) : "";
     baseList.forEach((h: any) => {
-      if (regionFilter !== "all" && String(h?.region || "").trim().toLowerCase() !== regionFilter.toLowerCase()) {
+      if (targetRegKey && normalizeHunterGeoKey(getHunterRegistrationRegion(h)) !== targetRegKey) {
         return;
       }
-      const d = String(h?.departement || h?.zone || "").trim();
-      if (d) set.add(d);
+      const d = getHunterRegistrationDepartement(h);
+      if (!d) return;
+      const key = normalizeHunterGeoKey(d);
+      const prev = map.get(key);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        map.set(key, { label: d, count: 1 });
+      }
     });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, "fr"));
+    return Array.from(map.values()).sort(
+      (a, b) => b.count - a.count || a.label.localeCompare(b.label, "fr")
+    );
   }, [baseList, regionFilter]);
 
   const activeFiltersCount =
@@ -344,11 +378,10 @@ export default function Hunters() {
       if (statusFilter === "active" && !hunter.isActive) return false;
       if (statusFilter === "inactive" && hunter.isActive) return false;
       if (regionFilter !== "all") {
-        if (String(hunter.region || "").trim().toLowerCase() !== regionFilter.toLowerCase()) return false;
+        if (normalizeHunterGeoKey(getHunterRegistrationRegion(hunter)) !== normalizeHunterGeoKey(regionFilter)) return false;
       }
       if (departementFilter !== "all") {
-        const d = String(hunter.departement || hunter.zone || "").trim().toLowerCase();
-        if (d !== departementFilter.toLowerCase()) return false;
+        if (normalizeHunterGeoKey(getHunterRegistrationDepartement(hunter)) !== normalizeHunterGeoKey(departementFilter)) return false;
       }
       return true;
     });
@@ -367,7 +400,17 @@ export default function Hunters() {
     );
   });
 
-  const filteredHunters = applyAttributeFilters(serverResults !== null ? serverResults : clientFiltered);
+  // Sur l'onglet "Chasseurs enregistrés", restreindre la recherche serveur aux chasseurs de cet onglet
+  const scopedServerResults = useMemo(() => {
+    if (serverResults === null) return null;
+    if (activeTab !== "registered") return serverResults;
+    const allowedIds = new Set(baseList.map((h: any) => Number(h?.id)));
+    return serverResults.filter((h: any) => allowedIds.has(Number(h?.id)));
+  }, [serverResults, activeTab, baseList]);
+
+  const filteredHunters = applyAttributeFilters(
+    scopedServerResults !== null ? scopedServerResults : clientFiltered
+  );
 
   const huntersTableWindow = useVirtualTableWindow(filteredHunters, {
     rowHeight: 54,
@@ -470,15 +513,25 @@ export default function Hunters() {
       guardExportCsv(() => {});
       return;
     }
-    const header = ["Nom", "Prénom", "N° Pièce", "Téléphone", "Catégorie", "Région", "Département"];
+    const header = [
+      "Nom",
+      "Prénom",
+      "N° Pièce",
+      "Téléphone",
+      "Catégorie",
+      "Région d'enregistrement",
+      "Région de domicile",
+      "Département",
+    ];
     const rows = (filteredHunters || []).map((h: any) => [
       h.lastName || "",
       h.firstName || "",
       h.idNumber || "",
       h.phone || "",
       h.category || "",
+      getHunterRegistrationRegion(h) || "",
       h.region || "",
-      h.departement || h.zone || "",
+      getHunterRegistrationDepartement(h) || h.departement || h.zone || "",
     ]);
     exportArrayToCsv(`chasseurs_${activeTab}.csv`, header, rows);
   };
@@ -523,20 +576,31 @@ export default function Hunters() {
           <div className="flex flex-wrap items-center gap-3">
             <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800">
               {activeTab === 'all'
-                ? 'Portée: Nationale'
-                : activeTab === 'region'
-                  ? `Portée: Régionale${user?.region ? ` (${user.region})` : ''}`
-                  : `Portée: Département${(user as any)?.departement || user?.zone ? ` (${(user as any)?.departement || user?.zone})` : ''}`}
+                ? 'Portée : Nationale'
+                : 'Portée : Chasseurs enregistrés'}
             </span>
-            <span className="text-xs text-gray-600">• Résultats: {filteredHunters?.length ?? 0}</span>
+            <span className="text-xs text-gray-600">• Résultats : {filteredHunters?.length ?? 0}</span>
           </div>
-          <Button
-            onClick={() => setShowAddForm(true)}
-            className="flex items-center gap-2 w-full sm:w-auto"
-          >
-            <UserPlus className="h-4 w-4" />
-            Ajouter un Chasseur
-          </Button>
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+            {isAdminOrSuper && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setShowSyntheseModal(true)}
+                className="flex items-center gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <BarChart3 className="h-4 w-4 text-emerald-700 shrink-0" />
+                <span>Synthèse</span>
+              </Button>
+            )}
+            <Button
+              onClick={() => setShowAddForm(true)}
+              className="flex items-center gap-2 flex-1 sm:flex-initial whitespace-nowrap shrink-0"
+            >
+              <UserPlus className="h-4 w-4 shrink-0" />
+              <span>Ajouter un Chasseur</span>
+            </Button>
+          </div>
         </div>
 
         {/* Tabs moved below the search/tools toolbar */}
@@ -656,7 +720,7 @@ export default function Hunters() {
             </div>
 
             <div className="space-y-1">
-              <label className="text-[11px] font-semibold text-slate-600 uppercase">Région</label>
+              <label className="text-[11px] font-semibold text-slate-600 uppercase">Région (Enregistrement)</label>
               <Select
                 value={regionFilter}
                 onValueChange={(v) => {
@@ -669,9 +733,9 @@ export default function Hunters() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">Toutes régions</SelectItem>
-                  {availableRegions.map((reg) => (
-                    <SelectItem key={reg} value={reg}>
-                      {reg}
+                  {availableRegistrationRegions.map((reg) => (
+                    <SelectItem key={reg.label} value={reg.label}>
+                      {reg.label} ({reg.count})
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -679,16 +743,16 @@ export default function Hunters() {
             </div>
 
             <div className="space-y-1">
-              <label className="text-[11px] font-semibold text-slate-600 uppercase">Département</label>
+              <label className="text-[11px] font-semibold text-slate-600 uppercase">Département (Enregistrement)</label>
               <Select value={departementFilter} onValueChange={setDepartementFilter}>
                 <SelectTrigger className="h-9 text-xs bg-white">
                   <SelectValue placeholder="Tous départements" />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">Tous départements</SelectItem>
-                  {availableDepartements.map((dept) => (
-                    <SelectItem key={dept} value={dept}>
-                      {dept}
+                  {availableRegistrationDepartements.map((dept) => (
+                    <SelectItem key={dept.label} value={dept.label}>
+                      {dept.label} ({dept.count})
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -716,27 +780,21 @@ export default function Hunters() {
           </div>
         )}
 
-        {/* Tabs based on user role (now below the search/tools line) */}
-        {user?.role === "agent" ? (
-          <Tabs value={activeTab} className="w-full mt-3" onValueChange={setActiveTab}>
+        {/* Onglets unifiés pour tous les agents opérationnels (hors Admin / SuperAdmin) */}
+        {isOperationalAgent ? (
+          <Tabs
+            value={activeTab}
+            className="w-full mt-3"
+            onValueChange={(val) => {
+              setActiveTab(val === "all" ? "all" : "registered");
+              setRegionFilter("all");
+              setDepartementFilter("all");
+            }}
+          >
             <TabsList className="grid w-full grid-cols-1 sm:grid-cols-2 h-auto gap-1">
-              <TabsTrigger value="region">Chasseurs de la Région</TabsTrigger>
+              <TabsTrigger value="registered">Chasseurs enregistrés</TabsTrigger>
               <TabsTrigger value="all">Liste Nationale des Chasseurs</TabsTrigger>
             </TabsList>
-          </Tabs>
-        ) : user?.role === "sub-agent" ? (
-          <Tabs value={activeTab} className="w-full mt-3" onValueChange={setActiveTab}>
-            <TabsList className="grid w-full grid-cols-1 sm:grid-cols-2 h-auto gap-1">
-              <TabsTrigger value="all">Liste Nationale des Chasseurs</TabsTrigger>
-              <TabsTrigger value="zone">Suivi Chasseur (Département)</TabsTrigger>
-            </TabsList>
-            <div className="mt-2 px-2 py-1 bg-yellow-50 text-sm text-yellow-700 rounded border border-yellow-200">
-              <p className="font-medium">Informations sur le suivi des chasseurs :</p>
-              <ul className="list-disc ml-4 mt-1 text-xs">
-                <li>L'onglet "Suivi Chasseur" affiche les chasseurs assignés à votre département et ceux qui ont des permis actifs dans votre département</li>
-                <li>Les chasseurs avec un permis actif dans votre zone apparaissent automatiquement, même s'ils ne sont pas assignés explicitement</li>
-              </ul>
-            </div>
           </Tabs>
         ) : null}
 
@@ -927,6 +985,33 @@ export default function Hunters() {
               setCarnetHunterName("");
             }}
           />
+        )}
+
+        {/* Modale Synthèse (Admin et SuperAdmin uniquement) : enregistrements par région, domiciles et mobilité */}
+        {isAdminOrSuper && (
+          <Dialog open={showSyntheseModal} onOpenChange={setShowSyntheseModal}>
+            <DialogContent className="w-[calc(100vw-1.5rem)] max-w-2xl max-h-[85dvh] flex flex-col overflow-hidden rounded-2xl p-5">
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2 text-base">
+                  <BarChart3 className="h-4 w-4 text-emerald-700 shrink-0" />
+                  <span>Synthèse des Chasseurs par Région</span>
+                </DialogTitle>
+                <DialogDescription className="text-xs">
+                  Répartition des enregistrements par région, domiciles déclarés et mobilité inter-régionale (domicile différent de la région d&apos;enregistrement).
+                </DialogDescription>
+              </DialogHeader>
+
+              <HuntersRegionSyntheseContent
+                hunters={nationalHunters && nationalHunters.length > 0 ? nationalHunters : baseList}
+                onSelectRegistrationRegion={(regLabel) => {
+                  setRegionFilter(regLabel);
+                  setDepartementFilter("all");
+                  setShowFiltersPanel(true);
+                  setShowSyntheseModal(false);
+                }}
+              />
+            </DialogContent>
+          </Dialog>
         )}
 
         {/* Tableau consolidé des Prélèvements (accordéon par permis + correction/suppression) */}

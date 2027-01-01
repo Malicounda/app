@@ -212,11 +212,10 @@ export default function SectorHunters() {
             value="zone"
             onClick={() => {
               setActiveTab("zone");
-              // Lien vers la même page pour rester sur l'onglet "Chasseurs du Secteur"
               navigate("/sector-hunters");
             }}
           >
-            Chasseurs Enregistrés (Par le secteur)
+            Chasseurs enregistrés
           </TabsTrigger>
           <TabsTrigger
             value="all"

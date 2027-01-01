@@ -92,6 +92,277 @@ router.get('/all', isAuthenticated, async (req: Request, res: Response) => {
   }
 });
 
+// Vue consolidée SuperAdmin : liste complète de tous les chasseurs avec créateur, lieu d'enregistrement, domicile, permis, taxes, prélèvements et opérations
+router.get('/superadmin/overview', isAuthenticated, async (req: Request, res: Response) => {
+  try {
+    const reqUser: any = req.user as any;
+    const isSuperAdmin =
+      Boolean(reqUser?.isSuperAdmin) ||
+      ['superadmin', 'super-admin', 'super_admin'].includes(String(reqUser?.role || '').toLowerCase());
+    if (!isSuperAdmin) {
+      return res.status(403).json({ message: 'Accès réservé au SuperAdmin.' });
+    }
+
+    const result = await pg.query(`
+      WITH creator_hist AS (
+        SELECT DISTINCT ON (hi.entity_id)
+          hi.entity_id AS hunter_id,
+          hi.user_id AS hist_user_id
+        FROM history hi
+        WHERE hi.entity_type = 'hunter'
+          AND hi.operation = 'create_hunter'
+        ORDER BY hi.entity_id, hi.created_at DESC
+      ),
+      permit_agg AS (
+        SELECT
+          p.hunter_id,
+          COUNT(*)::int AS permits_count,
+          COUNT(*) FILTER (WHERE LOWER(COALESCE(p.status, '')) = 'active')::int AS active_permits_count,
+          (ARRAY_AGG(p.permit_number ORDER BY (CASE WHEN LOWER(COALESCE(p.status, '')) = 'active' THEN 0 ELSE 1 END), p.expiry_date DESC NULLS LAST, p.id DESC))[1] AS latest_permit_number,
+          (ARRAY_AGG(p.type ORDER BY (CASE WHEN LOWER(COALESCE(p.status, '')) = 'active' THEN 0 ELSE 1 END), p.expiry_date DESC NULLS LAST, p.id DESC))[1] AS latest_permit_type,
+          (ARRAY_AGG(p.status ORDER BY (CASE WHEN LOWER(COALESCE(p.status, '')) = 'active' THEN 0 ELSE 1 END), p.expiry_date DESC NULLS LAST, p.id DESC))[1] AS latest_permit_status,
+          (ARRAY_AGG(p.expiry_date ORDER BY (CASE WHEN LOWER(COALESCE(p.status, '')) = 'active' THEN 0 ELSE 1 END), p.expiry_date DESC NULLS LAST, p.id DESC))[1] AS latest_permit_expiry,
+          MAX(p.created_at) AS last_permit_at
+        FROM permits p
+        GROUP BY p.hunter_id
+      ),
+      tax_agg AS (
+        SELECT
+          t.hunter_id,
+          COUNT(*)::int AS taxes_count,
+          COALESCE(SUM(COALESCE(t.amount, 0)), 0)::numeric AS taxes_total_amount,
+          MAX(t.created_at) AS last_tax_at
+        FROM taxes t
+        GROUP BY t.hunter_id
+      ),
+      act_agg AS (
+        SELECT
+          ha.hunter_id,
+          COUNT(*)::int AS prelevements_count,
+          COALESCE(SUM(COALESCE(ha.quantity, 1)), 0)::int AS prelevements_pieces,
+          MAX(COALESCE(ha.hunting_date, ha.created_at)) AS last_activity_at
+        FROM hunting_activities ha
+        GROUP BY ha.hunter_id
+      ),
+      req_agg AS (
+        SELECT
+          pr.hunter_id,
+          COUNT(*)::int AS permit_requests_count,
+          MAX(pr.created_at) AS last_request_at
+        FROM permit_requests pr
+        GROUP BY pr.hunter_id
+      ),
+      hist_agg AS (
+        SELECT
+          hi.entity_id AS hunter_id,
+          COUNT(*)::int AS history_count,
+          MAX(hi.created_at) AS last_history_at
+        FROM history hi
+        WHERE hi.entity_type = 'hunter'
+        GROUP BY hi.entity_id
+      ),
+      linked_acc AS (
+        SELECT DISTINCT ON (u.hunter_id)
+          u.hunter_id,
+          u.username AS account_username,
+          u.is_active AS account_active
+        FROM users u
+        WHERE u.hunter_id IS NOT NULL
+        ORDER BY u.hunter_id, u.id ASC
+      )
+      SELECT
+        h.id,
+        h.first_name AS "firstName",
+        h.last_name AS "lastName",
+        h.phone,
+        h.id_number AS "idNumber",
+        h.category,
+        h.nationality,
+        h.date_of_birth AS "dateOfBirth",
+        h.address,
+        h.profession,
+        h.region,
+        h.departement,
+        h.is_active AS "isActive",
+        h.is_minor AS "isMinor",
+        h.created_at AS "createdAt",
+        COALESCE(h.created_by_user_id, ch.hist_user_id) AS "createdByUserId",
+        COALESCE(h.created_by_role_snapshot, cu.role) AS "createdByRoleSnapshot",
+        COALESCE(NULLIF(TRIM(h.created_by_region_snapshot), ''), NULLIF(TRIM(cu.region), '')) AS "createdByRegionSnapshot",
+        COALESCE(NULLIF(TRIM(h.created_by_departement_snapshot), ''), NULLIF(TRIM(cu.departement), '')) AS "createdByDepartementSnapshot",
+        NULLIF(TRIM(CONCAT_WS(' ', cu.first_name, cu.last_name)), '') AS "createdByFullName",
+        cu.username AS "createdByUsername",
+        la.account_username AS "accountUsername",
+        la.account_active AS "accountActive",
+        COALESCE(pa.permits_count, 0) AS "permitsCount",
+        COALESCE(pa.active_permits_count, 0) AS "activePermitsCount",
+        pa.latest_permit_number AS "latestPermitNumber",
+        pa.latest_permit_type AS "latestPermitType",
+        pa.latest_permit_status AS "latestPermitStatus",
+        pa.latest_permit_expiry AS "latestPermitExpiry",
+        COALESCE(ta.taxes_count, 0) AS "taxesCount",
+        COALESCE(ta.taxes_total_amount, 0)::float8 AS "taxesTotalAmount",
+        COALESCE(aa.prelevements_count, 0) AS "prelevementsCount",
+        COALESCE(aa.prelevements_pieces, 0) AS "prelevementsPieces",
+        COALESCE(ra.permit_requests_count, 0) AS "permitRequestsCount",
+        (
+          COALESCE(ha.history_count, 0) +
+          COALESCE(pa.permits_count, 0) +
+          COALESCE(ta.taxes_count, 0) +
+          COALESCE(aa.prelevements_count, 0) +
+          COALESCE(ra.permit_requests_count, 0)
+        )::int AS "operationsCount",
+        GREATEST(
+          COALESCE(ha.last_history_at, h.created_at),
+          COALESCE(pa.last_permit_at, h.created_at),
+          COALESCE(ta.last_tax_at, h.created_at),
+          COALESCE(aa.last_activity_at, h.created_at),
+          COALESCE(ra.last_request_at, h.created_at)
+        ) AS "lastOperationAt"
+      FROM hunters h
+      LEFT JOIN creator_hist ch ON ch.hunter_id = h.id
+      LEFT JOIN users cu ON cu.id = COALESCE(h.created_by_user_id, ch.hist_user_id)
+      LEFT JOIN linked_acc la ON la.hunter_id = h.id
+      LEFT JOIN permit_agg pa ON pa.hunter_id = h.id
+      LEFT JOIN tax_agg ta ON ta.hunter_id = h.id
+      LEFT JOIN act_agg aa ON aa.hunter_id = h.id
+      LEFT JOIN req_agg ra ON ra.hunter_id = h.id
+      LEFT JOIN hist_agg ha ON ha.hunter_id = h.id
+      ORDER BY h.created_at DESC
+    `);
+
+    const items = (result.rows || []).map((r: any) => {
+      const roleNorm = normalizeRole(String(r.createdByRoleSnapshot || '')) || '';
+      const regRegion = String(r.createdByRegionSnapshot || '').trim();
+      const regDept = String(r.createdByDepartementSnapshot || '').trim();
+      let serviceLabel = '';
+      if (roleNorm === 'admin' || roleNorm === 'super_admin' || roleNorm === 'superadmin') {
+        serviceLabel = 'Admin';
+      } else if (roleNorm === 'agent') {
+        serviceLabel = `IREF ${regRegion || '-'}`;
+      } else if (roleNorm) {
+        serviceLabel = `Secteur ${regDept || '-'}${regRegion ? ` / ${regRegion}` : ''}`;
+      }
+      const effectiveRegRegion =
+        regRegion ||
+        (serviceLabel === 'Admin' ? 'Administration centrale' : '');
+
+      return {
+        ...r,
+        id: Number(r.id),
+        createdByName: r.createdByFullName || r.createdByUsername || (serviceLabel || null),
+        registeredBy: serviceLabel || null,
+        registrationRegion: effectiveRegRegion || null,
+        registrationDepartement: regDept || null,
+        permitsCount: Number(r.permitsCount || 0),
+        activePermitsCount: Number(r.activePermitsCount || 0),
+        taxesCount: Number(r.taxesCount || 0),
+        taxesTotalAmount: Number(r.taxesTotalAmount || 0),
+        prelevementsCount: Number(r.prelevementsCount || 0),
+        prelevementsPieces: Number(r.prelevementsPieces || 0),
+        permitRequestsCount: Number(r.permitRequestsCount || 0),
+        operationsCount: Number(r.operationsCount || 0),
+      };
+    });
+
+    return res.json({ items });
+  } catch (error) {
+    console.error('[GET /api/hunters/superadmin/overview] error:', error);
+    return res.status(500).json({ message: 'Impossible de charger la vue complète des chasseurs.' });
+  }
+});
+
+// Détail complet des opérations d'un chasseur (SuperAdmin uniquement) : permis, taxes, prélèvements, demandes et historique
+router.get('/superadmin/:hunterId/operations', isAuthenticated, async (req: Request, res: Response) => {
+  try {
+    const reqUser: any = req.user as any;
+    const isSuperAdmin =
+      Boolean(reqUser?.isSuperAdmin) ||
+      ['superadmin', 'super-admin', 'super_admin'].includes(String(reqUser?.role || '').toLowerCase());
+    if (!isSuperAdmin) {
+      return res.status(403).json({ message: 'Accès réservé au SuperAdmin.' });
+    }
+    const hunterId = Number(req.params.hunterId);
+    if (!Number.isInteger(hunterId) || hunterId <= 0) {
+      return res.status(400).json({ message: 'Identifiant chasseur invalide.' });
+    }
+
+    const [permitsRes, taxesRes, prelevementsRes, requestsRes, historyRes] = await Promise.all([
+      pg.query(
+        `SELECT p.id, p.permit_number AS "permitNumber", p.type, p.status, p.price::float8 AS price,
+                p.area, p.receipt_number AS "receiptNumber", p.issue_date AS "issueDate",
+                p.expiry_date AS "expiryDate", p.created_at AS "createdAt",
+                NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), '') AS "issuerName",
+                u.username AS "issuerUsername", u.role AS "issuerRole", u.region AS "issuerRegion"
+         FROM permits p
+         LEFT JOIN users u ON u.id = p.created_by
+         WHERE p.hunter_id = $1
+         ORDER BY p.created_at DESC`,
+        [hunterId]
+      ),
+      pg.query(
+        `SELECT t.id, t.tax_number AS "taxNumber", t.amount::float8 AS amount,
+                t.animal_type AS "animalType", t.quantity, t.receipt_number AS "receiptNumber",
+                t.issue_date AS "issueDate", t.issuer_service_snapshot AS "issuerService",
+                t.permit_number_snapshot AS "permitNumber", t.created_at AS "createdAt",
+                NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), '') AS "issuerName",
+                u.username AS "issuerUsername"
+         FROM taxes t
+         LEFT JOIN users u ON u.id = t.created_by
+         WHERE t.hunter_id = $1
+         ORDER BY t.created_at DESC`,
+        [hunterId]
+      ),
+      pg.query(
+        `SELECT ha.id, ha.permit_number AS "permitNumber", ha.species_name AS "speciesName",
+                ha.scientific_name AS "scientificName", ha.quantity, ha.sex,
+                ha.region, ha.departement, ha.location,
+                COALESCE(ha.hunting_date, ha.created_at) AS "huntingDate",
+                ha.source_type AS "sourceType"
+         FROM hunting_activities ha
+         WHERE ha.hunter_id = $1
+         ORDER BY COALESCE(ha.hunting_date, ha.created_at) DESC
+         LIMIT 200`,
+        [hunterId]
+      ),
+      pg.query(
+        `SELECT pr.id, pr.reference_number AS "referenceNumber",
+                pr.requested_type AS "requestedType", pr.requested_category AS "requestedCategory",
+                pr.region, pr.status, pr.reason, pr.notes, pr.created_at AS "createdAt"
+         FROM permit_requests pr
+         WHERE pr.hunter_id = $1
+         ORDER BY pr.created_at DESC`,
+        [hunterId]
+      ),
+      pg.query(
+        `SELECT hi.id, hi.operation, hi.entity_type AS "entityType", hi.entity_id AS "entityId",
+                hi.details, hi.created_at AS "createdAt",
+                NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), '') AS "actorName",
+                u.username AS "actorUsername", u.role AS "actorRole", u.region AS "actorRegion"
+         FROM history hi
+         LEFT JOIN users u ON u.id = hi.user_id
+         WHERE (hi.entity_type = 'hunter' AND hi.entity_id = $1)
+            OR (hi.entity_type = 'permit' AND hi.entity_id IN (SELECT id FROM permits WHERE hunter_id = $1))
+            OR (hi.entity_type = 'tax' AND hi.entity_id IN (SELECT id FROM taxes WHERE hunter_id = $1))
+         ORDER BY hi.created_at DESC
+         LIMIT 200`,
+        [hunterId]
+      ),
+    ]);
+
+    return res.json({
+      permits: permitsRes.rows || [],
+      taxes: taxesRes.rows || [],
+      prelevements: prelevementsRes.rows || [],
+      permitRequests: requestsRes.rows || [],
+      history: historyRes.rows || [],
+    });
+  } catch (error) {
+    console.error('[GET /api/hunters/superadmin/:hunterId/operations] error:', error);
+    return res.status(500).json({ message: 'Impossible de charger les opérations de ce chasseur.' });
+  }
+});
+
 // Vérifier la complétion du profil chasseur (nationalité, date de naissance pour calcul âge, catégorie)
 router.get('/me/completion-status', isAuthenticated, async (req: Request, res: Response) => {
   try {
@@ -466,7 +737,8 @@ router.get('/search', isAuthenticated, async (req: Request, res: Response) => {
           return item;
         })
       : [];
-    res.json(mapped);
+    const withMeta = await attachRegisteredBy(mapped);
+    res.json(withMeta);
   } catch (error) {
     console.error('Erreur lors de la recherche de chasseurs:', error);
     res.status(500).json({ message: 'Échec de la recherche de chasseurs' });
@@ -566,82 +838,87 @@ function mapHunterToApi(h: any) {
 async function attachRegisteredBy(hunters: any[]) {
   if (!Array.isArray(hunters) || hunters.length === 0) return hunters;
 
-  // Prefer immutable snapshots stored on hunters when available (robust against history/user changes)
-  const hasSnapshotData = hunters.some((h) =>
-    (h && (h.createdByRoleSnapshot || h.created_by_role_snapshot)) ||
-    (h && (h.createdByRegionSnapshot || h.created_by_region_snapshot)) ||
-    (h && (h.createdByDepartementSnapshot || h.created_by_departement_snapshot))
-  );
+  const formatCreatorLabel = (role: string, region: string, departement: string): string => {
+    if (role === 'sub_agent' || role === 'agent_secteur' || role === 'sous_secteur' || role === 'brigade' || role === 'triage' || role === 'poste_control' || role === 'poste_controle') {
+      let label = `Secteur ${departement || '-'}`;
+      if (region) label += ` / ${region}`;
+      return label;
+    }
+    if (role === 'agent') {
+      return `IREF ${region || '-'}`;
+    }
+    if (role === 'admin' || role === 'super_admin' || role === 'superadmin') {
+      return 'Admin';
+    }
+    return '';
+  };
 
-  if (hasSnapshotData) {
-    return hunters.map((h) => {
-      const role = normalizeRole(String(h?.createdByRoleSnapshot ?? h?.created_by_role_snapshot ?? ''));
-      const region = String(h?.createdByRegionSnapshot ?? h?.created_by_region_snapshot ?? '').trim();
-      const departement = String(h?.createdByDepartementSnapshot ?? h?.created_by_departement_snapshot ?? '').trim();
-
-      let label = '';
-      if (role === 'sub_agent') {
-        label = `Secteur ${departement || '-'}`;
-        if (region) label += ` / ${region}`;
-      } else if (role === 'agent') {
-        label = `IREF ${region || '-'}`;
-      } else if (role === 'admin') {
-        label = 'Admin';
-      } else {
-        label = '';
-      }
-
-      return {
-        ...h,
-        registeredBy: label || null,
-      };
-    });
-  }
-
-  const ids = hunters
+  // Identifier les fiches sans snapshot complet pour les enrichir via history + users (sans rien perdre sur les anciens dossiers)
+  const missingSnapshotIds = hunters
+    .filter((h) => {
+      const hasRole = Boolean(h?.createdByRoleSnapshot || h?.created_by_role_snapshot);
+      const hasReg = Boolean(h?.createdByRegionSnapshot || h?.created_by_region_snapshot);
+      return !hasRole && !hasReg;
+    })
     .map((h) => Number(h?.id))
     .filter((id) => Number.isFinite(id));
-  if (ids.length === 0) return hunters;
 
-  const creatorRows: any[] = await db.execute(sql`
-    SELECT DISTINCT ON (hi.entity_id)
-      hi.entity_id AS "hunterId",
-      u.role AS "role",
-      u.region AS "region",
-      u.departement AS "departement"
-    FROM history hi
-    LEFT JOIN users u ON u.id = hi.user_id
-    WHERE hi.entity_type = 'hunter'
-      AND hi.operation = 'create_hunter'
-      AND hi.entity_id IN (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})
-    ORDER BY hi.entity_id, hi.created_at DESC
-  `);
+  const fallbackMetaByHunterId = new Map<
+    number,
+    { userId: number | null; role: string; region: string; departement: string }
+  >();
 
-  const labels = new Map<number, string>();
-  for (const r of (creatorRows || [])) {
-    const hunterId = Number((r as any).hunterId);
-    const role = normalizeRole(String((r as any).role || ''));
-    const region = String((r as any).region || '').trim();
-    const departement = String((r as any).departement || '').trim();
-
-    let label = '';
-    if (role === 'sub_agent') {
-      label = `Secteur ${departement || '-'}`;
-      if (region) label += ` / ${region}`;
-    } else if (role === 'agent') {
-      label = `IREF ${region || '-'}`;
-    } else if (role === 'admin') {
-      label = 'Admin';
-    } else {
-      label = '';
+  if (missingSnapshotIds.length > 0) {
+    const creatorRows: any[] = await db.execute(sql`
+      SELECT DISTINCT ON (hi.entity_id)
+        hi.entity_id AS "hunterId",
+        hi.user_id AS "userId",
+        u.role AS "role",
+        u.region AS "region",
+        u.departement AS "departement"
+      FROM history hi
+      LEFT JOIN users u ON u.id = hi.user_id
+      WHERE hi.entity_type = 'hunter'
+        AND hi.operation = 'create_hunter'
+        AND hi.entity_id IN (${sql.join(missingSnapshotIds.map((id) => sql`${id}`), sql`, `)})
+      ORDER BY hi.entity_id, hi.created_at DESC
+    `);
+    for (const r of creatorRows || []) {
+      const hunterId = Number((r as any).hunterId);
+      if (!Number.isFinite(hunterId)) continue;
+      fallbackMetaByHunterId.set(hunterId, {
+        userId: (r as any).userId != null ? Number((r as any).userId) : null,
+        role: normalizeRole(String((r as any).role || '')) || '',
+        region: String((r as any).region || '').trim(),
+        departement: String((r as any).departement || '').trim(),
+      });
     }
-    if (label) labels.set(hunterId, label);
   }
 
-  return hunters.map((h) => ({
-    ...h,
-    registeredBy: labels.get(Number(h?.id)) ?? null,
-  }));
+  return hunters.map((h) => {
+    const fallback = fallbackMetaByHunterId.get(Number(h?.id));
+    const role =
+      normalizeRole(String(h?.createdByRoleSnapshot ?? h?.created_by_role_snapshot ?? '')) ||
+      fallback?.role ||
+      '';
+    const region =
+      String(h?.createdByRegionSnapshot ?? h?.created_by_region_snapshot ?? '').trim() ||
+      fallback?.region ||
+      '';
+    const departement =
+      String(h?.createdByDepartementSnapshot ?? h?.created_by_departement_snapshot ?? '').trim() ||
+      fallback?.departement ||
+      '';
+    const label = formatCreatorLabel(role, region, departement);
+
+    return {
+      ...h,
+      createdByUserId: h?.createdByUserId ?? h?.created_by_user_id ?? fallback?.userId ?? null,
+      registeredBy: label || null,
+      registrationRegion: region || null,
+      registrationDepartement: departement || null,
+    };
+  });
 }
 
 // Récupérer tous les chasseurs (pagination optionnelle ?limit=&offset=)
@@ -669,19 +946,30 @@ router.get('/', isAuthenticated, async (req: Request, res: Response) => {
       return res.json(withMeta);
     }
 
-    // Affichage des chasseurs créés par l'utilisateur (agent ou sub-agent)
-    if ((role === 'agent' || role === 'sub_agent' || role === 'sub-agent') && createdByMe && userId) {
-      // Utilise la table d'historique pour retrouver les chasseurs créés par l'utilisateur
+    const operationalAgentRoles = new Set([
+      'agent',
+      'sub_agent',
+      'agent_secteur',
+      'sous_secteur',
+      'brigade',
+      'triage',
+      'poste_control',
+      'poste_controle',
+    ]);
+
+    // Affichage des chasseurs enregistrés par l'agent connecté (tous rôles d'agents)
+    if (role && operationalAgentRoles.has(role) && createdByMe && userId) {
       const rows = await db.execute(sql`
         SELECT h.*
         FROM hunters h
-        WHERE h.id IN (
-          SELECT entity_id
-          FROM history
-          WHERE entity_type = 'hunter'
-            AND operation = 'create_hunter'
-            AND user_id = ${Number(userId)}
-        )
+        WHERE h.created_by_user_id = ${Number(userId)}
+          OR h.id IN (
+            SELECT entity_id
+            FROM history
+            WHERE entity_type = 'hunter'
+              AND operation = 'create_hunter'
+              AND user_id = ${Number(userId)}
+          )
         ORDER BY h.created_at DESC
         ${limitClauseSql}
       `);
@@ -692,8 +980,8 @@ router.get('/', isAuthenticated, async (req: Request, res: Response) => {
       return res.json(withMeta);
     }
 
-    // Agent ou Sub-agent: filtre par région (par défaut, paramétré)
-    if (role === 'agent' || role === 'sub_agent' || role === 'sub-agent') {
+    // Agent ou Sub-agent (comportement par défaut préservé pour Permis / Demandes)
+    if (role && operationalAgentRoles.has(role)) {
       const rows = await db.execute(sql`
         SELECT h.*
         FROM hunters h

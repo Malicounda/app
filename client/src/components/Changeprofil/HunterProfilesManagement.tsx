@@ -31,6 +31,7 @@ import { isUserSuperAdmin } from '@/utils/navigation';
 import { repairAttachmentFileName } from '@/lib/attachmentMime';
 import {
   AlertTriangle,
+  BarChart3,
   CheckCircle2,
   Clock,
   ExternalLink,
@@ -48,6 +49,7 @@ import {
 } from 'lucide-react';
 import { Textarea } from '@/components/ui/textarea';
 import { AutoValidationRulesTab } from './AutoValidationRulesTab';
+import SuperAdminHuntersRegistryTab from './SuperAdminHuntersRegistryTab';
 
 type HunterDocItem = {
   code: string;
@@ -111,7 +113,7 @@ function getProgressColor(percent: number) {
 export function HunterProfilesManagement() {
   const { user } = useAuth();
   const { toast } = useToast();
-  const [activeView, setActiveView] = useState<'dossiers' | 'rules'>('dossiers');
+  const [activeView, setActiveView] = useState<'dossiers' | 'rules' | 'synthese'>('dossiers');
   const [searchTerm, setSearchTerm] = useState('');
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
   const [detailRow, setDetailRow] = useState<HunterProfileRow | null>(null);
@@ -635,16 +637,27 @@ export function HunterProfilesManagement() {
             size="sm"
             variant={activeView === 'rules' ? 'default' : 'outline'}
             onClick={() => setActiveView('rules')}
-            className="gap-1.5"
+            className="gap-1.5 whitespace-nowrap"
           >
-            <Settings2 className="h-4 w-4" />
+            <Settings2 className="h-4 w-4 shrink-0" />
             Règles d&apos;auto-validation (SuperAdmin)
+          </Button>
+          <Button
+            size="sm"
+            variant={activeView === 'synthese' ? 'default' : 'outline'}
+            onClick={() => setActiveView('synthese')}
+            className="gap-1.5 whitespace-nowrap"
+          >
+            <BarChart3 className="h-4 w-4 shrink-0" />
+            Suivi Chasseurs
           </Button>
         </div>
       )}
 
       {activeView === 'rules' && isSuperAdmin ? (
         <AutoValidationRulesTab />
+      ) : activeView === 'synthese' && isSuperAdmin ? (
+        <SuperAdminHuntersRegistryTab />
       ) : (
         <>
           {/* Filtres rapides */}
