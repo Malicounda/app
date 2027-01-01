@@ -29,7 +29,7 @@ import { filterAlertsForSupervisor } from '@/utils/alertZoneScope';
 import { resolveApiUrl } from '@/utils/environment';
 import { isUserSuperAdmin } from '@/utils/navigation';
 import { useUnreadNotificationsCount } from "@/lib/hooks/useUnreadNotifications";
-import React, { useEffect, useRef, useState, useMemo } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useMemo } from 'react';
 import { ArrowRight, ChevronUp, Layers as LucideLayers, MapPin as LucideMapPin, X as LucideX } from 'lucide-react';
 
 import {
@@ -111,6 +111,7 @@ const FullMapPage: React.FC = () => {
     dragging: boolean;
   }>({ startY: 0, origY: 0, minY: 54, maxY: 600, finalY: 0, moved: false, dragging: false });
   const toolbarRef = useRef<HTMLDivElement>(null);
+  const scheduleBottomRightSyncRef = useRef<() => void>(() => {});
 
   const [quickSmsData, setQuickSmsData] = useState<{ id: string, name: string, phone: string } | null>(null);
   const [quickSmsText, setQuickSmsText] = useState("");
@@ -179,6 +180,7 @@ const FullMapPage: React.FC = () => {
     st.finalY = nextY;
     st.moved = true;
     el.style.transform = `translate3d(0, ${nextY - st.origY}px, 0)`;
+    scheduleBottomRightSyncRef.current();
   };
   const onToolbarPointerUp = () => {
     const st = toolbarDragRef.current;
@@ -193,6 +195,7 @@ const FullMapPage: React.FC = () => {
       }
       window.requestAnimationFrame(() => {
         if (el) el.style.transition = '';
+        scheduleBottomRightSyncRef.current();
       });
     }
     if (st.moved) {
@@ -2020,6 +2023,102 @@ const FullMapPage: React.FC = () => {
     }
   }, [infractionsPanel?.region, Boolean(infractionsPanel)]);
 
+  const [bottomRightOffsetPx, setBottomRightOffsetPx] = useState<number>(10);
+  const bottomRightRafRef = useRef<number | null>(null);
+
+  const syncBottomRightOffset = useCallback(() => {
+    const mapEl = mapContentRef.current;
+    const tbEl = toolbarRef.current;
+    if (!mapEl || !tbEl) {
+      setBottomRightOffsetPx((prev) => (prev === 10 ? prev : 10));
+      return;
+    }
+    const mapRect = mapEl.getBoundingClientRect();
+    const tbRect = tbEl.getBoundingClientRect();
+    if (mapRect.width <= 0 || mapRect.height <= 0 || tbRect.width <= 0) {
+      return;
+    }
+
+    // Bande basse occupée par la barre unifiée (GPS + SCoDi + échelle + attribution) + respiration
+    const bottomBandTop = mapRect.bottom - 72;
+    let occupiedLeft = mapRect.right;
+
+    if (tbRect.bottom >= bottomBandTop) {
+      occupiedLeft = Math.min(occupiedLeft, tbRect.left);
+      // Dès le début de l'ouverture, anticiper la largeur finale dépliée (180px + marge droite 12px)
+      if (!controlsCollapsed) {
+        occupiedLeft = Math.min(occupiedLeft, mapRect.right - 192);
+      }
+    }
+
+    const flyouts = tbEl.querySelectorAll<HTMLElement>(
+      '.basemap-flyout-panel, .protected-zones-subpanel, .alerts-flyout-panel, [style*="right: 100%"]'
+    );
+    flyouts.forEach((fly) => {
+      const r = fly.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.bottom >= bottomBandTop) {
+        occupiedLeft = Math.min(occupiedLeft, r.left);
+      }
+    });
+
+    if (occupiedLeft < mapRect.right) {
+      const rawOffset = Math.ceil(mapRect.right - occupiedLeft) + 12;
+      const minBarSpace = mapRect.width < 640 ? 156 : 240;
+      const maxAllowedOffset = Math.max(10, Math.floor(mapRect.width - minBarSpace));
+      const clamped = Math.max(10, Math.min(rawOffset, maxAllowedOffset));
+      setBottomRightOffsetPx((prev) => (prev === clamped ? prev : clamped));
+    } else {
+      setBottomRightOffsetPx((prev) => (prev === 10 ? prev : 10));
+    }
+  }, [controlsCollapsed]);
+
+  const scheduleBottomRightSync = useCallback(() => {
+    if (bottomRightRafRef.current !== null) {
+      window.cancelAnimationFrame(bottomRightRafRef.current);
+    }
+    bottomRightRafRef.current = window.requestAnimationFrame(() => {
+      bottomRightRafRef.current = null;
+      syncBottomRightOffset();
+    });
+  }, [syncBottomRightOffset]);
+  scheduleBottomRightSyncRef.current = scheduleBottomRightSync;
+
+  useEffect(() => {
+    scheduleBottomRightSync();
+    const t = window.setTimeout(syncBottomRightOffset, 230);
+    return () => {
+      window.clearTimeout(t);
+    };
+  }, [
+    controlsCollapsed,
+    toolbarPos,
+    alertsOptionsExpanded,
+    regionsExpanded,
+    departementsExpanded,
+    protectedZonesExpanded,
+    basemapExpanded,
+    mapBoxSize.width,
+    mapBoxSize.height,
+    scheduleBottomRightSync,
+    syncBottomRightOffset,
+  ]);
+
+  useEffect(() => {
+    const mapEl = mapContentRef.current;
+    const tbEl = toolbarRef.current;
+    if (typeof ResizeObserver === 'undefined' || (!mapEl && !tbEl)) return;
+    const ro = new ResizeObserver(() => scheduleBottomRightSync());
+    if (mapEl) ro.observe(mapEl);
+    if (tbEl) ro.observe(tbEl);
+    return () => {
+      ro.disconnect();
+      if (bottomRightRafRef.current !== null) {
+        window.cancelAnimationFrame(bottomRightRafRef.current);
+        bottomRightRafRef.current = null;
+      }
+    };
+  }, [scheduleBottomRightSync]);
+
   const rightControlsReservePx = controlsCollapsed
     ? (alertsOptionsExpanded || regionsExpanded || departementsExpanded || protectedZonesExpanded || basemapExpanded ? 296 : 76)
     : (alertsOptionsExpanded || regionsExpanded || departementsExpanded || protectedZonesExpanded || basemapExpanded ? 430 : 216);
@@ -2160,7 +2259,11 @@ const FullMapPage: React.FC = () => {
 
   return (
     <div className="map-page-container">
-      <div className="map-content" ref={mapContentRef}>
+      <div
+        className="map-content"
+        ref={mapContentRef}
+        style={{ ['--map-bottom-right-offset' as string]: `${bottomRightOffsetPx}px` }}
+      >
         {initialLoading && (
           <div className="map-initial-loader-overlay">
             <div className="map-initial-loader">
