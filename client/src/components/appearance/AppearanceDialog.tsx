@@ -19,7 +19,6 @@ import {
   Info,
   Minus,
   Monitor,
-  Moon,
   Palette,
   Plus,
   RotateCcw,
@@ -46,7 +45,6 @@ const MODE_OPTIONS: Array<{
 }> = [
   { value: 'institutional', label: 'Défaut', icon: Palette },
   { value: 'light', label: 'Clair', icon: Sun },
-  { value: 'dark', label: 'Sombre', icon: Moon },
   { value: 'high-contrast', label: 'Contraste', icon: Contrast },
 ];
 
@@ -176,7 +174,7 @@ export default function AppearanceDialog() {
             <span className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground">
               Mode visuel
             </span>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="grid grid-cols-3 gap-2">
               {MODE_OPTIONS.map((opt) => {
                 const Icon = opt.icon;
                 return (

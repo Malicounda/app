@@ -116,6 +116,9 @@ async function queryAdminDivisionsFromDb(): Promise<AdminDivisionsPayload> {
   const depRegionIdCol = depCols.has('region_id') ? 'region_id' : null;
   const depCodeRegionCol = depCols.has('code_region') ? 'code_region' : null;
   const depRegionTextCol = depCols.has('region') ? 'region' : null;
+  const depGeomCol = depCols.has('geom') ? 'geom' : depCols.has('geometry') ? 'geometry' : null;
+  const regGeomCol = regionCols.has('geom') ? 'geom' : regionCols.has('geometry') ? 'geometry' : null;
+  const canSpatialLink = Boolean(depGeomCol && regGeomCol && regNomCol && regionCols.has('id'));
 
   const departementsList: AdminDepartementOption[] = [];
 
@@ -128,16 +131,58 @@ async function queryAdminDivisionsFromDb(): Promise<AdminDivisionsPayload> {
       depCodeRegionCol ? `d."${depCodeRegionCol}" AS code_region` : 'NULL::text AS code_region',
       depRegionTextCol ? `d."${depRegionTextCol}" AS region_text` : 'NULL::text AS region_text',
     ];
-    const rows = extractRows<{
+    let rows: Array<{
       id: number | null;
       code: string | null;
       nom: string | null;
       region_id: number | null;
       code_region: string | null;
       region_text: string | null;
-    }>(
-      await db.execute(sql.raw(`SELECT ${selectParts.join(', ')} FROM departements d ORDER BY d."${depNomCol}" ASC`))
-    );
+      spatial_region_id?: number | null;
+      spatial_region_nom?: string | null;
+    }> = [];
+
+    if (canSpatialLink) {
+      const regionIdNullGuard = depRegionIdCol ? `d."${depRegionIdCol}" IS NULL AND ` : '';
+      try {
+        rows = extractRows(
+          await db.execute(
+            sql.raw(`
+              SELECT
+                ${selectParts.join(', ')},
+                r_sp.id AS spatial_region_id,
+                r_sp.nom AS spatial_region_nom
+              FROM departements d
+              LEFT JOIN LATERAL (
+                SELECT r.id, r."${regNomCol}" AS nom
+                FROM regions r
+                WHERE ${regionIdNullGuard}d."${depGeomCol}" IS NOT NULL
+                  AND r."${regGeomCol}" IS NOT NULL
+                  AND ST_Intersects(
+                    ST_PointOnSurface(ST_MakeValid(d."${depGeomCol}")),
+                    CASE
+                      WHEN ST_SRID(r."${regGeomCol}") = ST_SRID(d."${depGeomCol}")
+                        THEN ST_MakeValid(r."${regGeomCol}")
+                      ELSE ST_Transform(ST_MakeValid(r."${regGeomCol}"), ST_SRID(d."${depGeomCol}"))
+                    END
+                  )
+                LIMIT 1
+              ) r_sp ON TRUE
+              ORDER BY d."${depNomCol}" ASC
+            `)
+          )
+        );
+      } catch (spatialErr) {
+        console.warn('[adminDivisions] Repli spatial PostGIS indisponible, lecture attributaire simple:', (spatialErr as Error)?.message || spatialErr);
+        rows = extractRows(
+          await db.execute(sql.raw(`SELECT ${selectParts.join(', ')} FROM departements d ORDER BY d."${depNomCol}" ASC`))
+        );
+      }
+    } else {
+      rows = extractRows(
+        await db.execute(sql.raw(`SELECT ${selectParts.join(', ')} FROM departements d ORDER BY d."${depNomCol}" ASC`))
+      );
+    }
 
     const seenPair = new Set<string>();
     for (const row of rows) {
@@ -147,18 +192,23 @@ async function queryAdminDivisionsFromDb(): Promise<AdminDivisionsPayload> {
       if (!value) continue;
 
       let parent: AdminRegionOption | undefined;
-      if (row.region_id != null) {
-        parent = regionById.get(Number(row.region_id));
+      const effectiveRegionId = row.region_id ?? row.spatial_region_id ?? null;
+      if (effectiveRegionId != null) {
+        parent = regionById.get(Number(effectiveRegionId));
       }
       if (!parent && row.code_region) {
         parent = regionByCode.get(String(row.code_region).trim().toLowerCase());
+      }
+      if (!parent && row.spatial_region_nom) {
+        parent = regionByNorm.get(normalizeAdminDivisionKey(cleanAdminName(row.spatial_region_nom)));
       }
       if (!parent && row.region_text) {
         parent = regionByNorm.get(normalizeAdminDivisionKey(cleanAdminName(row.region_text)));
       }
 
-      const regionValue = parent?.value || (row.region_text ? slugifyAdminDivision(cleanAdminName(row.region_text)) : '');
-      const regionLabel = parent?.label || (row.region_text ? cleanAdminName(row.region_text).toLocaleUpperCase('fr-FR') : '');
+      const fallbackRegNom = row.spatial_region_nom || row.region_text;
+      const regionValue = parent?.value || (fallbackRegNom ? slugifyAdminDivision(cleanAdminName(fallbackRegNom)) : '');
+      const regionLabel = parent?.label || (fallbackRegNom ? cleanAdminName(fallbackRegNom).toLocaleUpperCase('fr-FR') : '');
       const pairKey = `${regionValue}::${value}`;
       if (seenPair.has(pairKey)) continue;
       seenPair.add(pairKey);
@@ -171,7 +221,7 @@ async function queryAdminDivisionsFromDb(): Promise<AdminDivisionsPayload> {
         nom,
         label,
         sectorLabel: `Secteur ${label}`,
-        regionId: parent?.id ?? (row.region_id != null ? Number(row.region_id) : null),
+        regionId: parent?.id ?? (effectiveRegionId != null ? Number(effectiveRegionId) : null),
         regionValue,
         regionLabel,
       });

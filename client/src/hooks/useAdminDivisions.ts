@@ -9,19 +9,30 @@ import {
 } from "@shared/adminDivisions";
 import { apiRequest } from "@/lib/queryClient";
 
-const CACHE_KEY = "scodi_admin_divisions_cache_v1";
+const CACHE_KEY = "scodi_admin_divisions_cache_v2";
 
 let latestDivisionsSnapshot: AdminDivisionsPayload | null = null;
 
+function isUsableCache(payload: AdminDivisionsPayload | null | undefined): payload is AdminDivisionsPayload {
+  if (!payload || !Array.isArray(payload.regions) || payload.regions.length === 0) return false;
+  // Rejeter un ancien cache dont les départements n'étaient pas encore rattachés à leur région
+  if (Array.isArray(payload.departements) && payload.departements.length > 0) {
+    if (!payload.departmentsByRegion || Object.keys(payload.departmentsByRegion).length === 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function readCachedDivisions(): AdminDivisionsPayload | undefined {
-  if (latestDivisionsSnapshot && latestDivisionsSnapshot.regions.length > 0) {
+  if (isUsableCache(latestDivisionsSnapshot)) {
     return latestDivisionsSnapshot;
   }
   try {
     const raw = localStorage.getItem(CACHE_KEY);
     if (!raw) return undefined;
     const parsed = JSON.parse(raw) as AdminDivisionsPayload;
-    if (parsed && Array.isArray(parsed.regions) && parsed.regions.length > 0) {
+    if (isUsableCache(parsed)) {
       latestDivisionsSnapshot = parsed;
       return parsed;
     }
@@ -32,11 +43,11 @@ function readCachedDivisions(): AdminDivisionsPayload | undefined {
 }
 
 function writeCachedDivisions(payload: AdminDivisionsPayload): void {
-  if (Array.isArray(payload.regions) && payload.regions.length > 0) {
+  if (isUsableCache(payload)) {
     latestDivisionsSnapshot = payload;
   }
   try {
-    if (Array.isArray(payload.regions) && payload.regions.length > 0) {
+    if (isUsableCache(payload)) {
       localStorage.setItem(CACHE_KEY, JSON.stringify(payload));
     }
   } catch {

@@ -63,6 +63,8 @@ export interface SuperAdminHunterOverviewItem {
   accountActive?: boolean | null;
   permitsCount: number;
   activePermitsCount: number;
+  permitsRenewalsCount?: number;
+  latestPermitRenewalsCount?: number;
   latestPermitNumber?: string | null;
   latestPermitType?: string | null;
   latestPermitStatus?: string | null;
@@ -88,6 +90,7 @@ interface HunterOperationsPayload {
     issueDate?: string | null;
     expiryDate?: string | null;
     createdAt?: string | null;
+    renewalCount?: number | null;
     issuerName?: string | null;
     issuerUsername?: string | null;
     issuerRegion?: string | null;
@@ -259,6 +262,7 @@ export default function SuperAdminHuntersRegistryTab() {
       if (statusFilter === 'mobile' && !isMobileHunter(h)) return false;
       if (statusFilter === 'with_permits' && h.permitsCount <= 0) return false;
       if (statusFilter === 'without_permits' && h.permitsCount > 0) return false;
+      if (statusFilter === 'with_renewals' && Number(h.permitsRenewalsCount || 0) <= 0) return false;
       if (statusFilter === 'with_taxes' && h.taxesCount <= 0) return false;
 
       if (!q) return true;
@@ -313,6 +317,7 @@ export default function SuperAdminHuntersRegistryTab() {
       'Domicile (Département)',
       'Mobilité',
       'Nb Permis',
+      'Nb Renouvellements',
       'Dernier N° Permis',
       'Nb Taxes',
       'Total Taxes (FCFA)',
@@ -336,6 +341,7 @@ export default function SuperAdminHuntersRegistryTab() {
       h.departement || '-',
       isMobileHunter(h) ? 'Oui' : 'Non',
       String(h.permitsCount),
+      String(h.permitsRenewalsCount ?? 0),
       h.latestPermitNumber || '-',
       String(h.taxesCount),
       String(Math.round(h.taxesTotalAmount || 0)),
@@ -401,6 +407,7 @@ export default function SuperAdminHuntersRegistryTab() {
           <option value="mobile">En mobilité inter-régionale</option>
           <option value="with_permits">Avec permis</option>
           <option value="without_permits">Sans permis</option>
+          <option value="with_renewals">Avec renouvellement(s)</option>
           <option value="with_taxes">Avec taxes</option>
         </select>
 
@@ -455,12 +462,12 @@ export default function SuperAdminHuntersRegistryTab() {
         >
           <table className="w-full min-w-[960px] table-fixed text-xs border-collapse">
             <colgroup>
-              <col className="w-[195px]" />
+              <col className="w-[190px]" />
+              <col className="w-[180px]" />
+              <col className="w-[150px]" />
               <col className="w-[185px]" />
-              <col className="w-[155px]" />
-              <col className="w-[155px]" />
-              <col className="w-[130px]" />
-              <col className="w-[140px]" />
+              <col className="w-[125px]" />
+              <col className="w-[135px]" />
               <col className="w-[82px]" />
             </colgroup>
             <thead className="sticky top-0 z-10 bg-muted/90 backdrop-blur border-b border-border text-[11px] text-muted-foreground">
@@ -557,9 +564,22 @@ export default function SuperAdminHuntersRegistryTab() {
                         <td className="px-2.5 py-1.5">
                           {h.permitsCount > 0 ? (
                             <>
-                              <div className="font-semibold text-emerald-700 dark:text-emerald-400 truncate">
-                                {h.permitsCount} permis
-                                {h.activePermitsCount > 0 ? ` (${h.activePermitsCount} actif)` : ''}
+                              <div className="font-semibold text-emerald-700 dark:text-emerald-400 truncate flex items-center gap-1.5">
+                                <span className="truncate">
+                                  {h.permitsCount} permis
+                                  {h.activePermitsCount > 0 ? ` (${h.activePermitsCount} actif)` : ''}
+                                </span>
+                                <Badge
+                                  variant="secondary"
+                                  className={`text-[9.5px] px-1.5 py-0 shrink-0 whitespace-nowrap ${
+                                    Number(h.permitsRenewalsCount || 0) > 0
+                                      ? 'bg-amber-100 text-amber-800 border-amber-200'
+                                      : 'bg-slate-100 text-slate-600 border-slate-200'
+                                  }`}
+                                  title="Nombre total de renouvellements de permis enregistrés"
+                                >
+                                  {Number(h.permitsRenewalsCount || 0)} renouv.
+                                </Badge>
                               </div>
                               <div className="text-[10.5px] text-muted-foreground truncate font-mono">
                                 {h.latestPermitNumber || '-'}
@@ -762,12 +782,15 @@ export default function SuperAdminHuntersRegistryTab() {
                           <th className="text-left px-2.5 py-2 font-semibold">Type / Zone</th>
                           <th className="text-left px-2.5 py-2 font-semibold">Montant</th>
                           <th className="text-left px-2.5 py-2 font-semibold">Validité</th>
+                          <th className="text-left px-2.5 py-2 font-semibold">Renouvellements</th>
                           <th className="text-left px-2.5 py-2 font-semibold">Délivré par</th>
                           <th className="text-left px-2.5 py-2 font-semibold">Statut</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-border/60">
-                        {(opsData?.permits || []).map((p) => (
+                        {(opsData?.permits || []).map((p) => {
+                          const renewCount = Number(p.renewalCount || 0);
+                          return (
                           <tr key={p.id}>
                             <td className="px-2.5 py-2 font-mono font-semibold">{p.permitNumber}</td>
                             <td className="px-2.5 py-2">
@@ -777,6 +800,18 @@ export default function SuperAdminHuntersRegistryTab() {
                             <td className="px-2.5 py-2 tabular-nums">{formatFcfa(p.price)}</td>
                             <td className="px-2.5 py-2 whitespace-nowrap">
                               {formatDateShort(p.issueDate)} - {formatDateShort(p.expiryDate)}
+                            </td>
+                            <td className="px-2.5 py-2 whitespace-nowrap">
+                              <Badge
+                                variant="secondary"
+                                className={`text-[10px] ${
+                                  renewCount > 0
+                                    ? 'bg-amber-100 text-amber-800 border-amber-200'
+                                    : 'bg-slate-100 text-slate-600 border-slate-200'
+                                }`}
+                              >
+                                {renewCount} {renewCount > 1 ? 'renouvellements' : 'renouvellement'}
+                              </Badge>
                             </td>
                             <td className="px-2.5 py-2">
                               {p.issuerName || p.issuerUsername || '-'}
@@ -788,7 +823,8 @@ export default function SuperAdminHuntersRegistryTab() {
                               </Badge>
                             </td>
                           </tr>
-                        ))}
+                          );
+                        })}
                       </tbody>
                     </table>
                   )

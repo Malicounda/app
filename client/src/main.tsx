@@ -6,6 +6,7 @@ import App from "./App";
 import "./index.css";
 import "./styles/responsive.css";
 import "./styles/appearance.css";
+import "./styles/typography.css";
 import { initPWA } from "./lib/pwaUtils";
 import { initApkCrashReporter } from "./lib/apkCrashReporter";
 import { logEnvironmentInfo } from "./utils/environment";

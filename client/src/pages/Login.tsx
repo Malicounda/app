@@ -335,6 +335,7 @@ export default function Login() {
   if (!isWebClient) {
     return (
       <div
+        data-scodi-login-page="true"
         data-status-bar-color="#064E3B"
         className="min-h-[100dvh] w-full max-w-full overflow-x-hidden flex flex-col bg-cover bg-center bg-no-repeat relative"
         style={{
@@ -358,7 +359,7 @@ export default function Login() {
             paddingRight: 'max(1rem, var(--app-safe-right, env(safe-area-inset-right, 0px)))',
           }}
         >
-          <div className="w-full max-w-md bg-white/65 backdrop-blur-md border-2 border-white/85 rounded-3xl shadow-2xl p-6 sm:p-7 relative">
+          <div data-scodi-login-card="true" className="w-full max-w-md bg-white/65 backdrop-blur-md border-2 border-white/85 rounded-3xl shadow-2xl p-6 sm:p-7 relative">
             {!showForgotPassword && (
               <>
                 <div className="w-20 h-20 mx-auto mb-3 rounded-full flex items-center justify-center overflow-hidden border-2 border-white shadow-md bg-white">
@@ -402,6 +403,7 @@ export default function Login() {
   // Mode Web : thème vert forêt DEFCCS + filet tricolore Sénégal avec étoile verte + carte blanche épurée
   return (
     <div
+      data-scodi-login-page="true"
       data-status-bar-color="#064E3B"
       className="min-h-[100dvh] w-full max-w-full overflow-x-hidden flex flex-col bg-gradient-to-br from-emerald-950 via-[#0b5d3f] to-green-950 relative"
     >
@@ -445,7 +447,7 @@ export default function Login() {
           </div>
 
           {/* Carte blanche épurée */}
-          <div className="w-full bg-white/95 backdrop-blur rounded-2xl shadow-2xl border border-white/80 p-5 sm:p-6 relative">
+          <div data-scodi-login-card="true" className="w-full bg-white/95 backdrop-blur rounded-2xl shadow-2xl border border-white/80 p-5 sm:p-6 relative">
             {!showForgotPassword && (
               <>
                 <LoginDomainsBreadcrumb

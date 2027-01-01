@@ -92,8 +92,15 @@ const pickColorColumn = async (table: string): Promise<string | null> => {
   return null;
 };
 
-// Normalise un nom pour comparaison (supprime accents, casse, espaces multiples)
-const normalize = (s: string) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+// Normalise un nom pour comparaison (supprime préfixe Secteur, accents, casse, tirets et espaces multiples)
+const normalize = (s: string) =>
+  (s || '')
+    .replace(/^secteur\s+/i, '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[-_\s]+/g, ' ')
+    .trim()
+    .toLowerCase();
 
 // Palette par défaut
 const STATUS_COLOR: Record<string, string> = {

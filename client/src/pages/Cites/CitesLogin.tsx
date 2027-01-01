@@ -432,7 +432,10 @@ export default function CitesLogin() {
   const globeIconSize = Math.round(logoSize * 0.57);
 
   return (
-    <div className="min-h-[100dvh] w-full max-w-full overflow-x-hidden bg-gradient-to-br from-teal-950 via-teal-900 to-emerald-950 flex flex-col">
+    <div
+      data-scodi-login-page="true"
+      className="min-h-[100dvh] w-full max-w-full overflow-x-hidden bg-gradient-to-br from-teal-950 via-teal-900 to-emerald-950 flex flex-col"
+    >
       {/* Zone sûre supérieure pour ne jamais masquer le bandeau par la barre d'état téléphone */}
       <div className="shrink-0 bg-teal-950" style={{ paddingTop: 'env(safe-area-inset-top, 0px)' }}>
         <SenegalTricolorBar className="h-2" />
@@ -471,7 +474,10 @@ export default function CitesLogin() {
             <h1 className="text-2xl font-bold tracking-tight">Portail e-CITES Sénégal</h1>
           </div>
 
-          <Card className="border-0 shadow-2xl bg-white/95 backdrop-blur rounded-2xl overflow-hidden">
+          <Card
+            data-scodi-login-card="true"
+            className="border-0 shadow-2xl bg-white/95 backdrop-blur rounded-2xl overflow-hidden"
+          >
             {viewMode === 'auth' && (
               <CardHeader className="pb-3 pt-4 px-5">
                 <LoginDomainsBreadcrumb

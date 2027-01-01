@@ -172,10 +172,10 @@ export default function AlerteLogin() {
   }
 
   return (
-    <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))] bg-cover bg-center bg-no-repeat"
+    <div data-scodi-login-page="true" className="fixed inset-0 z-[100] flex flex-col items-center justify-center overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))] bg-cover bg-center bg-no-repeat"
       style={{ backgroundImage: loginTheme.bgImage ? `url("${loginTheme.bgImage}")` : undefined, backgroundColor: loginTheme.bgColor || "#2d6a4f" }}>
 
-      <div className="w-full max-w-md bg-white/70 backdrop-blur rounded-2xl shadow-xl p-6">
+      <div data-scodi-login-card="true" className="w-full max-w-md bg-white/70 backdrop-blur rounded-2xl shadow-xl p-6">
         <LoginDomainsBreadcrumb
           domainLabel="Alerte"
           linkClassName="text-slate-700 hover:text-amber-800 bg-white/75 hover:bg-white border border-slate-200/80 shadow-xs"

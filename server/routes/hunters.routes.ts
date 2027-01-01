@@ -103,6 +103,35 @@ router.get('/superadmin/overview', isAuthenticated, async (req: Request, res: Re
       return res.status(403).json({ message: 'Accès réservé au SuperAdmin.' });
     }
 
+    const renewalCountSql = `
+      GREATEST(
+        COALESCE(
+          CASE
+            WHEN jsonb_typeof(COALESCE(p.metadata::jsonb, '{}'::jsonb)->'renewals') = 'array'
+              THEN jsonb_array_length(COALESCE(p.metadata::jsonb, '{}'::jsonb)->'renewals')
+            ELSE 0
+          END,
+          0
+        ),
+        COALESCE(
+          CASE
+            WHEN ((COALESCE(p.metadata::jsonb, '{}'::jsonb))->>'renewalCount') ~ '^[0-9]+$'
+              THEN ((COALESCE(p.metadata::jsonb, '{}'::jsonb))->>'renewalCount')::int
+            ELSE 0
+          END,
+          0
+        ),
+        COALESCE(
+          CASE
+            WHEN ((COALESCE(p.metadata::jsonb, '{}'::jsonb))->>'renewCount') ~ '^[0-9]+$'
+              THEN ((COALESCE(p.metadata::jsonb, '{}'::jsonb))->>'renewCount')::int
+            ELSE 0
+          END,
+          0
+        )
+      )
+    `;
+
     const result = await pg.query(`
       WITH creator_hist AS (
         SELECT DISTINCT ON (hi.entity_id)
@@ -118,6 +147,8 @@ router.get('/superadmin/overview', isAuthenticated, async (req: Request, res: Re
           p.hunter_id,
           COUNT(*)::int AS permits_count,
           COUNT(*) FILTER (WHERE LOWER(COALESCE(p.status, '')) = 'active')::int AS active_permits_count,
+          COALESCE(SUM(${renewalCountSql}), 0)::int AS permits_renewals_count,
+          (ARRAY_AGG(${renewalCountSql} ORDER BY (CASE WHEN LOWER(COALESCE(p.status, '')) = 'active' THEN 0 ELSE 1 END), p.expiry_date DESC NULLS LAST, p.id DESC))[1]::int AS latest_permit_renewals_count,
           (ARRAY_AGG(p.permit_number ORDER BY (CASE WHEN LOWER(COALESCE(p.status, '')) = 'active' THEN 0 ELSE 1 END), p.expiry_date DESC NULLS LAST, p.id DESC))[1] AS latest_permit_number,
           (ARRAY_AGG(p.type ORDER BY (CASE WHEN LOWER(COALESCE(p.status, '')) = 'active' THEN 0 ELSE 1 END), p.expiry_date DESC NULLS LAST, p.id DESC))[1] AS latest_permit_type,
           (ARRAY_AGG(p.status ORDER BY (CASE WHEN LOWER(COALESCE(p.status, '')) = 'active' THEN 0 ELSE 1 END), p.expiry_date DESC NULLS LAST, p.id DESC))[1] AS latest_permit_status,
@@ -187,15 +218,17 @@ router.get('/superadmin/overview', isAuthenticated, async (req: Request, res: Re
         h.is_minor AS "isMinor",
         h.created_at AS "createdAt",
         COALESCE(h.created_by_user_id, ch.hist_user_id) AS "createdByUserId",
-        COALESCE(h.created_by_role_snapshot, cu.role) AS "createdByRoleSnapshot",
-        COALESCE(NULLIF(TRIM(h.created_by_region_snapshot), ''), NULLIF(TRIM(cu.region), '')) AS "createdByRegionSnapshot",
-        COALESCE(NULLIF(TRIM(h.created_by_departement_snapshot), ''), NULLIF(TRIM(cu.departement), '')) AS "createdByDepartementSnapshot",
+        COALESCE(h.created_by_role_snapshot, cu.role::text) AS "createdByRoleSnapshot",
+        COALESCE(NULLIF(TRIM(h.created_by_region_snapshot), ''), NULLIF(TRIM(cu.region::text), '')) AS "createdByRegionSnapshot",
+        COALESCE(NULLIF(TRIM(h.created_by_departement_snapshot), ''), NULLIF(TRIM(cu.departement::text), '')) AS "createdByDepartementSnapshot",
         NULLIF(TRIM(CONCAT_WS(' ', cu.first_name, cu.last_name)), '') AS "createdByFullName",
         cu.username AS "createdByUsername",
         la.account_username AS "accountUsername",
         la.account_active AS "accountActive",
         COALESCE(pa.permits_count, 0) AS "permitsCount",
         COALESCE(pa.active_permits_count, 0) AS "activePermitsCount",
+        COALESCE(pa.permits_renewals_count, 0) AS "permitsRenewalsCount",
+        COALESCE(pa.latest_permit_renewals_count, 0) AS "latestPermitRenewalsCount",
         pa.latest_permit_number AS "latestPermitNumber",
         pa.latest_permit_type AS "latestPermitType",
         pa.latest_permit_status AS "latestPermitStatus",
@@ -256,6 +289,8 @@ router.get('/superadmin/overview', isAuthenticated, async (req: Request, res: Re
         registrationDepartement: regDept || null,
         permitsCount: Number(r.permitsCount || 0),
         activePermitsCount: Number(r.activePermitsCount || 0),
+        permitsRenewalsCount: Number(r.permitsRenewalsCount || 0),
+        latestPermitRenewalsCount: Number(r.latestPermitRenewalsCount || 0),
         taxesCount: Number(r.taxesCount || 0),
         taxesTotalAmount: Number(r.taxesTotalAmount || 0),
         prelevementsCount: Number(r.prelevementsCount || 0),
@@ -292,8 +327,34 @@ router.get('/superadmin/:hunterId/operations', isAuthenticated, async (req: Requ
         `SELECT p.id, p.permit_number AS "permitNumber", p.type, p.status, p.price::float8 AS price,
                 p.area, p.receipt_number AS "receiptNumber", p.issue_date AS "issueDate",
                 p.expiry_date AS "expiryDate", p.created_at AS "createdAt",
+                GREATEST(
+                  COALESCE(
+                    CASE
+                      WHEN jsonb_typeof(COALESCE(p.metadata::jsonb, '{}'::jsonb)->'renewals') = 'array'
+                        THEN jsonb_array_length(COALESCE(p.metadata::jsonb, '{}'::jsonb)->'renewals')
+                      ELSE 0
+                    END,
+                    0
+                  ),
+                  COALESCE(
+                    CASE
+                      WHEN ((COALESCE(p.metadata::jsonb, '{}'::jsonb))->>'renewalCount') ~ '^[0-9]+$'
+                        THEN ((COALESCE(p.metadata::jsonb, '{}'::jsonb))->>'renewalCount')::int
+                      ELSE 0
+                    END,
+                    0
+                  ),
+                  COALESCE(
+                    CASE
+                      WHEN ((COALESCE(p.metadata::jsonb, '{}'::jsonb))->>'renewCount') ~ '^[0-9]+$'
+                        THEN ((COALESCE(p.metadata::jsonb, '{}'::jsonb))->>'renewCount')::int
+                      ELSE 0
+                    END,
+                    0
+                  )
+                )::int AS "renewalCount",
                 NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), '') AS "issuerName",
-                u.username AS "issuerUsername", u.role AS "issuerRole", u.region AS "issuerRegion"
+                u.username AS "issuerUsername", u.role::text AS "issuerRole", u.region::text AS "issuerRegion"
          FROM permits p
          LEFT JOIN users u ON u.id = p.created_by
          WHERE p.hunter_id = $1

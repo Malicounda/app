@@ -27,6 +27,12 @@ import {
   type AppBrandingConfig,
   type ThemeDomainEntry,
 } from "@/lib/domainIcons";
+import {
+  applyTypographyToDocument,
+  resolveAppTypography,
+  type AppTypographyConfig,
+} from "@/lib/appTypography";
+import ThemeTypographyTab from "@/components/superadmin/ThemeTypographyTab";
 import { getAppLogo } from "@/utils/environment";
 import { NAV_MENU_CATALOG } from "@shared/navMenuCatalog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -81,6 +87,7 @@ type ThemeConfig = {
   domains: Record<string, DomainTheme>;
   pageIcons?: Record<string, string>;
   branding?: AppBrandingConfig;
+  typography?: AppTypographyConfig;
 };
 
 const DEFAULT_CFG: ThemeConfig = {
@@ -212,7 +219,7 @@ const ACCEPT_LOGO_FORMATS =
   ".svg,.ico,.png,.webp,.jpg,.jpeg,image/svg+xml,image/x-icon,image/vnd.microsoft.icon,image/png,image/webp,image/jpeg";
 const ACCEPT_FAVICON_FORMATS =
   ".svg,.ico,.png,image/svg+xml,image/x-icon,image/vnd.microsoft.icon,image/png";
-const NON_DOMAIN_TABS = new Set(["superadmin", "page-icons", "branding", "app-identity"]);
+const NON_DOMAIN_TABS = new Set(["superadmin", "page-icons", "branding", "app-identity", "typography"]);
 
 function unwrapDomainesPayload(raw: unknown): Domaine[] {
   if (Array.isArray(raw)) return raw as Domaine[];
@@ -232,20 +239,25 @@ function safeParse(raw: string | null): ThemeConfig | null {
 }
 
 function normalizeCfg(cfg: ThemeConfig): ThemeConfig {
+  const cleanedDomains: Record<string, DomainTheme> = {
+    'CHASSE': { from: '#16a34a', to: '#15803d' },
+    'ALERTE': { from: '#f59e0b', to: '#f97316' },
+    'CITES': { from: '#0f766e', to: '#047857' },
+    ...(cfg.domains || {}),
+  };
+  delete cleanedDomains['TYPOGRAPHY'];
+  delete cleanedDomains['typography'];
+
   return {
     ...cfg,
     superAdmin: {
       ...cfg.superAdmin,
       useLegacyDark: false,
     },
-    domains: {
-      'CHASSE': { from: '#16a34a', to: '#15803d' },
-      'ALERTE': { from: '#f59e0b', to: '#f97316' },
-      'CITES': { from: '#0f766e', to: '#047857' },
-      ...(cfg.domains || {}),
-    },
+    domains: cleanedDomains,
     pageIcons: cfg.pageIcons && typeof cfg.pageIcons === 'object' ? { ...cfg.pageIcons } : {},
     branding: resolveAppBranding(cfg.branding),
+    typography: resolveAppTypography(cfg.typography),
   };
 }
 
@@ -356,10 +368,15 @@ export default function ThemePage() {
   }, [draftCfg.superAdmin.bg, draftCfg.superAdmin.text, draftCfg.superAdmin.sidebarBg, draftCfg.superAdmin.headerBg, draftCfg.superAdmin.surface, draftCfg.superAdmin.border, draftCfg.superAdmin.accent, draftCfg.superAdmin.inputBg]);
 
   useEffect(() => {
+    applyTypographyToDocument(draftCfg.typography);
+  }, [draftCfg.typography]);
+
+  useEffect(() => {
     return () => {
       applyPreviewToDom(appliedCfg.superAdmin);
+      applyTypographyToDocument(appliedCfg.typography);
     };
-  }, [appliedCfg.superAdmin.bg, appliedCfg.superAdmin.text, appliedCfg.superAdmin.sidebarBg, appliedCfg.superAdmin.headerBg, appliedCfg.superAdmin.surface, appliedCfg.superAdmin.border, appliedCfg.superAdmin.accent, appliedCfg.superAdmin.inputBg]);
+  }, [appliedCfg.superAdmin.bg, appliedCfg.superAdmin.text, appliedCfg.superAdmin.sidebarBg, appliedCfg.superAdmin.headerBg, appliedCfg.superAdmin.surface, appliedCfg.superAdmin.border, appliedCfg.superAdmin.accent, appliedCfg.superAdmin.inputBg, appliedCfg.typography]);
 
   const saveMutation = useMutation({
     mutationFn: async (cfg: ThemeConfig) => {
@@ -382,7 +399,7 @@ export default function ThemePage() {
         try { window.dispatchEvent(new Event('theme:superadmin:updated')); } catch {}
       }
       qc.invalidateQueries({ queryKey: ["/api/themes/active"] });
-      toast({ title: "Thème sauvegardé", description: "Couleurs, logos et icônes ont été enregistrés et seront appliqués partout." });
+      toast({ title: "Thème sauvegardé", description: "Couleurs, polices, logos et icônes ont été enregistrés et seront appliqués partout." });
     },
     onError: (e: any) => {
       toast({ title: "Erreur", description: e?.message || "Impossible de sauvegarder le thème.", variant: "destructive" });
@@ -398,6 +415,7 @@ export default function ThemePage() {
     setDraftCfg(next);
     setAppliedCfg(next);
     applyAppBrandingToDocument(next.branding);
+    applyTypographyToDocument(next.typography);
     try {
       window.dispatchEvent(new Event('theme:superadmin:updated'));
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
@@ -637,13 +655,8 @@ export default function ThemePage() {
   const onUploadDomainFlag = (file: File | null) => onUploadDomainImage(file, 'headerFlagUrl', 256, 0.88);
 
   return (
-    <div className="space-y-4 w-full min-w-0 max-w-6xl mx-auto py-3 sm:py-4">
-        <div className="space-y-1">
-          <h2 className="text-2xl font-bold">Thème</h2>
-          <div className="text-sm opacity-75">Personnaliser les couleurs et l'apparence</div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-end gap-2">
+    <div className="scodi-table-page w-full min-w-0 max-w-6xl mx-auto">
+        <div className="shrink-0 flex flex-wrap items-center justify-end gap-2">
           <AlertDialog>
             <AlertDialogTrigger asChild>
               <Button variant="outline">
@@ -670,8 +683,8 @@ export default function ThemePage() {
           </Button>
         </div>
 
-        <Tabs value={activeTab} onValueChange={setActiveTab}>
-          <TabsList className="mb-4 flex flex-wrap h-auto justify-start gap-1">
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="scodi-table-tabs">
+          <TabsList className="shrink-0 mb-3 flex flex-wrap h-auto justify-start gap-1">
             <TabsTrigger value="superadmin">SuperAdmin</TabsTrigger>
             {domainesList.map((d) => (
               <TabsTrigger key={`${d.id}-${d.nomDomaine}`} value={d.nomDomaine}>{d.nomDomaine}</TabsTrigger>
@@ -679,9 +692,23 @@ export default function ThemePage() {
             <TabsTrigger value="page-icons">Icônes des pages</TabsTrigger>
             <TabsTrigger value="branding">En-têtes et Logos</TabsTrigger>
             <TabsTrigger value="app-identity">Identité et Configuration</TabsTrigger>
+            <TabsTrigger value="typography">Typographie et Polices</TabsTrigger>
           </TabsList>
 
-          <TabsContent value="superadmin" className="mt-0">
+          <TabsContent value="typography" className="scodi-table-tab-scroll mt-0 space-y-4 pr-1 pb-2 overscroll-contain">
+            <ThemeTypographyTab
+              typography={draftCfg.typography}
+              domainNames={domainesList.map((d) => d.nomDomaine)}
+              onChange={(nextTypo) =>
+                setDraftCfg((prev) => ({
+                  ...prev,
+                  typography: nextTypo,
+                }))
+              }
+            />
+          </TabsContent>
+
+          <TabsContent value="superadmin" className="scodi-table-tab-scroll mt-0 pr-1 pb-2 overscroll-contain">
             <Card className="min-w-0 overflow-hidden">
               <CardHeader className="p-4 sm:p-6">
                 <CardTitle>SuperAdmin</CardTitle>
@@ -785,7 +812,7 @@ export default function ThemePage() {
             </Card>
           </TabsContent>
 
-          <TabsContent value="page-icons" className="mt-0">
+          <TabsContent value="page-icons" className="scodi-table-tab-scroll mt-0 pr-1 pb-2 overscroll-contain">
             <Card className="min-w-0 overflow-hidden">
               <CardHeader className="p-4 sm:p-6 flex flex-row flex-wrap items-start justify-between gap-2">
                 <div>
@@ -858,7 +885,7 @@ export default function ThemePage() {
             </Card>
           </TabsContent>
 
-          <TabsContent value="branding" className="mt-0 space-y-4">
+          <TabsContent value="branding" className="scodi-table-tab-scroll mt-0 space-y-4 pr-1 pb-2 overscroll-contain">
             <Card className="min-w-0 overflow-hidden">
               <CardHeader className="p-4 sm:p-6 flex flex-row flex-wrap items-start justify-between gap-2">
                 <div>
@@ -1092,7 +1119,7 @@ export default function ThemePage() {
             </Card>
           </TabsContent>
 
-          <TabsContent value="app-identity" className="mt-0 space-y-4">
+          <TabsContent value="app-identity" className="scodi-table-tab-scroll mt-0 space-y-4 pr-1 pb-2 overscroll-contain">
             <Card className="min-w-0 overflow-hidden">
               <CardHeader className="p-4 sm:p-6 flex flex-row flex-wrap items-start justify-between gap-2">
                 <div>
@@ -1342,7 +1369,7 @@ export default function ThemePage() {
           </TabsContent>
 
           {isDomainTab && (
-            <TabsContent value={activeTab} className="mt-0">
+            <TabsContent value={activeTab} className="scodi-table-tab-scroll mt-0 pr-1 pb-2 overscroll-contain">
               <Card className="min-w-0 overflow-hidden">
                 <CardHeader className="p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>

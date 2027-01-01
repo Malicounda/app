@@ -5,7 +5,7 @@ export const APPEARANCE_SCALE_STEPS = [85, 90, 95, 100, 105, 110, 115] as const;
 export type AppearanceScale = (typeof APPEARANCE_SCALE_STEPS)[number];
 export type AppearanceHeaderMode = 'standard' | 'compact' | 'minimal';
 export type AppearanceDensity = 'compact' | 'normal' | 'comfortable';
-export type AppearanceColorScheme = 'institutional' | 'light' | 'dark' | 'high-contrast';
+export type AppearanceColorScheme = 'institutional' | 'light' | 'high-contrast';
 
 export interface UserAppearancePrefs {
   scale: AppearanceScale;
@@ -46,7 +46,7 @@ export function getAdaptiveDefaultAppearancePrefs(): UserAppearancePrefs {
 
 const VALID_HEADER_MODES = new Set<AppearanceHeaderMode>(['standard', 'compact', 'minimal']);
 const VALID_DENSITIES = new Set<AppearanceDensity>(['compact', 'normal', 'comfortable']);
-const VALID_COLOR_SCHEMES = new Set<AppearanceColorScheme>(['institutional', 'light', 'dark', 'high-contrast']);
+const VALID_COLOR_SCHEMES = new Set<AppearanceColorScheme>(['institutional', 'light', 'high-contrast']);
 
 export const DEVICE_APPEARANCE_STORAGE_KEY = 'scodi:appearance:v2:device';
 

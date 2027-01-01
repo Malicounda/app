@@ -222,77 +222,77 @@ export function AutoValidationRulesTab() {
   };
 
   return (
-    <div className="space-y-4">
-      {/* Politique globale par boutons radio */}
-      <Card>
-        <CardHeader className="pb-3">
-          <CardTitle className="text-lg flex items-center gap-2">
-            <ShieldCheck className="h-5 w-5 text-emerald-600" />
-            Politique de validation des dossiers saisis par les agents
-          </CardTitle>
-          <CardDescription>
-            Compétence exclusive du SuperAdmin. L&apos;<strong>Admin Chasse</strong> est également soumis à ces règles (non exempté).
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-2.5">
-          {[
-            {
-              value: 'manual' as AutoValidationMode,
-              title: 'Validation manuelle obligatoire partout (recommandé par défaut)',
-              desc: 'Tout dossier saisi par un agent ou un Admin Chasse reste « En attente » jusqu’à validation manuelle.',
-            },
-            {
-              value: 'rules' as AutoValidationMode,
-              title: 'Délégation ciblée (par Région / Département / Commune et/ou par Agent spécifique)',
-              desc: 'Seuls les territoires et/ou agents (y compris Admin Chasse) explicitement autorisés ci-dessous valident automatiquement leurs saisies.',
-            },
-            {
-              value: 'all' as AutoValidationMode,
-              title: 'Auto-validation activée partout',
-              desc: 'Tous les dossiers saisis par un agent ou un Admin Chasse sont validés automatiquement dès leur création.',
-            },
-          ].map((opt) => {
-            const active = currentMode === opt.value;
-            return (
-              <label
-                key={opt.value}
-                className={`flex items-start gap-3 rounded-lg border p-3.5 cursor-pointer transition-colors ${
-                  active ? 'border-emerald-500 bg-emerald-50/60' : 'hover:bg-muted/40'
-                }`}
-              >
-                <input
-                  type="radio"
-                  name="autovalidation-mode"
-                  checked={active}
-                  disabled={savingMode || isLoading}
-                  onChange={() => handleModeChange(opt.value)}
-                  className="mt-1 h-4 w-4 accent-emerald-600 cursor-pointer"
-                />
-                <div className="text-sm">
-                  <div className="font-semibold text-foreground">{opt.title}</div>
-                  <div className="text-xs text-muted-foreground mt-0.5">{opt.desc}</div>
-                </div>
-              </label>
-            );
-          })}
-        </CardContent>
-      </Card>
-
-      {/* Grille 2 colonnes : Territoires & Agents spécifiques */}
-      <div className={`grid grid-cols-1 lg:grid-cols-2 gap-4 ${currentMode !== 'rules' ? 'opacity-65' : ''}`}>
-        {/* Règles par Territoire */}
-        <Card>
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch lg:flex-1 lg:min-h-0 lg:h-full">
+      {/* Colonne gauche : Politique globale + Délégation par Territoire empilées */}
+      <div className="lg:col-span-6 flex flex-col gap-4 min-w-0 lg:min-h-0 lg:overflow-y-auto">
+        {/* Politique globale par boutons radio */}
+        <Card className="shrink-0">
           <CardHeader className="pb-3">
+            <CardTitle className="text-base sm:text-lg flex items-center gap-2">
+              <ShieldCheck className="h-5 w-5 text-emerald-600 shrink-0" />
+              <span>Politique de validation des dossiers saisis par les agents</span>
+            </CardTitle>
+            <CardDescription>
+              Compétence exclusive du SuperAdmin. L&apos;<strong>Admin Chasse</strong> est également soumis à ces règles (non exempté).
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {[
+              {
+                value: 'manual' as AutoValidationMode,
+                title: 'Validation manuelle obligatoire partout (recommandé par défaut)',
+                desc: 'Tout dossier saisi par un agent ou un Admin Chasse reste « En attente » jusqu’à validation manuelle.',
+              },
+              {
+                value: 'rules' as AutoValidationMode,
+                title: 'Délégation ciblée (par Région / Département / Commune et/ou par Agent spécifique)',
+                desc: 'Seuls les territoires et/ou agents (y compris Admin Chasse) explicitement autorisés valident automatiquement leurs saisies.',
+              },
+              {
+                value: 'all' as AutoValidationMode,
+                title: 'Auto-validation activée partout',
+                desc: 'Tous les dossiers saisis par un agent ou un Admin Chasse sont validés automatiquement dès leur création.',
+              },
+            ].map((opt) => {
+              const active = currentMode === opt.value;
+              return (
+                <label
+                  key={opt.value}
+                  className={`flex items-start gap-2.5 rounded-lg border p-3 cursor-pointer transition-colors ${
+                    active ? 'border-emerald-500 bg-emerald-50/60' : 'hover:bg-muted/40'
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="autovalidation-mode"
+                    checked={active}
+                    disabled={savingMode || isLoading}
+                    onChange={() => handleModeChange(opt.value)}
+                    className="mt-1 h-4 w-4 accent-emerald-600 cursor-pointer shrink-0"
+                  />
+                  <div className="text-sm min-w-0">
+                    <div className="font-semibold text-foreground leading-snug">{opt.title}</div>
+                    <div className="text-xs text-muted-foreground mt-0.5 leading-snug">{opt.desc}</div>
+                  </div>
+                </label>
+              );
+            })}
+          </CardContent>
+        </Card>
+
+        {/* Règles par Territoire (empilée sous la politique) */}
+        <Card className={`flex flex-col min-w-0 lg:flex-1 lg:min-h-0 ${currentMode !== 'rules' ? 'opacity-65' : ''}`}>
+          <CardHeader className="pb-3 shrink-0">
             <CardTitle className="text-base flex items-center gap-2">
-              <MapPin className="h-4 w-4 text-primary" />
-              Délégation par Territoire (Région / Département / Commune)
+              <MapPin className="h-4 w-4 text-primary shrink-0" />
+              <span>Délégation par Territoire (Région / Département / Commune)</span>
             </CardTitle>
             <CardDescription>
               Autoriser l&apos;auto-validation des dossiers saisis dans une zone précise.
             </CardDescription>
           </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <CardContent className="flex flex-col gap-3 lg:flex-1 lg:min-h-0">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 shrink-0">
               <Select
                 value={region}
                 onValueChange={(val) => {
@@ -337,23 +337,25 @@ export function AutoValidationRulesTab() {
               />
             </div>
 
-            <Button
-              type="button"
-              size="sm"
-              onClick={handleAddTerritory}
-              disabled={addingTerritory || !region}
-              className="gap-1.5"
-            >
-              <Plus className="h-4 w-4" />
-              {addingTerritory ? 'Ajout...' : 'Autoriser ce territoire'}
-            </Button>
+            <div className="shrink-0">
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleAddTerritory}
+                disabled={addingTerritory || !region}
+                className="gap-1.5 whitespace-nowrap"
+              >
+                <Plus className="h-4 w-4" />
+                {addingTerritory ? 'Ajout...' : 'Autoriser ce territoire'}
+              </Button>
+            </div>
 
             {territoryRules.length === 0 ? (
-              <div className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
+              <div className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground lg:flex-1 flex items-center justify-center">
                 Aucun territoire autorisé pour le moment.
               </div>
             ) : (
-              <div className="border rounded-lg divide-y">
+              <div className="border rounded-lg divide-y max-h-[260px] lg:max-h-none lg:flex-1 lg:min-h-0 overflow-y-auto overscroll-contain">
                 {territoryRules.map((rule) => (
                   <div key={rule.id} className="flex items-center justify-between gap-2 p-2.5 text-sm">
                     <div className="min-w-0">
@@ -375,7 +377,7 @@ export function AutoValidationRulesTab() {
                         variant={rule.enabled ? 'secondary' : 'outline'}
                         disabled={busyRuleId === rule.id}
                         onClick={() => handleToggleRule(rule)}
-                        className={`h-7 px-2 text-xs ${rule.enabled ? 'bg-emerald-100 text-emerald-800' : ''}`}
+                        className={`h-7 px-2 text-xs whitespace-nowrap ${rule.enabled ? 'bg-emerald-100 text-emerald-800' : ''}`}
                       >
                         {rule.enabled ? 'Actif' : 'Inactif'}
                       </Button>
@@ -397,72 +399,73 @@ export function AutoValidationRulesTab() {
             )}
           </CardContent>
         </Card>
-
-        {/* Règles spécifiques par Agent (incluant Admin Chasse) */}
-        <Card>
-          <CardHeader className="pb-3">
-            <CardTitle className="text-base flex items-center gap-2">
-              <UserCheck className="h-4 w-4 text-primary" />
-              Délégation spécifique par Agent (Admin Chasse inclus)
-            </CardTitle>
-            <CardDescription>
-              Autoriser individuellement un agent ou un Admin Chasse à auto-valider ses saisies.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <Input
-              placeholder="Rechercher un agent ou Admin Chasse (nom, identifiant, région)..."
-              value={agentSearch}
-              onChange={(e) => setAgentSearch(e.target.value)}
-            />
-
-            <div className="border rounded-lg divide-y max-h-[340px] overflow-y-auto">
-              {filteredAgents.length === 0 ? (
-                <div className="p-4 text-center text-xs text-muted-foreground">
-                  Aucun agent trouvé.
-                </div>
-              ) : (
-                filteredAgents.map((agent) => {
-                  const fullName = `${agent.firstName} ${agent.lastName}`.trim() || agent.username;
-                  const roleLabel = ROLE_LABELS[String(agent.role || '').toLowerCase()] || agent.role;
-                  const loc = [agent.region, agent.departement || agent.zone].filter(Boolean).join(' · ');
-                  return (
-                    <div key={agent.id} className="flex items-center justify-between gap-2 p-2.5 text-sm">
-                      <div className="min-w-0">
-                        <div className="font-medium flex items-center gap-1.5 flex-wrap">
-                          <span className="truncate">{fullName}</span>
-                          <Badge
-                            variant={String(agent.role).toLowerCase() === 'admin' ? 'default' : 'outline'}
-                            className="text-[10px] px-1.5 py-0"
-                          >
-                            {roleLabel}
-                          </Badge>
-                        </div>
-                        <div className="text-xs text-muted-foreground truncate">
-                          @{agent.username}
-                          {loc ? ` · ${loc}` : ''}
-                        </div>
-                      </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={agent.autoValidateEnabled ? 'default' : 'outline'}
-                        disabled={busyAgentId === agent.id}
-                        onClick={() => handleToggleAgent(agent)}
-                        className={`h-7 px-2.5 text-xs shrink-0 ${
-                          agent.autoValidateEnabled ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : ''
-                        }`}
-                      >
-                        {agent.autoValidateEnabled ? 'Autorisé' : 'Non autorisé'}
-                      </Button>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </CardContent>
-        </Card>
       </div>
+
+      {/* Colonne droite : Délégation spécifique par Agent (pleine hauteur jusqu'en bas) */}
+      <Card className={`lg:col-span-6 flex flex-col min-w-0 lg:min-h-0 ${currentMode !== 'rules' ? 'opacity-65' : ''}`}>
+        <CardHeader className="pb-3 shrink-0">
+          <CardTitle className="text-base flex items-center gap-2">
+            <UserCheck className="h-4 w-4 text-primary shrink-0" />
+            <span>Délégation spécifique par Agent (Admin Chasse inclus)</span>
+          </CardTitle>
+          <CardDescription>
+            Autoriser individuellement un agent ou un Admin Chasse à auto-valider ses saisies.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-3 lg:flex-1 lg:min-h-0">
+          <Input
+            placeholder="Rechercher un agent ou Admin Chasse (nom, identifiant, région)..."
+            value={agentSearch}
+            onChange={(e) => setAgentSearch(e.target.value)}
+            className="shrink-0"
+          />
+
+          <div className="border rounded-lg divide-y max-h-[360px] lg:max-h-none lg:flex-1 lg:min-h-0 overflow-y-auto overscroll-contain">
+            {filteredAgents.length === 0 ? (
+              <div className="p-4 text-center text-xs text-muted-foreground">
+                Aucun agent trouvé.
+              </div>
+            ) : (
+              filteredAgents.map((agent) => {
+                const fullName = `${agent.firstName} ${agent.lastName}`.trim() || agent.username;
+                const roleLabel = ROLE_LABELS[String(agent.role || '').toLowerCase()] || agent.role;
+                const loc = [agent.region, agent.departement || agent.zone].filter(Boolean).join(' · ');
+                return (
+                  <div key={agent.id} className="flex items-center justify-between gap-2 p-2.5 text-sm">
+                    <div className="min-w-0">
+                      <div className="font-medium flex items-center gap-1.5 flex-wrap">
+                        <span className="truncate">{fullName}</span>
+                        <Badge
+                          variant={String(agent.role).toLowerCase() === 'admin' ? 'default' : 'outline'}
+                          className="text-[10px] px-1.5 py-0"
+                        >
+                          {roleLabel}
+                        </Badge>
+                      </div>
+                      <div className="text-xs text-muted-foreground truncate">
+                        @{agent.username}
+                        {loc ? ` · ${loc}` : ''}
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={agent.autoValidateEnabled ? 'default' : 'outline'}
+                      disabled={busyAgentId === agent.id}
+                      onClick={() => handleToggleAgent(agent)}
+                      className={`h-7 px-2.5 text-xs shrink-0 whitespace-nowrap ${
+                        agent.autoValidateEnabled ? 'bg-emerald-600 hover:bg-emerald-700 text-white' : ''
+                      }`}
+                    >
+                      {agent.autoValidateEnabled ? 'Autorisé' : 'Non autorisé'}
+                    </Button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </CardContent>
+      </Card>
     </div>
   );
 }

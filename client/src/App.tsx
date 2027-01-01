@@ -36,6 +36,7 @@ import { PwaUpdatePrompt } from "@/components/ui/PwaUpdatePrompt";
 import { OtaUpdatePrompt } from "@/components/ui/OtaUpdatePrompt";
 import { initOtaUpdater } from "@/lib/otaUpdater";
 import { applyAppBrandingToDocument } from "@/lib/domainIcons";
+import { applyTypographyToDocument } from "@/lib/appTypography";
 import { syncMobileStatusBar } from "@/lib/mobileStatusBar";
 import {
   consumePendingDeepLink,
@@ -1466,6 +1467,7 @@ function GlobalThemeLoader() {
   // Appliquer le thème directement lors du rendu pour éviter les flashs/FOUC au démarrage du système
   applyTheme(cfg, user, location);
   applyAppBrandingToDocument(cfg?.branding);
+  applyTypographyToDocument(cfg?.typography, location);
 
   // Mettre à jour depuis la base de données de manière asynchrone
   useEffect(() => {

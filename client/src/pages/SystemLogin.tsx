@@ -137,7 +137,7 @@ export default function SystemLogin({ stealthMode = false, onExitStealth }: Syst
   }
 
   return (
-    <div className="min-h-[100svh] w-full bg-slate-50/70 flex flex-col justify-between p-4 sm:p-6 overflow-auto">
+    <div data-scodi-login-page="true" className="min-h-[100svh] w-full bg-slate-50/70 flex flex-col justify-between p-4 sm:p-6 overflow-auto">
       <div className="h-6 shrink-0 flex justify-end" aria-hidden={!stealthMode}>
         {stealthMode && onExitStealth && (
           <button
@@ -152,7 +152,7 @@ export default function SystemLogin({ stealthMode = false, onExitStealth }: Syst
       </div>
 
       <main className="flex-1 flex items-center justify-center py-4">
-        <div className="w-full max-w-sm bg-white border border-slate-200/80 rounded-2xl shadow-sm p-7 sm:p-8">
+        <div data-scodi-login-card="true" className="w-full max-w-sm bg-white border border-slate-200/80 rounded-2xl shadow-sm p-7 sm:p-8">
           <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-slate-100 text-slate-600">
             <User className="h-7 w-7 stroke-[1.75]" />
           </div>

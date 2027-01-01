@@ -107,41 +107,23 @@ export const AddAgentSubAccountForm: React.FC<AddSubAccountFormProps> = ({ open,
 
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const { regions: regionEnum, departmentsByRegion } = useAdminDivisions();
+  const { regions: regionEnum, departmentsByRegion, getDepartmentsForRegion } = useAdminDivisions();
   const [isSaving, setIsSaving] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
-  // Helpers pour normaliser la clé région
-  const removeDiacritics = (s: string) => s.normalize('NFD').replace(/\p{Diacritic}+/gu, '');
-  const slugify = (s: string) => removeDiacritics(s).trim().toLowerCase().replace(/\s+/g, '-');
-
-  // Générer la liste des secteurs selon le mode
+  // Générer la liste des secteurs selon le mode (100 % dynamique depuis les tables DB)
   let sectors: { value: string; label: string }[] = [];
   if (mode === "admin") {
-    // Tous les départements du Sénégal
-    sectors = Object.entries(departmentsByRegion).flatMap(([region, deps]) =>
-      deps.map((dep: any) => ({ value: dep.value, label: `${dep.label} (${region.charAt(0).toUpperCase() + region.slice(1)})` }))
-    );
+    sectors = Object.entries(departmentsByRegion).flatMap(([region, deps]) => {
+      const regLabel = regionEnum.find((r) => r.value === region)?.label || region.toUpperCase();
+      return deps.map((dep: any) => ({
+        value: dep.value,
+        label: `${dep.label} (${regLabel})`,
+      }));
+    });
   } else if (mode === "agent" && user?.region) {
-    // Départements de la région de l'agent connecté
-    console.log("AddAgentSubAccountForm - [AGENT MODE] user.region:", user.region);
-    // 1) Essayer une clé slugifiée sans accents
-    let regionKey = slugify(user.region);
-    // 2) Si non trouvé, tenter via regionEnum (match par label sans accents/espaces)
-    if (!departmentsByRegion[regionKey as keyof typeof departmentsByRegion]) {
-      const userRegionNorm = removeDiacritics(user.region).trim().toUpperCase();
-      const match = regionEnum.find(r => removeDiacritics(r.label).toUpperCase() === userRegionNorm);
-      if (match) {
-        regionKey = match.value; // valeur slug fiable correspondant aux clés du mapping
-      }
-    }
-    console.log("AddAgentSubAccountForm - [AGENT MODE] Calculated regionKey:", regionKey);
-    const deps = departmentsByRegion[regionKey as keyof typeof departmentsByRegion] || [];
-    console.log("AddAgentSubAccountForm - [AGENT MODE] Departments for regionKey:", deps);
-    if (deps.length === 0) {
-      console.warn("AddAgentSubAccountForm - [AGENT MODE] No departments found for regionKey:", regionKey, "Available keys in departmentsByRegion:", Object.keys(departmentsByRegion));
-    }
-    sectors = deps.map(dep => ({ value: dep.value, label: dep.label }));
+    const deps = getDepartmentsForRegion(user.region);
+    sectors = deps.map((dep) => ({ value: dep.value, label: dep.sectorLabel || `Secteur ${dep.label}` }));
   }
 
   // Définir les valeurs par défaut du formulaire

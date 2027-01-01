@@ -1,0 +1,108 @@
+/* ============================================================================
+   Typographie globale et personnalisation des pages de connexion (SuperAdmin)
+   - Actif uniquement lorsque l'administrateur personnalise un réglage.
+   - Chaque couleur est gardée par un attribut dédié afin de ne jamais effacer
+     les couleurs d'origine des thèmes ou des pages Login lorsqu'elle est laissée
+     sur « Défaut ».
+   - Préserve 100 % les cartes Leaflet, le zoom Apparence (rem sur <html>),
+     le mode sombre personnel et le calage strict au viewport.
+   ============================================================================ */
+
+html[data-scodi-custom-typography="1"] body {
+  font-family: var(--scodi-font-family, inherit);
+  line-height: var(--scodi-line-height, 1.5);
+}
+
+html[data-scodi-custom-typography="1"] .main-content,
+html[data-scodi-custom-typography="1"] .page-frame-inner {
+  font-family: var(--scodi-font-family, inherit);
+  font-size: var(--scodi-content-px, 14px);
+  line-height: var(--scodi-line-height, 1.5);
+}
+
+html[data-scodi-custom-typography="1"] .page-frame-inner h1,
+html[data-scodi-custom-typography="1"] .page-frame-inner h2,
+html[data-scodi-custom-typography="1"] .page-frame-inner .page-title {
+  font-family: var(--scodi-heading-font-family, var(--scodi-font-family, inherit)) !important;
+  font-size: clamp(1rem, 2.4vw, var(--scodi-heading-px, 22px)) !important;
+}
+
+/* Couleurs typographiques (uniquement si choisies explicitement, hors mode sombre forcé) */
+html[data-scodi-custom-typography="1"][data-scodi-has-text-color="1"]:not([data-ui-mode="dark"]) .page-frame-inner {
+  color: var(--scodi-text-color);
+}
+
+html[data-scodi-custom-typography="1"][data-scodi-has-heading-color="1"]:not([data-ui-mode="dark"]) .page-frame-inner h1,
+html[data-scodi-custom-typography="1"][data-scodi-has-heading-color="1"]:not([data-ui-mode="dark"]) .page-frame-inner h2,
+html[data-scodi-custom-typography="1"][data-scodi-has-heading-color="1"]:not([data-ui-mode="dark"]) .page-frame-inner .page-title {
+  color: var(--scodi-heading-color) !important;
+}
+
+html[data-scodi-custom-typography="1"][data-scodi-has-muted-color="1"]:not([data-ui-mode="dark"]) .page-frame-inner .text-muted-foreground {
+  color: var(--scodi-muted-color) !important;
+}
+
+/* Tableaux */
+html[data-scodi-custom-typography="1"] .page-frame-inner table th,
+html[data-scodi-custom-typography="1"] .page-frame-inner table td {
+  font-size: var(--scodi-table-px, 13px);
+}
+
+/* Menu latéral */
+html[data-scodi-custom-typography="1"] .sidebar,
+html[data-scodi-custom-typography="1"] .sidebar-desktop {
+  font-family: var(--scodi-font-family, inherit);
+  font-size: var(--scodi-sidebar-px, 14px);
+}
+
+html[data-scodi-custom-typography="1"] .sidebar a,
+html[data-scodi-custom-typography="1"] .sidebar button {
+  font-size: var(--scodi-sidebar-px, 14px);
+}
+
+/* ============================================================================
+   Personnalisation spécifique des pages de connexion ([data-scodi-login-page])
+   ============================================================================ */
+
+html[data-scodi-custom-login="1"] [data-scodi-login-page="true"] {
+  font-family: var(--scodi-login-font-family, var(--scodi-font-family, inherit));
+}
+
+html[data-scodi-custom-login="1"][data-scodi-login-has-page-bg="1"] [data-scodi-login-page="true"] {
+  background-image: none !important;
+  background-color: var(--scodi-login-page-bg) !important;
+}
+
+html[data-scodi-custom-login="1"] [data-scodi-login-page="true"] h1 {
+  font-family: var(--scodi-login-font-family, var(--scodi-heading-font-family, inherit));
+  font-size: clamp(1.1rem, 4vw, var(--scodi-login-title-px, 24px)) !important;
+}
+
+html[data-scodi-custom-login="1"][data-scodi-login-has-title-color="1"] [data-scodi-login-page="true"] h1 {
+  color: var(--scodi-login-title-color) !important;
+}
+
+html[data-scodi-custom-login="1"] [data-scodi-login-card="true"] {
+  font-family: var(--scodi-login-font-family, var(--scodi-font-family, inherit));
+  font-size: var(--scodi-login-text-px, 14px);
+}
+
+html[data-scodi-custom-login="1"][data-scodi-login-has-card-bg="1"] [data-scodi-login-card="true"] {
+  background-color: var(--scodi-login-card-bg) !important;
+}
+
+html[data-scodi-custom-login="1"] [data-scodi-login-card="true"] p,
+html[data-scodi-custom-login="1"] [data-scodi-login-card="true"] label,
+html[data-scodi-custom-login="1"] [data-scodi-login-card="true"] input {
+  font-size: var(--scodi-login-text-px, 14px);
+}
+
+html[data-scodi-custom-login="1"][data-scodi-login-has-text-color="1"] [data-scodi-login-card="true"] p,
+html[data-scodi-custom-login="1"][data-scodi-login-has-text-color="1"] [data-scodi-login-card="true"] label {
+  color: var(--scodi-login-text-color) !important;
+}
+
+html[data-scodi-custom-login="1"][data-scodi-login-has-accent="1"] [data-scodi-login-card="true"] button[type="submit"] {
+  background-color: var(--scodi-login-accent-color) !important;
+  border-color: var(--scodi-login-accent-color) !important;
+}

@@ -8,7 +8,9 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useAuth } from "@/contexts/AuthContext";
+import { useAdminDivisions } from "@/hooks/useAdminDivisions";
 import { useToast } from "@/hooks/use-toast";
+import { normalizeAdminDivisionKey } from "@shared/adminDivisions";
 import { apiRequest } from "@/lib/queryClient";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Eye, EyeOff, Plus } from "lucide-react";
@@ -62,12 +64,7 @@ export default function SectorSubAgentsPage() {
   const [locationMode, setLocationMode] = useState<"arrondissement" | "commune">("arrondissement");
 
   const normalize = (s?: string) =>
-    (s || '')
-      .normalize('NFD')
-      .replace(/\p{Diacritic}+/gu, '')
-      .replace(/\s+/g, ' ')
-      .trim()
-      .toLowerCase();
+    normalizeAdminDivisionKey(String(s || '').replace(/^secteur\s+/i, ''));
 
   const normalizeNom = (raw: string) => String(raw || '').trim().toUpperCase();
 
@@ -93,55 +90,72 @@ export default function SectorSubAgentsPage() {
   };
 
   const regionName = String((user as any)?.region || '').trim();
-  const departementName = String(((user as any)?.departement || (user as any)?.zone || '')).trim();
+  const departementName = String(((user as any)?.departement || (user as any)?.zone || '')).replace(/^secteur\s+/i, '').trim();
+  const { departements: allAdminDepartements } = useAdminDivisions();
 
   const { data: departements } = useQuery<any[]>({
     queryKey: ["/api/statuses/departements", regionName],
     queryFn: async () => {
-      const resp = await apiRequest({
-        url: `/api/statuses/departements?regionName=${encodeURIComponent(regionName)}`,
-        method: "GET",
-      });
+      const url = regionName
+        ? `/api/statuses/departements?regionName=${encodeURIComponent(regionName)}`
+        : `/api/statuses/departements`;
+      const resp = await apiRequest({ url, method: "GET" });
       const raw = (resp as any)?.data ?? resp;
       return Array.isArray(raw) ? raw : [];
     },
-    enabled: !!user && !!regionName,
+    enabled: !!user && !!departementName,
     placeholderData: keepPreviousData,
     staleTime: 60_000,
   });
 
   const departementId = useMemo(() => {
+    const target = normalize(departementName);
+    if (!target) return undefined;
+    // 1) Recherche dans la liste filtrée par région
     const list = Array.isArray(departements) ? departements : [];
-    const match = list.find((d: any) => normalize(String(d?.name ?? d?.nom ?? '')) === normalize(departementName));
-    return match?.id ? Number(match.id) : undefined;
-  }, [departements, departementName]);
+    const match = list.find((d: any) => normalize(String(d?.name ?? d?.nom ?? '')) === target);
+    if (match?.id) return Number(match.id);
+    // 2) Repli direct sur le référentiel global DB (fonctionne même si user.region est absent ou différent)
+    const globalMatch = allAdminDepartements.find(
+      (d) => normalize(d.nom) === target || normalize(d.value) === target || normalize(d.label) === target
+    );
+    return globalMatch?.id ? Number(globalMatch.id) : undefined;
+  }, [departements, allAdminDepartements, departementName]);
+
+  const hasDepartementScope = Boolean(departementId || departementName);
 
   const { data: communesList } = useQuery<any[]>({
-    queryKey: ["/api/statuses/communes", departementId],
+    queryKey: ["/api/statuses/communes", departementId ?? departementName],
     queryFn: async () => {
+      const qs = departementId
+        ? `departementId=${departementId}`
+        : `departementName=${encodeURIComponent(departementName)}`;
       const resp = await apiRequest({
-        url: `/api/statuses/communes?departementId=${departementId}`,
+        url: `/api/statuses/communes?${qs}`,
         method: "GET",
       });
       const raw = (resp as any)?.data ?? resp;
       return Array.isArray(raw) ? raw : [];
     },
-    enabled: !!user && !!departementId,
+    enabled: !!user && hasDepartementScope,
     placeholderData: keepPreviousData,
     staleTime: 60_000,
   });
 
   const { data: arrondissementsList } = useQuery<any[]>({
-    queryKey: ["/api/statuses/arrondissements", departementId],
+    queryKey: ["/api/statuses/arrondissements", departementId ?? departementName],
     queryFn: async () => {
+      const qs = departementId
+        ? `departementId=${departementId}`
+        : `departementName=${encodeURIComponent(departementName)}`;
       const resp = await apiRequest({
-        url: `/api/statuses/arrondissements?departementId=${departementId}`,
+        url: `/api/statuses/arrondissements?${qs}`,
         method: "GET",
       });
       const raw = (resp as any)?.data ?? resp;
       return Array.isArray(raw) ? raw : [];
     },
-    enabled: !!user && !!departementId,
+    enabled: !!user && hasDepartementScope,
     placeholderData: keepPreviousData,
     staleTime: 60_000,
   });
@@ -591,10 +605,10 @@ export default function SectorSubAgentsPage() {
                   <Select
                     value={arrondissement}
                     onValueChange={(v) => setArrondissement(v)}
-                    disabled={!departementId}
+                    disabled={!hasDepartementScope}
                   >
                     <SelectTrigger>
-                      <SelectValue placeholder={!departementId ? 'Département non trouvé' : 'Sélectionner un arrondissement'} />
+                      <SelectValue placeholder={!hasDepartementScope ? 'Département non trouvé' : 'Sélectionner un arrondissement'} />
                     </SelectTrigger>
                     <SelectContent>
                       {(Array.isArray(arrondissementsList) ? arrondissementsList : []).map((a: any) => {
@@ -619,10 +633,10 @@ export default function SectorSubAgentsPage() {
                   <Select
                     value={commune}
                     onValueChange={(v) => setCommune(v)}
-                    disabled={!departementId}
+                    disabled={!hasDepartementScope}
                   >
                     <SelectTrigger>
-                      <SelectValue placeholder={!departementId ? 'Département non trouvé' : 'Sélectionner une commune'} />
+                      <SelectValue placeholder={!hasDepartementScope ? 'Département non trouvé' : 'Sélectionner une commune'} />
                     </SelectTrigger>
                     <SelectContent>
                       {(Array.isArray(communesList) ? communesList : []).map((c: any) => {

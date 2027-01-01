@@ -538,7 +538,8 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                 normalizedPath === '/superadmin/roles-metier' ||
                 normalizedPath === '/superadmin/apk-history' ||
                 normalizedPath === '/superadmin/devices' ||
-                normalizedPath === '/superadmin/ia-especes'
+                normalizedPath === '/superadmin/ia-especes' ||
+                normalizedPath === '/superadmin/theme'
               );
             return (
           <main

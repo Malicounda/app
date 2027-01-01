@@ -103,28 +103,17 @@ export default function AddReforestationSectorAgentForm({ open, onClose, trigger
   const { user } = useAuth();
   const { toast } = useToast();
   const queryClient = useQueryClient();
-  const { regions: regionEnum, departmentsByRegion } = useAdminDivisions();
+  const { getDepartmentsForRegion } = useAdminDivisions();
   const [isSaving, setIsSaving] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
-  // Helpers pour normaliser la clé région
-  const removeDiacritics = (s: string) => s.normalize('NFD').replace(/\p{Diacritic}+/gu, '');
-  const slugify = (s: string) => removeDiacritics(s).trim().toLowerCase().replace(/\s+/g, '-');
-
-  // Générer la liste des secteurs de la région de l'agent connecté
-  let sectors: { value: string; label: string }[] = [];
-  if (user?.region) {
-    let regionKey = slugify(user.region);
-    if (!departmentsByRegion[regionKey as keyof typeof departmentsByRegion]) {
-      const userRegionNorm = removeDiacritics(user.region).trim().toUpperCase();
-      const match = regionEnum.find(r => removeDiacritics(r.label).toUpperCase() === userRegionNorm);
-      if (match) {
-        regionKey = match.value;
-      }
-    }
-    const deps = departmentsByRegion[regionKey as keyof typeof departmentsByRegion] || [];
-    sectors = deps.map(dep => ({ value: dep.value, label: dep.label }));
-  }
+  // Générer la liste des secteurs de la région de l'agent connecté (100 % dynamique)
+  const sectors: { value: string; label: string }[] = user?.region
+    ? getDepartmentsForRegion(user.region).map((dep) => ({
+        value: dep.value,
+        label: dep.sectorLabel || `Secteur ${dep.label}`,
+      }))
+    : [];
 
   const form = useForm<AddReforestationSubAccountValues>({
     resolver: zodResolver(addReforestationSubAccountSchema),

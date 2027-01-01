@@ -605,116 +605,113 @@ export function HunterProfilesManagement() {
 
   return (
     <div className="scodi-table-page">
-      <div className="shrink-0 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-3">
-        <p className="text-sm opacity-75">
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2.5 border-b pb-2.5">
+        <p className="text-sm opacity-75 min-w-0">
           Vérification des dossiers, contrôle d&apos;accès aux comptes et règles d&apos;auto-validation
         </p>
-        {activeView === 'dossiers' && (
-          <div className="flex items-center space-x-2 w-full sm:w-auto">
-            <Input
-              placeholder="Rechercher (nom, téléphone, compte, région)..."
-              value={searchTerm}
-              onChange={(e) => setSearchTerm(e.target.value)}
-              className="w-full sm:w-72"
-            />
+
+        {isSuperAdmin && (
+          <div className="flex flex-wrap items-center gap-1.5 ml-auto">
+            <Button
+              size="sm"
+              variant={activeView === 'dossiers' ? 'default' : 'outline'}
+              onClick={() => setActiveView('dossiers')}
+              className="h-8 gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <FileText className="h-3.5 w-3.5 shrink-0" />
+              Dossiers chasseurs ({counts.all})
+            </Button>
+            <Button
+              size="sm"
+              variant={activeView === 'synthese' ? 'default' : 'outline'}
+              onClick={() => setActiveView('synthese')}
+              className="h-8 gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <BarChart3 className="h-3.5 w-3.5 shrink-0" />
+              Suivi Chasseurs
+            </Button>
+            <Button
+              size="sm"
+              variant={activeView === 'rules' ? 'default' : 'outline'}
+              onClick={() => setActiveView('rules')}
+              className="h-8 gap-1.5 whitespace-nowrap shrink-0"
+            >
+              <Settings2 className="h-3.5 w-3.5 shrink-0" />
+              Règles d&apos;auto-validation (SuperAdmin)
+            </Button>
           </div>
         )}
       </div>
 
-      {/* Onglets (onglet Règles d'auto-validation réservé au SuperAdmin) */}
-      {isSuperAdmin && (
-        <div className="shrink-0 flex flex-wrap gap-2 border-b pb-2">
-          <Button
-            size="sm"
-            variant={activeView === 'dossiers' ? 'default' : 'outline'}
-            onClick={() => setActiveView('dossiers')}
-            className="gap-1.5"
-          >
-            <FileText className="h-4 w-4" />
-            Dossiers chasseurs ({counts.all})
-          </Button>
-          <Button
-            size="sm"
-            variant={activeView === 'rules' ? 'default' : 'outline'}
-            onClick={() => setActiveView('rules')}
-            className="gap-1.5 whitespace-nowrap"
-          >
-            <Settings2 className="h-4 w-4 shrink-0" />
-            Règles d&apos;auto-validation (SuperAdmin)
-          </Button>
-          <Button
-            size="sm"
-            variant={activeView === 'synthese' ? 'default' : 'outline'}
-            onClick={() => setActiveView('synthese')}
-            className="gap-1.5 whitespace-nowrap"
-          >
-            <BarChart3 className="h-4 w-4 shrink-0" />
-            Suivi Chasseurs
-          </Button>
-        </div>
-      )}
-
       {activeView === 'rules' && isSuperAdmin ? (
-        <div className="flex-1 min-h-0 overflow-y-auto pr-0.5 pb-4">
+        <div className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden pr-0.5 pb-1 flex flex-col">
           <AutoValidationRulesTab />
         </div>
       ) : activeView === 'synthese' && isSuperAdmin ? (
         <SuperAdminHuntersRegistryTab />
       ) : (
         <>
-          {/* Filtres rapides */}
-          <div className="shrink-0 flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant={filterMode === 'all' ? 'default' : 'outline'}
-              onClick={() => setFilterMode('all')}
-            >
-              Tous ({counts.all})
-            </Button>
-            <Button
-              size="sm"
-              variant={filterMode === 'pending' ? 'default' : 'outline'}
-              onClick={() => setFilterMode('pending')}
-            >
-              En attente ({counts.pending})
-            </Button>
-            <Button
-              size="sm"
-              variant={filterMode === 'validated' ? 'default' : 'outline'}
-              onClick={() => setFilterMode('validated')}
-            >
-              Validés ({counts.validated})
-            </Button>
-            <Button
-              size="sm"
-              variant={filterMode === 'rejected' ? 'destructive' : 'outline'}
-              onClick={() => setFilterMode('rejected')}
-            >
-              À corriger ({counts.rejected})
-            </Button>
-            <Button
-              size="sm"
-              variant={filterMode === 'active' ? 'default' : 'outline'}
-              onClick={() => setFilterMode('active')}
-            >
-              Accès actifs ({counts.active})
-            </Button>
-            <Button
-              size="sm"
-              variant={filterMode === 'disabled' ? 'destructive' : 'outline'}
-              onClick={() => setFilterMode('disabled')}
-            >
-              Accès coupés ({counts.disabled})
-            </Button>
-            {counts.noAccount > 0 && (
+          {/* Filtres rapides et recherche de la vue Dossiers chasseurs */}
+          <div className="shrink-0 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 size="sm"
-                variant={filterMode === 'no_account' ? 'default' : 'outline'}
-                onClick={() => setFilterMode('no_account')}
+                variant={filterMode === 'all' ? 'default' : 'outline'}
+                onClick={() => setFilterMode('all')}
               >
-                Sans compte ({counts.noAccount})
+                Tous ({counts.all})
               </Button>
-            )}
+              <Button
+                size="sm"
+                variant={filterMode === 'pending' ? 'default' : 'outline'}
+                onClick={() => setFilterMode('pending')}
+              >
+                En attente ({counts.pending})
+              </Button>
+              <Button
+                size="sm"
+                variant={filterMode === 'validated' ? 'default' : 'outline'}
+                onClick={() => setFilterMode('validated')}
+              >
+                Validés ({counts.validated})
+              </Button>
+              <Button
+                size="sm"
+                variant={filterMode === 'rejected' ? 'destructive' : 'outline'}
+                onClick={() => setFilterMode('rejected')}
+              >
+                À corriger ({counts.rejected})
+              </Button>
+              <Button
+                size="sm"
+                variant={filterMode === 'active' ? 'default' : 'outline'}
+                onClick={() => setFilterMode('active')}
+              >
+                Accès actifs ({counts.active})
+              </Button>
+              <Button
+                size="sm"
+                variant={filterMode === 'disabled' ? 'destructive' : 'outline'}
+                onClick={() => setFilterMode('disabled')}
+              >
+                Accès coupés ({counts.disabled})
+              </Button>
+              {counts.noAccount > 0 && (
+                <Button
+                  size="sm"
+                  variant={filterMode === 'no_account' ? 'default' : 'outline'}
+                  onClick={() => setFilterMode('no_account')}
+                >
+                  Sans compte ({counts.noAccount})
+                </Button>
+              )}
+            </div>
+            <Input
+              placeholder="Rechercher (nom, téléphone, compte, région)..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="h-8 w-full sm:w-72 text-xs ml-auto"
+            />
           </div>
 
           <Card className="scodi-table-card min-w-0 overflow-hidden">
