@@ -1490,7 +1490,7 @@ export default function HuntingReports() {
         }
         if (carnetSpeciesPolicy.photoMode === 'camera_only' && !activePinnedEntry && !photoFile) {
           toast({
-            title: 'Photo caméra obligatoire',
+            title: 'Photo caméra',
             description: 'Prenez une photo avec la caméra pour valider cette déclaration.',
             variant: 'destructive',
           });
@@ -1914,7 +1914,6 @@ export default function HuntingReports() {
               <Card>
                 <CardContent className="p-3 sm:p-4 md:pt-6">
                   <div>
-                    <h2 className="text-base sm:text-xl md:text-2xl font-bold text-amber-900 font-serif mb-3 sm:mb-4 border-b-2 border-amber-300 pb-2">Sélectionnez une espèce</h2>
                     {loadingSpecies ? (
                       <div className="text-center bg-gray-100 p-3 sm:p-4 md:p-6 rounded-lg">
                         <Loader className="h-6 w-6 animate-spin mx-auto mb-2 text-amber-600" />
@@ -1944,7 +1943,7 @@ export default function HuntingReports() {
                           .map(cat => (
                             <TabsContent key={cat} value={cat}>
                               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-4 gap-2 sm:gap-3 md:gap-4">
-                                {/* Carte pour ajouter une espèce non présente */}
+                                {/* Carte pour ajouter une espèce */}
                                 <Card
                                   className="cursor-pointer hover:shadow-lg transition-shadow duration-200 flex flex-col items-center text-center p-1.5 sm:p-2 bg-white border-dashed border-2 border-amber-300 hover:border-amber-500"
                                   onClick={() => {
@@ -1956,13 +1955,15 @@ export default function HuntingReports() {
                                     setPinOnConfirm(false);
                                     setQuantityInput('1');
                                     setFormData((prev) => ({ ...prev, quantity: 1, sex: 'Inconnu' }));
-                                    setSelectedSpecies({ id: 'custom', name: 'Espèce non listée', category: cat as any, emoji: '🦌' });
+                                    setSelectedSpecies({ id: 'custom', name: 'Espèces', category: cat as any, emoji: '🦌' });
                                     setIsCameraOpen(true);
                                     getDialogGeolocation(true);
                                   }}
                                 >
-                                  <div className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center rounded-md mb-1 sm:mb-2 bg-amber-50 text-xl sm:text-2xl md:text-3xl">➕</div>
-                                  <CardTitle className="text-xs sm:text-sm font-semibold text-amber-900 break-words">Ajouter une espèce non listée</CardTitle>
+                                  <div className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 flex items-center justify-center rounded-md mb-1 sm:mb-2 bg-amber-50 border border-amber-200/80 text-amber-700">
+                                    <Camera className="w-8 h-8 sm:w-10 sm:h-10 md:w-12 md:h-12 shrink-0" strokeWidth={1.75} />
+                                  </div>
+                                  <CardTitle className="text-xs sm:text-sm font-semibold text-amber-900 break-words">Ajouter Espèce</CardTitle>
                                 </Card>
 
                                 {/* Espèces épinglées personnalisées du chasseur (photo caméra déjà enregistrée -> choix direct + quantité) */}
@@ -2136,7 +2137,7 @@ export default function HuntingReports() {
               <div
                 role="dialog"
                 aria-modal="true"
-                aria-label={isCustomSpecies ? 'Ajouter une espèce non listée' : selectedSpecies.name}
+                aria-label={isCustomSpecies ? 'Espèces' : selectedSpecies.name}
                 className="relative z-[10001] bg-white w-full sm:max-w-[460px] rounded-t-2xl sm:rounded-2xl shadow-2xl max-h-[92dvh] flex flex-col overflow-hidden"
               >
                 {/* En-tête fixe */}
@@ -2146,7 +2147,7 @@ export default function HuntingReports() {
                       {activePinnedEntry
                         ? activePinnedEntry.name
                         : isCustomSpecies
-                          ? 'Espèce non listée'
+                          ? 'Espèces'
                           : selectedSpecies.name}
                     </h2>
                     {!isCustomSpecies && (selectedSpecies.scientificName || selectedSpecies.habitat) && (
@@ -2163,7 +2164,7 @@ export default function HuntingReports() {
                     )}
                     {!activePinnedEntry && isPhotoMandatory && (
                       <p className="text-xs text-amber-700 font-medium mt-0.5">
-                        Photo caméra obligatoire
+                        Photo caméra
                       </p>
                     )}
                   </div>
@@ -2229,7 +2230,7 @@ export default function HuntingReports() {
                       <div className="rounded-xl border-2 border-dashed border-amber-300 bg-amber-50/70 px-4 py-8 text-center flex flex-col items-center justify-center gap-2.5">
                         <Camera className="h-8 w-8 text-amber-600" />
                         <p className="text-xs font-medium text-amber-900">
-                          Photo obligatoire pour une espèce non listée
+                          Photo caméra
                         </p>
                         <button
                           type="button"
@@ -2532,7 +2533,7 @@ export default function HuntingReports() {
         })()}
         <FullscreenCameraOverlay
           open={isCameraOpen}
-          title={selectedSpecies ? (isCustomSpecies ? 'Espèce non listée' : selectedSpecies.name) : undefined}
+          title={selectedSpecies ? (isCustomSpecies ? 'Espèces' : selectedSpecies.name) : undefined}
           onCapture={handleFullscreenCapture}
           onClose={handleCloseCamera}
         />

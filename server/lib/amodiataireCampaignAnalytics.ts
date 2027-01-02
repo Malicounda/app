@@ -37,6 +37,11 @@ export interface AmodiataireZoneCampaignRow {
   huntersTaxesCount: number;
   huntersTaxesFcfa: number;
   huntersRevenueFcfa: number;
+  habitatCount: number;
+  habitatFcfa: number;
+  socioCount: number;
+  socioFcfa: number;
+  investmentsTotalFcfa: number;
   totalContributionFcfa: number;
   prelevementsPieces: number;
   source: 'live' | 'snapshot';
@@ -53,6 +58,11 @@ export interface AmodiataireCampaignSummaryPoint {
   huntersTotal: number;
   directRevenueFcfa: number;
   huntersRevenueFcfa: number;
+  habitatCount: number;
+  habitatFcfa: number;
+  socioCount: number;
+  socioFcfa: number;
+  investmentsTotalFcfa: number;
   totalContributionFcfa: number;
   prelevementsPieces: number;
 }
@@ -75,6 +85,11 @@ export interface AmodiataireCampaignAnalyticsPayload {
     huntersTaxesCount: number;
     huntersTaxesFcfa: number;
     huntersRevenueFcfa: number;
+    habitatCount: number;
+    habitatFcfa: number;
+    socioCount: number;
+    socioFcfa: number;
+    investmentsTotalFcfa: number;
     totalContributionFcfa: number;
     prelevementsPieces: number;
   };
@@ -136,11 +151,24 @@ export async function ensureAmodiataireArchivesTable(): Promise<void> {
           hunters_taxes_count INTEGER DEFAULT 0,
           hunters_taxes_fcfa NUMERIC DEFAULT 0,
           hunters_revenue_fcfa NUMERIC DEFAULT 0,
+          habitat_count INTEGER DEFAULT 0,
+          habitat_fcfa NUMERIC DEFAULT 0,
+          socio_count INTEGER DEFAULT 0,
+          socio_fcfa NUMERIC DEFAULT 0,
+          investments_total_fcfa NUMERIC DEFAULT 0,
           total_contribution_fcfa NUMERIC DEFAULT 0,
           prelevements_pieces INTEGER DEFAULT 0,
           updated_at TIMESTAMPTZ DEFAULT NOW(),
           UNIQUE (year, zone_id, amodiataire_id)
         )
+      ` as any);
+      await db.execute(sql`
+        ALTER TABLE chasse_archives_amodiataires
+          ADD COLUMN IF NOT EXISTS habitat_count INTEGER DEFAULT 0,
+          ADD COLUMN IF NOT EXISTS habitat_fcfa NUMERIC DEFAULT 0,
+          ADD COLUMN IF NOT EXISTS socio_count INTEGER DEFAULT 0,
+          ADD COLUMN IF NOT EXISTS socio_fcfa NUMERIC DEFAULT 0,
+          ADD COLUMN IF NOT EXISTS investments_total_fcfa NUMERIC DEFAULT 0
       ` as any);
     })().catch((err) => {
       ensureTablePromise = null;
@@ -289,6 +317,8 @@ export async function computeAmodiataireCampaignAnalytics(params: {
     activitiesRaw,
     licencesRaw,
     paymentsRaw,
+    habitatRaw,
+    socioRaw,
   ] = await Promise.all([
     db
       .execute(sql`
@@ -460,6 +490,44 @@ export async function computeAmodiataireCampaignAnalytics(params: {
         console.warn('[AMO-ANALYTICS] Erreur SQL zone_amodiation_payments:', err?.message || err);
         return [];
       }),
+
+    db
+      .execute(sql`
+        SELECT
+          h.id,
+          h.amodiataire_id,
+          h.zone_id,
+          h.campagne_id,
+          COALESCE(h.amount_fcfa, 0) AS amount_fcfa,
+          COALESCE(h.activity_date::timestamp, h.created_at) AS event_date,
+          COALESCE(h.status, 'pending') AS status
+        FROM amodiataire_habitat_activities h
+        WHERE LOWER(COALESCE(h.status, 'pending')) NOT IN ('rejected', 'rejete', 'rejeté', 'cancelled', 'annule', 'annulé')
+      ` as any)
+      .then(extractRows)
+      .catch((err: any) => {
+        console.warn('[AMO-ANALYTICS] Erreur SQL amodiataire_habitat_activities:', err?.message || err);
+        return [];
+      }),
+
+    db
+      .execute(sql`
+        SELECT
+          s.id,
+          s.amodiataire_id,
+          s.zone_id,
+          s.campagne_id,
+          COALESCE(s.amount_fcfa, 0) AS amount_fcfa,
+          COALESCE(s.investment_date::timestamp, s.created_at) AS event_date,
+          COALESCE(s.status, 'pending') AS status
+        FROM amodiataire_socio_investments s
+        WHERE LOWER(COALESCE(s.status, 'pending')) NOT IN ('rejected', 'rejete', 'rejeté', 'cancelled', 'annule', 'annulé')
+      ` as any)
+      .then(extractRows)
+      .catch((err: any) => {
+        console.warn('[AMO-ANALYTICS] Erreur SQL amodiataire_socio_investments:', err?.message || err);
+        return [];
+      }),
   ]);
 
   const campaignWindows = campaignRaw
@@ -579,6 +647,13 @@ export async function computeAmodiataireCampaignAnalytics(params: {
       huntersTaxesCount: Number(s.hunters_taxes_count || 0),
       huntersTaxesFcfa: Math.round(Number(s.hunters_taxes_fcfa || 0)),
       huntersRevenueFcfa: Math.round(Number(s.hunters_revenue_fcfa || 0)),
+      habitatCount: Number(s.habitat_count || 0),
+      habitatFcfa: Math.round(Number(s.habitat_fcfa || 0)),
+      socioCount: Number(s.socio_count || 0),
+      socioFcfa: Math.round(Number(s.socio_fcfa || 0)),
+      investmentsTotalFcfa: Math.round(
+        Number(s.investments_total_fcfa ?? (Number(s.habitat_fcfa || 0) + Number(s.socio_fcfa || 0)))
+      ),
       totalContributionFcfa: Math.round(Number(s.total_contribution_fcfa || 0)),
       prelevementsPieces: Number(s.prelevements_pieces || 0),
       source: 'snapshot',
@@ -601,6 +676,10 @@ export async function computeAmodiataireCampaignAnalytics(params: {
     huntersPermitsFcfa: number;
     huntersTaxesCount: number;
     huntersTaxesFcfa: number;
+    habitatCount: number;
+    habitatFcfa: number;
+    socioCount: number;
+    socioFcfa: number;
     prelevementsPieces: number;
   }
 
@@ -627,6 +706,10 @@ export async function computeAmodiataireCampaignAnalytics(params: {
         huntersPermitsFcfa: 0,
         huntersTaxesCount: 0,
         huntersTaxesFcfa: 0,
+        habitatCount: 0,
+        habitatFcfa: 0,
+        socioCount: 0,
+        socioFcfa: 0,
         prelevementsPieces: 0,
       };
       liveByYearZone.set(key, acc);
@@ -734,6 +817,34 @@ export async function computeAmodiataireCampaignAnalytics(params: {
     acc.prelevementsPieces += Math.max(1, Number(ha.quantity || 1));
   }
 
+  // 7. Réalisations Habitat de la Faune (coût chiffré en FCFA par zone / campagne)
+  for (const h of habitatRaw) {
+    const amoId = Number(h.amodiataire_id);
+    const explicitZid = h.zone_id != null ? Number(h.zone_id) : null;
+    const zid = explicitZid && zoneById.has(explicitZid) ? explicitZid : primaryZoneByAmo.get(amoId) ?? null;
+    if (!zid) continue;
+    const y = resolveCampaignYear(campaignWindows, h.event_date, { campaignId: h.campagne_id });
+    if (!y) continue;
+    const acc = getAcc(y, zid);
+    if (!acc) continue;
+    acc.habitatCount += 1;
+    acc.habitatFcfa += Math.round(Number(h.amount_fcfa || 0));
+  }
+
+  // 8. Investissements Socio-Économiques (coût chiffré en FCFA par zone / campagne)
+  for (const s of socioRaw) {
+    const amoId = Number(s.amodiataire_id);
+    const explicitZid = s.zone_id != null ? Number(s.zone_id) : null;
+    const zid = explicitZid && zoneById.has(explicitZid) ? explicitZid : primaryZoneByAmo.get(amoId) ?? null;
+    if (!zid) continue;
+    const y = resolveCampaignYear(campaignWindows, s.event_date, { campaignId: s.campagne_id });
+    if (!y) continue;
+    const acc = getAcc(y, zid);
+    if (!acc) continue;
+    acc.socioCount += 1;
+    acc.socioFcfa += Math.round(Number(s.amount_fcfa || 0));
+  }
+
   // Fusion par année : priorité au snapshot figé s'il existe, sinon calcul live
   const allYears = Array.from(new Set([...Array.from(snapshotYears), ...Array.from(liveYears)])).sort(
     (a, b) => b - a
@@ -761,7 +872,8 @@ export async function computeAmodiataireCampaignAnalytics(params: {
         const huntersTotal = huntersTouristes + huntersResidents;
         const directRevenueFcfa = acc.licenceFcfa + acc.taxeAmodiationFcfa;
         const huntersRevenueFcfa = acc.huntersPermitsFcfa + acc.huntersTaxesFcfa;
-        const totalContributionFcfa = directRevenueFcfa + huntersRevenueFcfa;
+        const investmentsTotalFcfa = acc.habitatFcfa + acc.socioFcfa;
+        const totalContributionFcfa = directRevenueFcfa + huntersRevenueFcfa + investmentsTotalFcfa;
 
         yearRows.push({
           rank: 0,
@@ -789,6 +901,11 @@ export async function computeAmodiataireCampaignAnalytics(params: {
           huntersTaxesCount: acc.huntersTaxesCount,
           huntersTaxesFcfa: acc.huntersTaxesFcfa,
           huntersRevenueFcfa,
+          habitatCount: acc.habitatCount,
+          habitatFcfa: acc.habitatFcfa,
+          socioCount: acc.socioCount,
+          socioFcfa: acc.socioFcfa,
+          investmentsTotalFcfa,
           totalContributionFcfa,
           prelevementsPieces: acc.prelevementsPieces,
           source: 'live',
@@ -819,6 +936,11 @@ export async function computeAmodiataireCampaignAnalytics(params: {
       huntersTotal: yearRows.reduce((s, r) => s + r.huntersTotal, 0),
       directRevenueFcfa: yearRows.reduce((s, r) => s + r.directRevenueFcfa, 0),
       huntersRevenueFcfa: yearRows.reduce((s, r) => s + r.huntersRevenueFcfa, 0),
+      habitatCount: yearRows.reduce((s, r) => s + r.habitatCount, 0),
+      habitatFcfa: yearRows.reduce((s, r) => s + r.habitatFcfa, 0),
+      socioCount: yearRows.reduce((s, r) => s + r.socioCount, 0),
+      socioFcfa: yearRows.reduce((s, r) => s + r.socioFcfa, 0),
+      investmentsTotalFcfa: yearRows.reduce((s, r) => s + r.investmentsTotalFcfa, 0),
       totalContributionFcfa: yearRows.reduce((s, r) => s + r.totalContributionFcfa, 0),
       prelevementsPieces: yearRows.reduce((s, r) => s + r.prelevementsPieces, 0),
     });
@@ -857,6 +979,11 @@ export async function computeAmodiataireCampaignAnalytics(params: {
           prev.huntersTaxesCount += r.huntersTaxesCount;
           prev.huntersTaxesFcfa += r.huntersTaxesFcfa;
           prev.huntersRevenueFcfa += r.huntersRevenueFcfa;
+          prev.habitatCount += r.habitatCount;
+          prev.habitatFcfa += r.habitatFcfa;
+          prev.socioCount += r.socioCount;
+          prev.socioFcfa += r.socioFcfa;
+          prev.investmentsTotalFcfa += r.investmentsTotalFcfa;
           prev.totalContributionFcfa += r.totalContributionFcfa;
           prev.prelevementsPieces += r.prelevementsPieces;
           prev.guidesCount = Math.max(prev.guidesCount, r.guidesCount);
@@ -889,6 +1016,11 @@ export async function computeAmodiataireCampaignAnalytics(params: {
     huntersTaxesCount: finalRows.reduce((s, r) => s + r.huntersTaxesCount, 0),
     huntersTaxesFcfa: finalRows.reduce((s, r) => s + r.huntersTaxesFcfa, 0),
     huntersRevenueFcfa: finalRows.reduce((s, r) => s + r.huntersRevenueFcfa, 0),
+    habitatCount: finalRows.reduce((s, r) => s + r.habitatCount, 0),
+    habitatFcfa: finalRows.reduce((s, r) => s + r.habitatFcfa, 0),
+    socioCount: finalRows.reduce((s, r) => s + r.socioCount, 0),
+    socioFcfa: finalRows.reduce((s, r) => s + r.socioFcfa, 0),
+    investmentsTotalFcfa: finalRows.reduce((s, r) => s + r.investmentsTotalFcfa, 0),
     totalContributionFcfa: finalRows.reduce((s, r) => s + r.totalContributionFcfa, 0),
     prelevementsPieces: finalRows.reduce((s, r) => s + r.prelevementsPieces, 0),
   };
@@ -934,6 +1066,7 @@ export async function snapshotAmodiataireCampaignArchive(
         licence_fcfa, taxe_amodiation_fcfa, direct_revenue_fcfa,
         hunters_permits_count, hunters_permits_fcfa,
         hunters_taxes_count, hunters_taxes_fcfa, hunters_revenue_fcfa,
+        habitat_count, habitat_fcfa, socio_count, socio_fcfa, investments_total_fcfa,
         total_contribution_fcfa, prelevements_pieces, updated_at
       ) VALUES (
         ${year}, ${campaignLabel}, ${r.zoneId}, ${r.zoneName}, ${r.zoneType},
@@ -943,6 +1076,7 @@ export async function snapshotAmodiataireCampaignArchive(
         ${r.licenceFcfa}, ${r.taxeAmodiationFcfa}, ${r.directRevenueFcfa},
         ${r.huntersPermitsCount}, ${r.huntersPermitsFcfa},
         ${r.huntersTaxesCount}, ${r.huntersTaxesFcfa}, ${r.huntersRevenueFcfa},
+        ${r.habitatCount}, ${r.habitatFcfa}, ${r.socioCount}, ${r.socioFcfa}, ${r.investmentsTotalFcfa},
         ${r.totalContributionFcfa}, ${r.prelevementsPieces}, NOW()
       )
       ON CONFLICT (year, zone_id, amodiataire_id) DO UPDATE SET
@@ -966,6 +1100,11 @@ export async function snapshotAmodiataireCampaignArchive(
         hunters_taxes_count = EXCLUDED.hunters_taxes_count,
         hunters_taxes_fcfa = EXCLUDED.hunters_taxes_fcfa,
         hunters_revenue_fcfa = EXCLUDED.hunters_revenue_fcfa,
+        habitat_count = EXCLUDED.habitat_count,
+        habitat_fcfa = EXCLUDED.habitat_fcfa,
+        socio_count = EXCLUDED.socio_count,
+        socio_fcfa = EXCLUDED.socio_fcfa,
+        investments_total_fcfa = EXCLUDED.investments_total_fcfa,
         total_contribution_fcfa = EXCLUDED.total_contribution_fcfa,
         prelevements_pieces = EXCLUDED.prelevements_pieces,
         updated_at = NOW()

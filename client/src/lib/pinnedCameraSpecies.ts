@@ -11,6 +11,8 @@ export interface PinnedCameraSpecies {
   photoDataUrl: string;
   photoMime: string;
   photoName: string;
+  sourceActivityId?: string;
+  sourcePhotoUrl?: string;
   createdAt: string;
 }
 
@@ -40,6 +42,8 @@ function sanitizePinnedList(raw: unknown): PinnedCameraSpecies[] {
       photoDataUrl,
       photoMime: String(obj.photoMime || 'image/webp'),
       photoName: String(obj.photoName || 'espece-epinglee.webp'),
+      sourceActivityId: obj.sourceActivityId ? String(obj.sourceActivityId).trim() : undefined,
+      sourcePhotoUrl: obj.sourcePhotoUrl ? String(obj.sourcePhotoUrl).trim() : undefined,
       createdAt: String(obj.createdAt || new Date().toISOString()),
     });
     if (clean.length >= MAX_PINNED_SPECIES) break;
@@ -167,6 +171,8 @@ export function upsertPinnedEntry(
     photoDataUrl: entry.photoDataUrl,
     photoMime: entry.photoMime,
     photoName: entry.photoName,
+    sourceActivityId: entry.sourceActivityId || (existingIdx >= 0 ? current[existingIdx].sourceActivityId : undefined),
+    sourcePhotoUrl: entry.sourcePhotoUrl || (existingIdx >= 0 ? current[existingIdx].sourcePhotoUrl : undefined),
     createdAt: new Date().toISOString(),
   };
   if (existingIdx >= 0) {

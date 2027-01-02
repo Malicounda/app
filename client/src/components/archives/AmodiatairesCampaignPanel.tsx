@@ -7,7 +7,6 @@ import {
   Folder,
   Loader2,
   Search,
-  Trophy,
   Users,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -42,6 +41,11 @@ export interface AmodiataireZoneCampaignRow {
   huntersTaxesCount: number;
   huntersTaxesFcfa: number;
   huntersRevenueFcfa: number;
+  habitatCount: number;
+  habitatFcfa: number;
+  socioCount: number;
+  socioFcfa: number;
+  investmentsTotalFcfa: number;
   totalContributionFcfa: number;
   prelevementsPieces: number;
   source: "live" | "snapshot";
@@ -58,6 +62,11 @@ export interface AmodiataireCampaignSummaryPoint {
   huntersTotal: number;
   directRevenueFcfa: number;
   huntersRevenueFcfa: number;
+  habitatCount: number;
+  habitatFcfa: number;
+  socioCount: number;
+  socioFcfa: number;
+  investmentsTotalFcfa: number;
   totalContributionFcfa: number;
   prelevementsPieces: number;
 }
@@ -80,6 +89,11 @@ export interface AmodiataireCampaignAnalyticsResponse {
     huntersTaxesCount: number;
     huntersTaxesFcfa: number;
     huntersRevenueFcfa: number;
+    habitatCount: number;
+    habitatFcfa: number;
+    socioCount: number;
+    socioFcfa: number;
+    investmentsTotalFcfa: number;
     totalContributionFcfa: number;
     prelevementsPieces: number;
   };
@@ -126,7 +140,7 @@ export default function AmodiatairesCampaignPanel({
   );
   const [search, setSearch] = useState("");
   const [regionFilter, setRegionFilter] = useState<string>("all");
-  const [sortBy, setSortBy] = useState<"contribution" | "hunters" | "direct">("contribution");
+  const [sortBy, setSortBy] = useState<"contribution" | "hunters" | "direct" | "investments">("contribution");
 
   const effectiveYear =
     mode === "amodiataire-folders"
@@ -181,7 +195,7 @@ export default function AmodiatairesCampaignPanel({
     const sorted = [...list].sort((a, b) => {
       if (sortBy === "hunters") {
         return (
-          b.huntersTotal - a.huntersTotal ||
+          b.huntersTouristes - a.huntersTouristes ||
           b.totalContributionFcfa - a.totalContributionFcfa ||
           a.zoneName.localeCompare(b.zoneName, "fr")
         );
@@ -193,9 +207,16 @@ export default function AmodiatairesCampaignPanel({
           a.zoneName.localeCompare(b.zoneName, "fr")
         );
       }
+      if (sortBy === "investments") {
+        return (
+          (b.investmentsTotalFcfa || 0) - (a.investmentsTotalFcfa || 0) ||
+          b.totalContributionFcfa - a.totalContributionFcfa ||
+          a.zoneName.localeCompare(b.zoneName, "fr")
+        );
+      }
       return (
         b.totalContributionFcfa - a.totalContributionFcfa ||
-        b.huntersTotal - a.huntersTotal ||
+        b.huntersTouristes - a.huntersTouristes ||
         a.zoneName.localeCompare(b.zoneName, "fr")
       );
     });
@@ -213,6 +234,11 @@ export default function AmodiatairesCampaignPanel({
       huntersTotal: filteredAndRankedRows.reduce((s, r) => s + r.huntersTotal, 0),
       directRevenueFcfa: filteredAndRankedRows.reduce((s, r) => s + r.directRevenueFcfa, 0),
       huntersRevenueFcfa: filteredAndRankedRows.reduce((s, r) => s + r.huntersRevenueFcfa, 0),
+      habitatCount: filteredAndRankedRows.reduce((s, r) => s + (r.habitatCount || 0), 0),
+      habitatFcfa: filteredAndRankedRows.reduce((s, r) => s + (r.habitatFcfa || 0), 0),
+      socioCount: filteredAndRankedRows.reduce((s, r) => s + (r.socioCount || 0), 0),
+      socioFcfa: filteredAndRankedRows.reduce((s, r) => s + (r.socioFcfa || 0), 0),
+      investmentsTotalFcfa: filteredAndRankedRows.reduce((s, r) => s + (r.investmentsTotalFcfa || 0), 0),
       totalContributionFcfa: filteredAndRankedRows.reduce((s, r) => s + r.totalContributionFcfa, 0),
       prelevementsPieces: filteredAndRankedRows.reduce((s, r) => s + r.prelevementsPieces, 0),
     };
@@ -229,14 +255,15 @@ export default function AmodiatairesCampaignPanel({
       "Département",
       "Guides",
       "Chasseurs Touristes",
-      "Chasseurs Résidents",
-      "Total Chasseurs reçus",
       "Licence amodiation (FCFA)",
       "Taxe amodiation (FCFA)",
       "Recettes directes (FCFA)",
       "Permis chasseurs (FCFA)",
       "Taxes abattage chasseurs (FCFA)",
       "Recettes chasseurs (FCFA)",
+      "Habitat de la Faune (FCFA)",
+      "Investissements Socio-Éco (FCFA)",
+      "Total Investissements terrain (FCFA)",
       "Contribution totale estimée (FCFA)",
       "Prélèvements (pièces)",
     ];
@@ -250,14 +277,15 @@ export default function AmodiatairesCampaignPanel({
       r.departement || "-",
       String(r.guidesCount),
       String(r.huntersTouristes),
-      String(r.huntersResidents),
-      String(r.huntersTotal),
       String(r.licenceFcfa),
       String(r.taxeAmodiationFcfa),
       String(r.directRevenueFcfa),
       String(r.huntersPermitsFcfa),
       String(r.huntersTaxesFcfa),
       String(r.huntersRevenueFcfa),
+      String(r.habitatFcfa || 0),
+      String(r.socioFcfa || 0),
+      String(r.investmentsTotalFcfa || 0),
       String(r.totalContributionFcfa),
       String(r.prelevementsPieces),
     ]);
@@ -279,7 +307,7 @@ export default function AmodiatairesCampaignPanel({
               <span>Dossiers de campagnes - Zones Amodiées (Lecture seule)</span>
             </div>
             <p className="text-xs text-slate-500 mt-0.5">
-              Consultez vos bilans campagne par campagne : chasseurs reçus, redevances directes versées et contribution générée par vos chasseurs.
+              Consultez vos bilans campagne par campagne : chasseurs touristes, redevances directes, réalisations Habitat de la Faune et investissements socio-économiques.
             </p>
           </div>
           <Button
@@ -309,10 +337,7 @@ export default function AmodiatairesCampaignPanel({
                 onClick={() => setFolderYear("all")}
                 className="text-left rounded-xl border border-emerald-300 bg-emerald-50/70 hover:bg-emerald-50 p-4 transition-all shadow-2xs space-y-2.5"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="h-9 w-9 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0">
-                    <Trophy className="h-4 w-4" />
-                  </div>
+                <div className="flex items-center justify-end gap-2">
                   <Badge className="bg-emerald-100 text-emerald-900 border-emerald-300 text-[10px]">
                     Synthèse Globale
                   </Badge>
@@ -322,14 +347,32 @@ export default function AmodiatairesCampaignPanel({
                 </div>
                 <div className="grid grid-cols-2 gap-2 text-xs pt-1">
                   <div>
-                    <div className="text-[10.5px] text-emerald-800/80">Chasseurs reçus</div>
-                    <div className="font-bold text-emerald-950">{consolidatedTotals.huntersTotal}</div>
+                    <div className="text-[10.5px] text-emerald-800/80">Chasseurs touristes</div>
+                    <div className="font-bold text-emerald-950">{consolidatedTotals.huntersTouristes}</div>
                   </div>
                   <div>
                     <div className="text-[10.5px] text-emerald-800/80">Prélèvements</div>
                     <div className="font-bold text-emerald-950">{consolidatedTotals.prelevementsPieces}</div>
                   </div>
-                  <div className="col-span-2">
+                  <div>
+                    <div className="text-[10.5px] text-emerald-800/80">Habitat Faune</div>
+                    <div className="font-semibold text-emerald-950">
+                      {formatShortFcfa(consolidatedTotals.habitatFcfa)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10.5px] text-emerald-800/80">Socio-Éco</div>
+                    <div className="font-semibold text-emerald-950">
+                      {formatShortFcfa(consolidatedTotals.socioFcfa)}
+                    </div>
+                  </div>
+                  <div>
+                    <div className="text-[10.5px] text-emerald-800/80">Redevances directes</div>
+                    <div className="font-semibold text-emerald-950">
+                      {formatShortFcfa(consolidatedTotals.directRevenueFcfa)}
+                    </div>
+                  </div>
+                  <div>
                     <div className="text-[10.5px] text-emerald-800/80">Contribution totale</div>
                     <div className="font-bold text-emerald-950">
                       {formatShortFcfa(consolidatedTotals.totalContributionFcfa)}
@@ -366,12 +409,20 @@ export default function AmodiatairesCampaignPanel({
                 <div className="font-bold text-sm text-slate-900">Campagne {c.campaignLabel}</div>
                 <div className="grid grid-cols-2 gap-2 text-xs">
                   <div>
-                    <div className="text-[10.5px] text-slate-500">Chasseurs reçus</div>
-                    <div className="font-bold text-slate-900">{c.huntersTotal}</div>
+                    <div className="text-[10.5px] text-slate-500">Chasseurs touristes</div>
+                    <div className="font-bold text-slate-900">{c.huntersTouristes}</div>
                   </div>
                   <div>
                     <div className="text-[10.5px] text-slate-500">Prélèvements</div>
                     <div className="font-bold text-slate-900">{c.prelevementsPieces}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10.5px] text-slate-500">Habitat Faune</div>
+                    <div className="font-semibold text-teal-800">{formatShortFcfa(c.habitatFcfa)}</div>
+                  </div>
+                  <div>
+                    <div className="text-[10.5px] text-slate-500">Socio-Éco</div>
+                    <div className="font-semibold text-purple-800">{formatShortFcfa(c.socioFcfa)}</div>
                   </div>
                   <div>
                     <div className="text-[10.5px] text-slate-500">Redevances directes</div>
@@ -422,7 +473,7 @@ export default function AmodiatairesCampaignPanel({
               <span className="truncate">{activeHeading}</span>
             </div>
             <p className="text-[11px] text-slate-500">
-              Classement par chasseurs reçus, redevances directes (licence et taxe d&apos;amodiation) et recettes générées par les chasseurs accueillis (permis et taxes).
+              Classement par chasseurs touristes, redevances directes, recettes chasseurs et investissements chiffrés (Habitat de la Faune et Socio-Éco).
             </p>
           </div>
         </div>
@@ -456,13 +507,14 @@ export default function AmodiatairesCampaignPanel({
 
           <select
             value={sortBy}
-            onChange={(e) => setSortBy(e.target.value as "contribution" | "hunters" | "direct")}
+            onChange={(e) => setSortBy(e.target.value as "contribution" | "hunters" | "direct" | "investments")}
             className="h-8 rounded-md border border-slate-200 bg-white px-2 text-xs text-slate-700"
             aria-label="Critère de classement"
           >
             <option value="contribution">Classement : Contribution totale</option>
-            <option value="hunters">Classement : Chasseurs reçus</option>
+            <option value="hunters">Classement : Chasseurs touristes</option>
             <option value="direct">Classement : Redevances directes</option>
+            <option value="investments">Classement : Habitat et Socio-Éco</option>
           </select>
 
           <Button
@@ -482,25 +534,27 @@ export default function AmodiatairesCampaignPanel({
       {/* Tableau classé */}
       <div className={mode === "archive-tab" ? "scodi-table-card bg-white border border-slate-200 rounded-xl shadow-2xs" : "bg-white border border-slate-200 rounded-xl shadow-2xs overflow-hidden"}>
         <div className={mode === "archive-tab" ? "scodi-table-scroll" : "overflow-x-auto max-h-[520px] overflow-y-auto"}>
-          <table className="w-full min-w-[960px] table-fixed text-xs border-collapse">
+          <table className="w-full min-w-[1080px] table-fixed text-xs border-collapse">
             <colgroup>
-              <col className="w-[54px]" />
-              <col className="w-[215px]" />
-              <col className="w-[130px]" />
+              <col className="w-[52px]" />
+              <col className="w-[205px]" />
+              <col className="w-[120px]" />
+              <col className="w-[120px]" />
               <col className="w-[135px]" />
-              <col className="w-[140px]" />
+              <col className="w-[135px]" />
               <col className="w-[145px]" />
               <col className="w-[135px]" />
-              <col className="w-[82px]" />
+              <col className="w-[74px]" />
             </colgroup>
             <thead className="sticky top-0 z-10 bg-slate-50 border-b border-slate-200 text-[11px] text-slate-600">
               <tr>
                 <th className="text-center px-2 py-2.5 font-semibold">Rang</th>
                 <th className="text-left px-3 py-2.5 font-semibold">Zone amodiée et Amodiataire</th>
                 <th className="text-left px-2.5 py-2.5 font-semibold">Territoire</th>
-                <th className="text-right px-2.5 py-2.5 font-semibold">Chasseurs reçus</th>
+                <th className="text-right px-2.5 py-2.5 font-semibold">Chasseurs touristes</th>
                 <th className="text-right px-2.5 py-2.5 font-semibold">Redevances directes</th>
                 <th className="text-right px-2.5 py-2.5 font-semibold">Recettes chasseurs</th>
+                <th className="text-right px-2.5 py-2.5 font-semibold">Habitat et Socio-Éco</th>
                 <th className="text-right px-2.5 py-2.5 font-semibold">Contribution totale</th>
                 <th className="text-right px-3 py-2.5 font-semibold">Prélèv.</th>
               </tr>
@@ -508,19 +562,19 @@ export default function AmodiatairesCampaignPanel({
             <tbody>
               {isLoading ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-10 text-center text-slate-500">
+                  <td colSpan={9} className="px-4 py-10 text-center text-slate-500">
                     Chargement du bilan des zones amodiées...
                   </td>
                 </tr>
               ) : isError ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-10 text-center text-red-600">
+                  <td colSpan={9} className="px-4 py-10 text-center text-red-600">
                     Impossible de charger les données des zones amodiées.
                   </td>
                 </tr>
               ) : filteredAndRankedRows.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-10 text-center text-slate-500">
+                  <td colSpan={9} className="px-4 py-10 text-center text-slate-500">
                     Aucune zone amodiée enregistrée sur ce périmètre ou cette campagne.
                   </td>
                 </tr>
@@ -561,12 +615,10 @@ export default function AmodiatairesCampaignPanel({
                     </td>
                     <td className="px-2.5 py-1.5 text-right tabular-nums">
                       <div className="font-bold text-slate-900 flex items-center justify-end gap-1">
-                        <Users className="h-3 w-3 text-emerald-700 shrink-0" />
-                        <span>{r.huntersTotal}</span>
+                        <Users className="h-3 w-3 text-sky-600 shrink-0" />
+                        <span>{r.huntersTouristes}</span>
                       </div>
-                      <div className="text-[10px] text-slate-500 truncate">
-                        {r.huntersTouristes} tour. · {r.huntersResidents} rés.
-                      </div>
+                      <div className="text-[10px] text-slate-500 truncate">Touristes accueillis</div>
                     </td>
                     <td className="px-2.5 py-1.5 text-right tabular-nums">
                       <div className="font-semibold text-slate-800">{formatFcfa(r.directRevenueFcfa)}</div>
@@ -578,6 +630,12 @@ export default function AmodiatairesCampaignPanel({
                       <div className="font-semibold text-blue-800">{formatFcfa(r.huntersRevenueFcfa)}</div>
                       <div className="text-[10px] text-slate-500 truncate">
                         {r.huntersPermitsCount} permis · {r.huntersTaxesCount} taxe{r.huntersTaxesCount > 1 ? "s" : ""}
+                      </div>
+                    </td>
+                    <td className="px-2.5 py-1.5 text-right tabular-nums">
+                      <div className="font-semibold text-purple-800">{formatFcfa(r.investmentsTotalFcfa)}</div>
+                      <div className="text-[10px] text-slate-500 truncate">
+                        Hab. {formatShortFcfa(r.habitatFcfa)} · Socio {formatShortFcfa(r.socioFcfa)}
                       </div>
                     </td>
                     <td className="px-2.5 py-1.5 text-right tabular-nums">
@@ -601,7 +659,7 @@ export default function AmodiatairesCampaignPanel({
               <strong>{filteredTotals.zonesCount}</strong> zone{filteredTotals.zonesCount > 1 ? "s" : ""} ({filteredTotals.amodiatairesCount} amodiataire{filteredTotals.amodiatairesCount > 1 ? "s" : ""})
             </span>
             <span>
-              Chasseurs reçus : <strong>{filteredTotals.huntersTotal}</strong> ({filteredTotals.huntersTouristes} tour. / {filteredTotals.huntersResidents} rés.)
+              Chasseurs touristes : <strong>{filteredTotals.huntersTouristes}</strong>
             </span>
             <span>
               Prélèvements : <strong>{filteredTotals.prelevementsPieces}</strong>
@@ -613,6 +671,9 @@ export default function AmodiatairesCampaignPanel({
             </span>
             <span>
               Chasseurs : <strong className="text-blue-800">{formatShortFcfa(filteredTotals.huntersRevenueFcfa)}</strong>
+            </span>
+            <span>
+              Habitat et Socio-Éco : <strong className="text-purple-800">{formatShortFcfa(filteredTotals.investmentsTotalFcfa)}</strong>
             </span>
             <span>
               Contribution totale : <strong className="text-emerald-800">{formatShortFcfa(filteredTotals.totalContributionFcfa)}</strong>

@@ -1448,12 +1448,12 @@ export default function AmodiatairesPage() {
 
     const sheetTabs = [
       { id: "profil", label: "Profil et Zones", icon: FaDrawPolygon },
-      { id: "campagnes", label: "Dossiers de campagnes", icon: Folder },
       { id: "droits", label: "Droits et Quittances", icon: FileCheck2 },
       { id: "equipe", label: "Guides, Pisteurs et Chasseurs", icon: Users },
       { id: "kpi", label: "KPI Zone et Prélèvements", icon: BarChart3 },
       { id: "habitat", label: "Habitat de la Faune", icon: Trees },
       { id: "socio", label: "Investissements Socio-Éco", icon: HeartHandshake },
+      { id: "campagnes", label: "Dossiers de campagnes", icon: Folder },
     ];
 
     return (

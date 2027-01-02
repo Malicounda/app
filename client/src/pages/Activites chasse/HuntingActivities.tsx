@@ -17,9 +17,11 @@ import { apiRequest } from '@/lib/api';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
 import {
   compressFileForPinnedSpecies,
+  loadPinnedCameraSpeciesAsync,
   loadPinnedCameraSpeciesSync,
   persistPinnedCameraSpecies,
   upsertPinnedEntry,
+  type PinnedCameraSpecies,
 } from '@/lib/pinnedCameraSpecies';
 import { hapticSaveLight } from '@/lib/haptics';
 import {
@@ -29,7 +31,7 @@ import {
 } from '../../../../shared/carnetOfflineHelpers';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { format, isValid, parseISO } from 'date-fns';
-import { Camera, Eye, Feather, FileText, Hourglass, Loader2, Pin, X, ZoomIn } from 'lucide-react';
+import { Camera, Eye, Feather, FileText, Hourglass, Loader2, Pin, PinOff, X, ZoomIn } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'wouter';
 
@@ -307,10 +309,69 @@ export default function HuntingActivities() {
 
   // Récupérer les activités de chasse unifiées (secours uniquement tant que le snapshot local n'est pas hydraté)
   const [pinningActivityId, setPinningActivityId] = useState<string | null>(null);
+  const [pinnedSpeciesList, setPinnedSpeciesList] = useState<PinnedCameraSpecies[]>(() =>
+    loadPinnedCameraSpeciesSync(user?.id)
+  );
+
+  useEffect(() => {
+    let active = true;
+    setPinnedSpeciesList(loadPinnedCameraSpeciesSync(user?.id));
+    void loadPinnedCameraSpeciesAsync(user?.id).then((list) => {
+      if (active) setPinnedSpeciesList(list);
+    });
+    return () => {
+      active = false;
+    };
+  }, [user?.id, selectedActivity?.id]);
+
+  const findMatchingPinnedEntry = (
+    activity: HuntingActivity,
+    photoUrl: string
+  ): PinnedCameraSpecies | null => {
+    const sp = activity.species?.[0];
+    const spId = String(sp?.id || '').trim();
+    const normName = String(sp?.name || '').trim().toLowerCase();
+    const rawCat = String(sp?.category || '').toLowerCase();
+    const actCategory: 'water' | 'small' | 'large' =
+      rawCat.includes('water') || rawCat.includes('eau') || rawCat.includes('gibier')
+        ? 'water'
+        : rawCat.includes('large') || rawCat.includes('grande')
+          ? 'large'
+          : 'small';
+    const actTs = activity.date ? new Date(activity.date).getTime() : NaN;
+    const genericNames = new Set(['', 'espèces', 'espèce', 'espèce non listée', 'espèce inconnue', 'espece non listee', 'espece inconnue']);
+    return (
+      pinnedSpeciesList.find((p) => {
+        if (p.sourceActivityId && String(p.sourceActivityId) === String(activity.id)) return true;
+        if (photoUrl && p.sourcePhotoUrl && p.sourcePhotoUrl === photoUrl) return true;
+        if (spId && spId !== 'custom' && p.speciesId !== 'custom' && String(p.speciesId) === spId) return true;
+        if (!genericNames.has(normName) && p.name.trim().toLowerCase() === normName) return true;
+        if (p.speciesId === 'custom' && p.category === actCategory && Number.isFinite(actTs)) {
+          const pinTs = new Date(p.createdAt).getTime();
+          if (Number.isFinite(pinTs) && Math.abs(actTs - pinTs) <= 60_000) return true;
+        }
+        return false;
+      }) || null
+    );
+  };
+
+  const handleUnpinActivityFromCarnet = async (pin: PinnedCameraSpecies) => {
+    const next = pinnedSpeciesList.filter((item) => item.pinId !== pin.pinId);
+    setPinnedSpeciesList(next);
+    await persistPinnedCameraSpecies(user?.id, next);
+    void hapticSaveLight();
+    toast({
+      title: 'Espèce détachée du carnet',
+      description: `${pin.name} a été retirée de votre liste personnalisée.`,
+    });
+  };
 
   const handlePinActivityToCarnet = async (activity: HuntingActivity, photoUrl: string) => {
     const sp = activity.species?.[0];
     const resolvedName = (sp?.name || 'Espèce épinglée').trim();
+    const resolvedSpeciesId = sp?.id && String(sp.id).trim() && String(sp.id).trim() !== 'custom'
+      ? String(sp.id).trim()
+      : 'custom';
     const rawCat = String(sp?.category || '').toLowerCase();
     const category: 'water' | 'small' | 'large' =
       rawCat.includes('water') || rawCat.includes('eau') || rawCat.includes('gibier')
@@ -328,13 +389,15 @@ export default function HuntingActivities() {
       if (!compact.dataUrl) throw new Error('Conversion impossible');
       const current = loadPinnedCameraSpeciesSync(user?.id);
       const { next, limitHit } = upsertPinnedEntry(current, {
-        speciesId: 'custom',
+        speciesId: resolvedSpeciesId,
         name: resolvedName,
         scientificName: sp?.scientificName || undefined,
         category,
         photoDataUrl: compact.dataUrl,
         photoMime: compact.mime,
         photoName: compact.name,
+        sourceActivityId: String(activity.id),
+        sourcePhotoUrl: photoUrl,
       });
       if (limitHit) {
         toast({
@@ -343,6 +406,7 @@ export default function HuntingActivities() {
         });
         return;
       }
+      setPinnedSpeciesList(next);
       await persistPinnedCameraSpecies(user?.id, next);
       void hapticSaveLight();
       toast({
@@ -1243,7 +1307,9 @@ export default function HuntingActivities() {
                         Photo locale hors-ligne
                       </span>
                     </button>
-                  ) : serverPhotoUrl ? (
+                  ) : serverPhotoUrl ? (() => {
+                    const matchedPin = findMatchingPinnedEntry(activity, serverPhotoUrl);
+                    return (
                     <div className="space-y-2">
                       <button
                         type="button"
@@ -1259,21 +1325,39 @@ export default function HuntingActivities() {
                           <ZoomIn className="w-3.5 h-3.5" /> Agrandir
                         </span>
                       </button>
-                      <button
-                        type="button"
-                        disabled={pinningActivityId === activity.id}
-                        onClick={() => void handlePinActivityToCarnet(activity, serverPhotoUrl)}
-                        className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-60 whitespace-nowrap"
-                      >
-                        {pinningActivityId === activity.id ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-                        ) : (
-                          <Pin className="h-3.5 w-3.5 shrink-0" />
-                        )}
-                        <span>Épingler cette espèce et sa photo au carnet</span>
-                      </button>
+                      {matchedPin ? (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/80 px-3 py-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-900 min-w-0">
+                            <Pin className="h-3.5 w-3.5 text-emerald-700 shrink-0" />
+                            <span className="truncate">Déjà épinglée au carnet</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void handleUnpinActivityFromCarnet(matchedPin)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-white hover:bg-rose-50 text-rose-700 px-2.5 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                          >
+                            <PinOff className="h-3.5 w-3.5 shrink-0" />
+                            <span>Désépingler</span>
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={pinningActivityId === activity.id}
+                          onClick={() => void handlePinActivityToCarnet(activity, serverPhotoUrl)}
+                          className="w-full inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 px-3 py-2 text-xs font-semibold transition-colors disabled:opacity-60 whitespace-nowrap"
+                        >
+                          {pinningActivityId === activity.id ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                          ) : (
+                            <Pin className="h-3.5 w-3.5 shrink-0" />
+                          )}
+                          <span>Épingler au carnet</span>
+                        </button>
+                      )}
                     </div>
-                  ) : catalogPhotoUrl ? (
+                    );
+                  })() : catalogPhotoUrl ? (
                     <button
                       type="button"
                       onClick={() => setZoomPhoto({ src: catalogPhotoUrl, alt: `Photo catalogue: ${speciesName}` })}

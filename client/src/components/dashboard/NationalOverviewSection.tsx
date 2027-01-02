@@ -1791,7 +1791,7 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
           )}
 
           {/* Bandeau analytique synthétique (uniquement indicateurs essentiels + corrélation Prélèvements/Permis) */}
-          {axis !== "pression" && !(axis === "revenues" && revenueMode !== "total") && statsSummary && (
+          {axis !== "pression" && axis !== "amodiataires" && !(axis === "revenues" && revenueMode !== "total") && statsSummary && (
             <div className="mt-4 pt-3 px-3.5 py-2.5 rounded-lg bg-emerald-50 border border-slate-300 grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
               <div>
                 <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-700">

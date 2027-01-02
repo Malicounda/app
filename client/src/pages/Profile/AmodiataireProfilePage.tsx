@@ -136,9 +136,10 @@ export default function AmodiataireProfilePage() {
       .join("") || "AM";
 
   return (
-    <div className="w-full h-full flex-1 min-h-0 flex items-center justify-center overflow-hidden">
-      {/* Carte profil centrée avec photo circulaire en lecture seule au-dessus */}
-      <Card className="w-full max-w-2xl max-h-full flex flex-col border-slate-200/90 shadow-sm rounded-2xl bg-white overflow-hidden">
+    <div className="w-full h-full flex-1 min-h-0 overflow-y-auto px-3 sm:px-6 py-5">
+      <div className="w-full max-w-2xl mx-auto flex flex-col gap-5">
+        {/* Carte profil centrée avec photo circulaire en lecture seule au-dessus */}
+        <Card className="w-full flex flex-col border-slate-200/90 shadow-sm rounded-2xl bg-white overflow-hidden">
         {/* Bandeau supérieur centré avec photo circulaire non modifiable */}
         <div className="shrink-0 relative bg-gradient-to-b from-emerald-50/90 via-emerald-50/35 to-white pt-7 pb-5 px-5 border-b border-slate-100 flex flex-col items-center text-center">
           <div className="absolute top-4 right-4">
@@ -341,9 +342,8 @@ export default function AmodiataireProfilePage() {
             </div>
           )}
         </CardContent>
-      </Card>
+        </Card>
 
-      <div className="mt-5">
         <DeleteMyAccountSection roleLabel="votre compte Amodiataire" />
       </div>
     </div>
