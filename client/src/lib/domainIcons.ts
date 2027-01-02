@@ -39,6 +39,7 @@ import {
     type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { applySystemDialogStyleToDocument } from "./systemMessages";
 
 /** Mapping nom d'icône (string) -> composant Lucide (partagé Accueil, Login, Thème et Sidebar) */
 export const ICONS: Record<string, LucideIcon> = {
@@ -144,6 +145,10 @@ export type AppBrandingConfig = {
   alerteHeaderSubtitle?: string;
   /** Titre court d'en-tête Web / Desktop à côté du drapeau (vide = auto par domaine : SN Chasse, EF Alerte...). */
   desktopBrandTitle?: string;
+  /** Icône affichée dans les notifications système Windows / navigateur / PWA. */
+  notificationIconUrl?: string;
+  /** Nom d'application affiché dans l'en-tête des notifications système (manifest.json PWA). */
+  notificationAppName?: string;
 };
 
 export const DEFAULT_APP_BRANDING: Required<AppBrandingConfig> = {
@@ -163,6 +168,8 @@ export const DEFAULT_APP_BRANDING: Required<AppBrandingConfig> = {
   chasseHeaderSubtitle: "Activité de Chasse Réglementaire",
   alerteHeaderSubtitle: "Système d'Alerte",
   desktopBrandTitle: "",
+  notificationIconUrl: "/scodi-icon-192.png",
+  notificationAppName: "SYSCoDi - Système de Contrôle et de Digitalisation",
 };
 
 type ThemeConfig = {
@@ -285,6 +292,8 @@ export function resolveAppBranding(override?: AppBrandingConfig | null): Require
     chasseHeaderSubtitle: str(b.chasseHeaderSubtitle, DEFAULT_APP_BRANDING.chasseHeaderSubtitle),
     alerteHeaderSubtitle: str(b.alerteHeaderSubtitle, DEFAULT_APP_BRANDING.alerteHeaderSubtitle),
     desktopBrandTitle: typeof b.desktopBrandTitle === "string" ? b.desktopBrandTitle.trim() : "",
+    notificationIconUrl: str(b.notificationIconUrl, DEFAULT_APP_BRANDING.notificationIconUrl),
+    notificationAppName: str(b.notificationAppName, DEFAULT_APP_BRANDING.notificationAppName),
   };
 }
 
@@ -459,6 +468,7 @@ export function applyAppBrandingToDocument(override?: AppBrandingConfig | null):
         });
       }
     }
+    applySystemDialogStyleToDocument();
   } catch {
     // ignore DOM errors
   }

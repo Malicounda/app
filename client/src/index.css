@@ -813,6 +813,12 @@ html.scodi-apk-native [data-sonner-toaster].scodi-sonner-toaster [data-sonner-to
   overscroll-behavior: contain;
 }
 
+[data-scodi-dialog="true"]:not([data-scodi-bottom-sheet="true"]),
+[data-scodi-alert-dialog="true"] {
+  border-radius: var(--scodi-dialog-radius, 0.875rem);
+  font-size: var(--scodi-dialog-font-size, inherit);
+}
+
 [data-scodi-dialog="true"].p-5 { --scodi-dialog-pb: 1.25rem; }
 [data-scodi-dialog="true"].p-4 { --scodi-dialog-pb: 1rem; }
 [data-scodi-dialog="true"].p-3 { --scodi-dialog-pb: 0.75rem; }

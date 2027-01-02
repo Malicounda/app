@@ -527,6 +527,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
     // Domaines publics, contact support public et télémétrie crashs APK/client (rate-limitée)
     if (p === '/api/domaines/public/active' && r.method === 'GET') return true;
     if (p === '/api/themes/active' && r.method === 'GET') return true;
+    if ((p === '/api/themes/notification-icon' || p === '/api/v1/themes/notification-icon') && r.method === 'GET') return true;
     if ((p === '/api/public/support-contact' || p === '/api/v1/public/support-contact') && r.method === 'POST') return true;
     if (p.startsWith('/api/public/cites/') && (r.method === 'GET' || r.method === 'POST')) return true;
     if ((p === '/api/client-diagnostics/report' || p === '/api/v1/client-diagnostics/report') && r.method === 'POST') return true;
@@ -819,6 +820,12 @@ const startServer = async (): Promise<HttpServer> => {
 
     // Enregistrer les routes API
     registerRoutes(app);
+
+    // Manifeste PWA dynamique (nom et icône des notifications système pilotés par SuperAdmin -> Thème)
+    app.get('/manifest.json', async (req: Request, res: Response) => {
+      const { getDynamicManifest } = await import('./controllers/themes.controller.js');
+      return getDynamicManifest(req, res);
+    });
 
     // Instancier express.static UNE SEULE FOIS au démarrage (évite une recréation par requête)
     const staticClientDir = process.env.NODE_ENV === 'production'

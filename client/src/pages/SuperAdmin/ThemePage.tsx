@@ -32,7 +32,14 @@ import {
   resolveAppTypography,
   type AppTypographyConfig,
 } from "@/lib/appTypography";
+import {
+  applySystemDialogStyleToDocument,
+  resolveSystemDialogStyle,
+  type SystemDialogStyleConfig,
+  type SystemMessagesOverridesMap,
+} from "@/lib/systemMessages";
 import ThemeTypographyTab from "@/components/superadmin/ThemeTypographyTab";
+import ThemeSystemMessagesTab from "@/components/superadmin/ThemeSystemMessagesTab";
 import { getAppLogo } from "@/utils/environment";
 import { NAV_MENU_CATALOG } from "@shared/navMenuCatalog";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -88,6 +95,8 @@ type ThemeConfig = {
   pageIcons?: Record<string, string>;
   branding?: AppBrandingConfig;
   typography?: AppTypographyConfig;
+  systemMessages?: SystemMessagesOverridesMap;
+  dialogStyle?: SystemDialogStyleConfig;
 };
 
 const DEFAULT_CFG: ThemeConfig = {
@@ -219,7 +228,14 @@ const ACCEPT_LOGO_FORMATS =
   ".svg,.ico,.png,.webp,.jpg,.jpeg,image/svg+xml,image/x-icon,image/vnd.microsoft.icon,image/png,image/webp,image/jpeg";
 const ACCEPT_FAVICON_FORMATS =
   ".svg,.ico,.png,image/svg+xml,image/x-icon,image/vnd.microsoft.icon,image/png";
-const NON_DOMAIN_TABS = new Set(["superadmin", "page-icons", "branding", "app-identity", "typography"]);
+const NON_DOMAIN_TABS = new Set([
+  "superadmin",
+  "page-icons",
+  "branding",
+  "app-identity",
+  "typography",
+  "system-messages",
+]);
 
 function unwrapDomainesPayload(raw: unknown): Domaine[] {
   if (Array.isArray(raw)) return raw as Domaine[];
@@ -258,6 +274,8 @@ function normalizeCfg(cfg: ThemeConfig): ThemeConfig {
     pageIcons: cfg.pageIcons && typeof cfg.pageIcons === 'object' ? { ...cfg.pageIcons } : {},
     branding: resolveAppBranding(cfg.branding),
     typography: resolveAppTypography(cfg.typography),
+    systemMessages: cfg.systemMessages && typeof cfg.systemMessages === 'object' ? { ...cfg.systemMessages } : {},
+    dialogStyle: resolveSystemDialogStyle(cfg.dialogStyle),
   };
 }
 
@@ -372,11 +390,16 @@ export default function ThemePage() {
   }, [draftCfg.typography]);
 
   useEffect(() => {
+    applySystemDialogStyleToDocument(draftCfg.dialogStyle);
+  }, [draftCfg.dialogStyle]);
+
+  useEffect(() => {
     return () => {
       applyPreviewToDom(appliedCfg.superAdmin);
       applyTypographyToDocument(appliedCfg.typography);
+      applySystemDialogStyleToDocument(appliedCfg.dialogStyle);
     };
-  }, [appliedCfg.superAdmin.bg, appliedCfg.superAdmin.text, appliedCfg.superAdmin.sidebarBg, appliedCfg.superAdmin.headerBg, appliedCfg.superAdmin.surface, appliedCfg.superAdmin.border, appliedCfg.superAdmin.accent, appliedCfg.superAdmin.inputBg, appliedCfg.typography]);
+  }, [appliedCfg.superAdmin.bg, appliedCfg.superAdmin.text, appliedCfg.superAdmin.sidebarBg, appliedCfg.superAdmin.headerBg, appliedCfg.superAdmin.surface, appliedCfg.superAdmin.border, appliedCfg.superAdmin.accent, appliedCfg.superAdmin.inputBg, appliedCfg.typography, appliedCfg.dialogStyle]);
 
   const saveMutation = useMutation({
     mutationFn: async (cfg: ThemeConfig) => {
@@ -416,6 +439,7 @@ export default function ThemePage() {
     setAppliedCfg(next);
     applyAppBrandingToDocument(next.branding);
     applyTypographyToDocument(next.typography);
+    applySystemDialogStyleToDocument(next.dialogStyle);
     try {
       window.dispatchEvent(new Event('theme:superadmin:updated'));
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e);  }
@@ -477,12 +501,21 @@ export default function ThemePage() {
 
   const onUploadBrandingImage = async (
     file: File | null | undefined,
-    field: "headerFlagUrl" | "emblemLeftUrl" | "emblemRightUrl" | "browserFaviconUrl" | "appLogoUrl",
+    field:
+      | "headerFlagUrl"
+      | "emblemLeftUrl"
+      | "emblemRightUrl"
+      | "browserFaviconUrl"
+      | "appLogoUrl"
+      | "notificationIconUrl",
     maxDimension = 256
   ) => {
     const dataUrl = await processLogoFile(file, {
       maxDimension,
-      preservePng: field === "browserFaviconUrl" || field === "appLogoUrl",
+      preservePng:
+        field === "browserFaviconUrl" ||
+        field === "appLogoUrl" ||
+        field === "notificationIconUrl",
     });
     if (dataUrl) {
       updateBranding({ [field]: dataUrl });
@@ -693,6 +726,7 @@ export default function ThemePage() {
             <TabsTrigger value="branding">En-têtes et Logos</TabsTrigger>
             <TabsTrigger value="app-identity">Identité et Configuration</TabsTrigger>
             <TabsTrigger value="typography">Typographie et Polices</TabsTrigger>
+            <TabsTrigger value="system-messages">Notifications et Dialogues</TabsTrigger>
           </TabsList>
 
           <TabsContent value="typography" className="scodi-table-tab-scroll mt-0 space-y-4 pr-1 pb-2 overscroll-contain">
@@ -703,6 +737,25 @@ export default function ThemePage() {
                 setDraftCfg((prev) => ({
                   ...prev,
                   typography: nextTypo,
+                }))
+              }
+            />
+          </TabsContent>
+
+          <TabsContent value="system-messages" className="scodi-table-tab-scroll mt-0 space-y-4 pr-1 pb-2 overscroll-contain">
+            <ThemeSystemMessagesTab
+              systemMessages={draftCfg.systemMessages}
+              dialogStyle={draftCfg.dialogStyle}
+              onChangeMessages={(nextMessages) =>
+                setDraftCfg((prev) => ({
+                  ...prev,
+                  systemMessages: nextMessages,
+                }))
+              }
+              onChangeDialogStyle={(nextStyle) =>
+                setDraftCfg((prev) => ({
+                  ...prev,
+                  dialogStyle: nextStyle,
                 }))
               }
             />
@@ -1142,6 +1195,8 @@ export default function ThemePage() {
                       appContactInfo: DEFAULT_APP_BRANDING.appContactInfo,
                       browserFaviconUrl: DEFAULT_APP_BRANDING.browserFaviconUrl,
                       browserTitle: DEFAULT_APP_BRANDING.browserTitle,
+                      notificationIconUrl: DEFAULT_APP_BRANDING.notificationIconUrl,
+                      notificationAppName: DEFAULT_APP_BRANDING.notificationAppName,
                     })
                   }
                   className="whitespace-nowrap shrink-0"
@@ -1326,12 +1381,84 @@ export default function ThemePage() {
                   </div>
                 </div>
 
-                {/* 3. Aperçu en direct */}
+                {/* 3. Notifications système (Windows, Navigateur et PWA) */}
+                <div className="space-y-3">
+                  <h3 className="text-sm font-semibold text-foreground border-b pb-1.5">
+                    Notifications système (Windows, Navigateur et PWA)
+                  </h3>
+                  <p className="text-xs text-muted-foreground">
+                    Personnalisez le logo et l&apos;intitulé affichés dans les bandeaux de notifications Windows, navigateur Web et PWA (manifest.json et Service Worker).
+                  </p>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                    <div className="rounded-xl border border-border bg-card p-3.5 flex items-start gap-3 min-w-0">
+                      <div className="h-16 w-16 rounded-lg border bg-slate-50 flex items-center justify-center overflow-hidden shrink-0 p-1.5">
+                        <img
+                          src={currentBranding.notificationIconUrl}
+                          alt="Icône notifications système"
+                          className="max-h-full max-w-full object-contain"
+                        />
+                      </div>
+                      <div className="flex-1 min-w-0 space-y-2">
+                        <div>
+                          <div className="text-xs font-semibold text-foreground">Icône des notifications système</div>
+                          <p className="text-[11px] text-muted-foreground leading-snug mt-0.5">
+                            Affichée dans les alertes Windows, notifications de synchronisation et push navigateur. Formats : .png, .webp, .svg, .ico.
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <label className="inline-flex items-center gap-1.5 h-7 px-2.5 rounded-md border border-input bg-background hover:bg-muted text-xs font-medium cursor-pointer whitespace-nowrap">
+                            <Upload className="h-3.5 w-3.5" />
+                            <span>Changer</span>
+                            <input
+                              type="file"
+                              accept={ACCEPT_LOGO_FORMATS}
+                              className="hidden"
+                              onChange={(e) => {
+                                void onUploadBrandingImage(e.target.files?.[0], "notificationIconUrl", 256);
+                                e.target.value = "";
+                              }}
+                            />
+                          </label>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground whitespace-nowrap"
+                            onClick={() => updateBranding({ notificationIconUrl: DEFAULT_APP_BRANDING.notificationIconUrl })}
+                          >
+                            <RotateCcw className="h-3 w-3 mr-1" />
+                            Défaut
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border border-border bg-card p-3.5 flex flex-col justify-between gap-2.5 min-w-0">
+                      <div className="space-y-1.5">
+                        <Label htmlFor="identity-notif-app-name" className="text-xs font-semibold">
+                          Intitulé dans les bandeaux de notifications (PWA / Windows)
+                        </Label>
+                        <Input
+                          id="identity-notif-app-name"
+                          value={currentBranding.notificationAppName}
+                          onChange={(e) => updateBranding({ notificationAppName: e.target.value })}
+                          placeholder={DEFAULT_APP_BRANDING.notificationAppName}
+                          maxLength={120}
+                        />
+                        <p className="text-[11px] text-muted-foreground">
+                          Sert automatiquement le champ <code className="px-1 py-0.5 rounded bg-muted">name</code> de <code className="px-1 py-0.5 rounded bg-muted">/manifest.json</code>.
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* 4. Aperçu en direct */}
                 <div className="space-y-2">
                   <Label className="text-xs font-semibold text-muted-foreground">
-                    Aperçu en direct (Onglet navigateur et carte d&apos;identité applicative)
+                    Aperçu en direct (Onglet navigateur, identité applicative et notification système)
                   </Label>
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 max-w-3xl">
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
                     <div className="rounded-xl border bg-slate-100 p-3 flex flex-col justify-center gap-2 min-w-0">
                       <div className="text-[11px] font-medium text-muted-foreground">Onglet navigateur</div>
                       <div className="inline-flex items-center gap-2 rounded-t-lg rounded-b-md border bg-white px-3 py-1.5 shadow-2xs max-w-full min-w-0">
@@ -1359,6 +1486,29 @@ export default function ThemePage() {
                         <div className="text-[11px] text-slate-600 truncate">{currentBranding.appSubtitle}</div>
                         <div className="text-[10px] text-slate-400 truncate mt-0.5">
                           {currentBranding.appContactInfo || currentBranding.appCopyright}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="rounded-xl border bg-slate-50 p-3 flex flex-col gap-2 shadow-2xs min-w-0">
+                      <div className="flex items-center gap-1.5 text-[10px] text-slate-600 min-w-0">
+                        <img
+                          src={currentBranding.notificationIconUrl}
+                          alt=""
+                          className="h-3.5 w-3.5 object-contain shrink-0"
+                        />
+                        <span className="truncate font-medium">{currentBranding.notificationAppName}</span>
+                      </div>
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <img
+                          src={currentBranding.notificationIconUrl}
+                          alt=""
+                          className="h-9 w-9 object-contain shrink-0 rounded"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold text-slate-900 truncate">Synchronisation terminée</div>
+                          <div className="text-[11px] text-slate-600 truncate">Synchronisation : 2 réussie(s), 0 échouée(s)</div>
+                          <div className="text-[10px] text-slate-400 truncate">syscodi.org</div>
                         </div>
                       </div>
                     </div>

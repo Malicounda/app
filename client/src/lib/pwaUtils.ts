@@ -1,5 +1,7 @@
 // Utilitaires pour la PWA et le mode hors ligne
 import { isOutboxManagedRequest } from '../../../shared/harvestPhotoTransfer';
+import { resolveAppBranding } from './domainIcons';
+import { getSystemMessage } from './systemMessages';
 
 // Fonction d'initialisation des fonctionnalités PWA
 export function initPWA() {
@@ -753,10 +755,11 @@ function showNotification(title: string, message: string, type: 'success' | 'err
 
   // Vérifier si les notifications sont autorisées
   if (Notification.permission === 'granted') {
+    const dynamicIcon = resolveAppBranding().notificationIconUrl || '/scodi-icon-192.png';
     // Créer une notification
     const notification = new Notification(title, {
       body: message,
-      icon: '/logo_forets.png',
+      icon: dynamicIcon,
       tag: 'sync-notification'
     });
 
@@ -1414,9 +1417,12 @@ export async function syncPendingRequests(maxAttempts = 3): Promise<{ success: n
     } // End While Loop
 
     if (globalSuccessCount > 0 || globalFailedCount > 0) {
-      const message = `Synchronisation: ${globalSuccessCount} réussie(s), ${globalFailedCount} échouée(s)`;
-      console.log(`[SyncEngine] ${message}`);
-      showNotification('Synchronisation terminée', message, globalFailedCount === 0 ? 'success' : 'error');
+      const syncMsg = getSystemMessage('sync_completed', {
+        success: globalSuccessCount,
+        failed: globalFailedCount,
+      });
+      console.log(`[SyncEngine] ${syncMsg.body}`);
+      showNotification(syncMsg.title, syncMsg.body, globalFailedCount === 0 ? 'success' : 'error');
     }
 
     return { success: globalSuccessCount, failed: globalFailedCount };
@@ -2225,9 +2231,10 @@ export async function bootSCoDiCore(): Promise<void> {
     if (bootAttempts > 2) {
       console.error('[SCoDi Boot] 🚨 CRASH LOOP DÉTECTÉE. Boot annulé (Safe Mode).');
       // Signal FORT pour éviter la dégradation silencieuse :
+      const safeMsg = getSystemMessage('boot_safe_mode');
       showNotification(
-        '⚠️ MODE DÉGRADÉ',
-        'Le démarrage sécurisé a échoué 3 fois. La synchronisation est désactivée. Contactez le support.',
+        safeMsg.title,
+        safeMsg.body,
         'error'
       );
       return;
@@ -2268,9 +2275,10 @@ export async function bootSCoDiCore(): Promise<void> {
         const auditResult = await verifyAuditChainIntegrity();
         if (!auditResult.valid) {
           console.error('[SCoDi Boot] 🚨 CORRUPTION AUDIT DÉTECTÉE 🚨', auditResult);
+          const auditMsg = getSystemMessage('boot_audit_warning');
           showNotification(
-            '⚠️ Intégrité Audit',
-            'Une corruption de la chaîne d\'audit a été détectée. Les données sont intactes mais la traçabilité est compromise.',
+            auditMsg.title,
+            auditMsg.body,
             'error'
           );
         }

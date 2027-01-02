@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { isAdmin, isAuthenticated } from './middlewares/auth.middleware.js';
 import {
   getActiveTheme,
+  getNotificationIcon,
   listThemes,
   saveTheme,
   deleteTheme,
@@ -11,6 +12,9 @@ const router = Router();
 
 // GET /api/themes/active - Récupérer le thème actif (accessible publiquement)
 router.get('/active', getActiveTheme);
+
+// GET /api/themes/notification-icon - Icône dynamique des notifications système (publique)
+router.get('/notification-icon', getNotificationIcon);
 
 // GET /api/themes - Lister tous les thèmes (admin/superadmin)
 router.get('/', isAuthenticated, isAdmin, listThemes);

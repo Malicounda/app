@@ -9,6 +9,8 @@
  * 3. Cohérence avec le serveur (`lastOffsetMs`) et le timestamp du fix GPS satellite.
  */
 
+import { getSystemMessage } from "./systemMessages";
+
 const TRUSTED_CLOCK_STORAGE_KEY = "scodi_trusted_clock_v1";
 
 /** Tolérance maximale autorisée entre l'appareil et la référence (15 minutes). */
@@ -47,6 +49,15 @@ interface SessionClockAnchor {
 
 const DEFAULT_USER_MESSAGE =
   "Date et heure de votre appareil incorrectes. Veuillez activer la date et l'heure automatiques dans les paramètres de votre appareil, puis réessayer.";
+
+function resolveClockTamperMessage(): string {
+  try {
+    const resolved = getSystemMessage("clock_tamper_error").body;
+    return resolved && resolved.trim().length > 0 ? resolved : DEFAULT_USER_MESSAGE;
+  } catch {
+    return DEFAULT_USER_MESSAGE;
+  }
+}
 
 let sessionAnchor: SessionClockAnchor | null = null;
 let memoryStoredAnchor: StoredClockAnchor | null = null;
@@ -204,7 +215,7 @@ export function checkDeviceClockIntegrity(
       reason: "rolled_back",
       skewMinutes,
       trustedNowMs,
-      userMessage: DEFAULT_USER_MESSAGE,
+      userMessage: resolveClockTamperMessage(),
     };
   }
 
@@ -218,7 +229,7 @@ export function checkDeviceClockIntegrity(
         reason: "session_jump",
         skewMinutes: Math.round(diffMs / 60_000),
         trustedNowMs,
-        userMessage: DEFAULT_USER_MESSAGE,
+        userMessage: resolveClockTamperMessage(),
       };
     }
   }
@@ -234,7 +245,7 @@ export function checkDeviceClockIntegrity(
       reason: "offset_skew",
       skewMinutes: Math.round(Math.abs(stored.lastOffsetMs) / 60_000),
       trustedNowMs,
-      userMessage: DEFAULT_USER_MESSAGE,
+      userMessage: resolveClockTamperMessage(),
     };
   }
 
@@ -251,7 +262,7 @@ export function checkDeviceClockIntegrity(
         reason: "gps_skew",
         skewMinutes: Math.round(gpsDiffMs / 60_000),
         trustedNowMs,
-        userMessage: DEFAULT_USER_MESSAGE,
+        userMessage: resolveClockTamperMessage(),
       };
     }
   }

@@ -11,6 +11,7 @@ import { initNotificationAudioUnlock, playNotificationSound } from '../lib/notif
 import { syncClientScreenProtection } from '../lib/deviceSecurityClient';
 import { toast as sonnerToast } from 'sonner';
 import { resolveFcmDataToRoute, triggerDeepLinkNavigation } from '../lib/mobileDeepLink';
+import { resolveAppBranding } from '../lib/domainIcons';
 
 const VAPID_PUBLIC_KEY =
   'BNcXB8lrjG6n81HfH7lTfqSB-yT3ucZj23LNcfD2NSrAiiZxIHmX63svFrUdGfUuThsi6kCWYD0TRvtKCAk9P9A';
@@ -417,9 +418,10 @@ export function useNotifications(enabled = true, userId?: number | null) {
             Notification.permission === 'granted'
           ) {
             try {
+              const dynamicIcon = resolveAppBranding().notificationIconUrl || '/scodi-icon-192.png';
               const browserNotif = new Notification(title, {
                 body,
-                icon: '/scodi-icon-192.png',
+                icon: dynamicIcon,
                 silent: false,
               });
               browserNotif.onclick = () => {

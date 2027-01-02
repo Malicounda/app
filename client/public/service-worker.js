@@ -556,10 +556,12 @@ self.addEventListener('push', (event) => {
   if (event.data) {
     try {
       const data = event.data.json();
+      const dynamicIcon = data.icon || '/api/themes/notification-icon';
+      const dynamicBadge = data.badge || '/api/themes/notification-icon';
       const options = {
         body: data.body,
-        icon: '/logo_forets.png',
-        badge: '/scodi-icon-192.png',
+        icon: dynamicIcon,
+        badge: dynamicBadge,
         vibrate: [100, 50, 100],
         data: {
           url: data.data?.url || '/alerts',
