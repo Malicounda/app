@@ -3940,12 +3940,22 @@ export default function NationalStatistics({
     return () => { if (el) el.classList.remove('page-frame-wide'); };
   }, [embedded]);
 
+  const tabScrollCls = embedded ? "space-y-4" : "scodi-table-tab-scroll space-y-4 pb-3";
+
   return (
-    <div ref={rootRef} className={embedded ? "w-full" : "w-full py-4"} id={embedded ? "pilotage-chasse-stats" : "national-print"}>
-        <div className="flex flex-col space-y-4">
-          <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
+    <div
+      ref={rootRef}
+      className={embedded ? "w-full" : "scodi-table-page w-full py-3"}
+      id={embedded ? "pilotage-chasse-stats" : "national-print"}
+    >
+        <div className={embedded ? "flex flex-col space-y-4" : "flex-1 min-h-0 flex flex-col"}>
+          <Tabs
+            value={activeTab}
+            onValueChange={setActiveTab}
+            className={embedded ? "space-y-4" : "scodi-table-tabs gap-3"}
+          >
             {!hideEmbeddedTabs && (
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="shrink-0 flex flex-wrap items-center justify-between gap-3">
             <div className="overflow-x-auto">
             <TabsList className="border border-slate-300 rounded-xl bg-white shadow-none p-1 inline-grid grid-flow-col auto-cols-max gap-1 min-w-[640px]">
               {!embedded && (
@@ -4023,11 +4033,11 @@ export default function NationalStatistics({
             </div>
             )}
 
-            <TabsContent value="overview" className="space-y-4">
+            <TabsContent value="overview" className={tabScrollCls}>
               <NationalOverviewSection regionScope={territorialScope?.region} />
             </TabsContent>
 
-            <TabsContent value="pression" className="space-y-4">
+            <TabsContent value="pression" className={tabScrollCls}>
               <PressureCrossAnalysisTab
                 isLoading={sbrLoading}
                 rows={(speciesByRegion || [])
@@ -4053,7 +4063,7 @@ export default function NationalStatistics({
                   })}
               />
             </TabsContent>
-            <TabsContent value="infractions" className="space-y-4">
+            <TabsContent value="infractions" className={tabScrollCls}>
               <Card>
                 <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                   <CardTitle className="flex items-center gap-2">
@@ -4526,7 +4536,7 @@ export default function NationalStatistics({
                 </DialogContent>
               </Dialog>
             </TabsContent>
-            <TabsContent value="recette" className="space-y-4">
+            <TabsContent value="recette" className={tabScrollCls}>
               <Card>
                 <CardHeader className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between pb-3">
                   <div className="flex flex-wrap items-center gap-4">
@@ -4832,7 +4842,7 @@ export default function NationalStatistics({
                 </CardContent>
               </Card>
             </TabsContent>
-            <TabsContent value="alertes" className="space-y-4">
+            <TabsContent value="alertes" className={tabScrollCls}>
               <Card>
                 <CardHeader className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between pb-3">
                   <CardTitle className="flex items-center gap-2 shrink-0">
@@ -4999,7 +5009,7 @@ export default function NationalStatistics({
                 </CardContent>
               </Card>
             </TabsContent>
-            <TabsContent value="categories" className="space-y-4">
+            <TabsContent value="categories" className={tabScrollCls}>
               {Boolean(territorialScope) || showCategoriesAnalysis ? (
                   <div className="space-y-4">
                     {(() => {
@@ -5517,7 +5527,7 @@ export default function NationalStatistics({
               </div>
               )}
             </TabsContent>
-            <TabsContent value="regions">
+            <TabsContent value="regions" className={tabScrollCls}>
               <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden text-slate-950">
                 <CardHeader className="pb-3 pt-4 px-4 sm:px-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div>
@@ -5890,7 +5900,7 @@ export default function NationalStatistics({
               </Card>
             </TabsContent>
 
-            <TabsContent value="especes">
+            <TabsContent value="especes" className={tabScrollCls}>
               <Card className="bg-white border border-slate-300 shadow-none rounded-xl overflow-hidden text-slate-950">
                 <CardHeader className="pb-3 pt-4 px-4 sm:px-5 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-2.5">
@@ -6142,7 +6152,7 @@ export default function NationalStatistics({
               </Card>
             </TabsContent>
 
-            <TabsContent value="armes" className="space-y-4">
+            <TabsContent value="armes" className={tabScrollCls}>
               <Card>
                 <CardHeader className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between pb-3">
                   <CardTitle className="flex items-center gap-2 shrink-0">

@@ -1054,6 +1054,21 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
               </span>
               <span className={labelCls}>Historique</span>
             </Link>
+
+            <Link
+              href="/archives"
+              onClick={handleLinkClick}
+              className={location === '/archives' ? activeLinkStyle : linkStyle}
+            >
+              <span className={iconWrapCls}>
+                {location === '/archives' ? (
+                  <FolderOpen className={cn('text-emerald-700', iconSize)} />
+                ) : (
+                  <Folder className={cn('text-emerald-700', iconSize)} />
+                )}
+              </span>
+              <span className={labelCls}>Archives</span>
+            </Link>
           </>
         )}
 
@@ -1248,6 +1263,21 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
                 <HistoryIcon className={cn('text-amber-500', iconSize)} />
               </span>
               <span className={labelCls}>Historique</span>
+            </Link>
+
+            <Link
+              href="/archives"
+              onClick={handleLinkClick}
+              className={location === '/archives' ? activeLinkStyle : linkStyle}
+            >
+              <span className={iconWrapCls}>
+                {location === '/archives' ? (
+                  <FolderOpen className={cn('text-emerald-700', iconSize)} />
+                ) : (
+                  <Folder className={cn('text-emerald-700', iconSize)} />
+                )}
+              </span>
+              <span className={labelCls}>Archives</span>
             </Link>
           </>
         )}

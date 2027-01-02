@@ -531,6 +531,8 @@ export default function MainLayout({ children, hideMinistryHeader = false }: Mai
                 normalizedPath === '/sector-agents' ||
                 normalizedPath === '/accounts' ||
                 normalizedPath === '/archives' ||
+                normalizedPath === '/statistics' ||
+                normalizedPath === '/sous-secteur/statistiques' ||
                 normalizedPath === '/history' ||
                 normalizedPath === '/admin/history' ||
                 normalizedPath === '/changeprofil' ||

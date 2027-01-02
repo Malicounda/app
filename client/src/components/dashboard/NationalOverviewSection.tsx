@@ -22,10 +22,10 @@ import { useAuth } from "@/contexts/AuthContext";
 import { apiRequest } from "@/lib/api";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import {
-  Activity,
-  Archive,
+  CalendarRange,
   Compass,
   Crosshair,
+  Folder,
   MapPin,
   TrendingDown,
   TrendingUp,
@@ -113,7 +113,7 @@ interface OverviewTrendsResponse {
 
 type TrendAxis = "revenues" | "hunters" | "permits" | "prelevements" | "faleme" | "pression";
 type Granularity = "yearly" | "monthly";
-type YearSpan = "5" | "10" | "all";
+type YearSpan = "5" | "10" | "20" | "30" | "all" | "custom";
 type PrelevMode = "total" | "families";
 type RevenueMode = "total" | "streams" | "permits_detail" | "amodiation_detail";
 type PrelevCategory = "all" | "petite_chasse" | "gibier_eau" | "grande_chasse";
@@ -166,6 +166,10 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
   const [axis, setAxis] = useState<TrendAxis>("revenues");
   const [granularity, setGranularity] = useState<Granularity>("yearly");
   const [yearSpan, setYearSpan] = useState<YearSpan>("all");
+  const [customFromYear, setCustomFromYear] = useState<number | null>(null);
+  const [customToYear, setCustomToYear] = useState<number | null>(null);
+  const [rangeMenuOpen, setRangeMenuOpen] = useState(false);
+  const rangeMenuRef = useRef<HTMLDivElement | null>(null);
   const [revenueMode, setRevenueMode] = useState<RevenueMode>("total");
   const [prelevMode, setPrelevMode] = useState<PrelevMode>("total");
   const [prelevCategory, setPrelevCategory] = useState<PrelevCategory>("all");
@@ -325,11 +329,68 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
     );
   };
 
+  const availableYears = useMemo<number[]>(() => {
+    const yrs = (data?.yearly || [])
+      .map((p) => Number(p.year))
+      .filter((y) => Number.isFinite(y));
+    return Array.from(new Set(yrs)).sort((a, b) => a - b);
+  }, [data?.yearly]);
+
+  const dynamicYearSpanButtons = useMemo<Array<{ id: YearSpan; label: string }>>(() => {
+    const total = availableYears.length;
+    const btns: Array<{ id: YearSpan; label: string }> = [
+      { id: "5", label: "5 ans" },
+      { id: "10", label: "10 ans" },
+    ];
+    if (total >= 15) btns.push({ id: "20", label: "20 ans" });
+    if (total >= 25) btns.push({ id: "30", label: "30 ans" });
+    btns.push({ id: "all", label: "Tout" });
+    return btns;
+  }, [availableYears.length]);
+
+  useEffect(() => {
+    if (!rangeMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (rangeMenuRef.current && !rangeMenuRef.current.contains(e.target as Node)) {
+        setRangeMenuOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setRangeMenuOpen(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleEsc);
+    };
+  }, [rangeMenuOpen]);
+
+  const openCustomRangeMenu = () => {
+    if (availableYears.length > 0) {
+      if (customFromYear === null || !availableYears.includes(customFromYear)) {
+        setCustomFromYear(availableYears[0]);
+      }
+      if (customToYear === null || !availableYears.includes(customToYear)) {
+        setCustomToYear(availableYears[availableYears.length - 1]);
+      }
+    }
+    setRangeMenuOpen((prev) => !prev);
+  };
+
   const rawSeries = useMemo<TrendPoint[]>(() => {
     if (!data) return [];
     const base = granularity === "monthly" ? data.monthly || [] : data.yearly || [];
-    const sliced =
-      granularity === "yearly" && yearSpan !== "all" ? base.slice(-Number(yearSpan)) : base;
+    let sliced = base;
+    if (granularity === "yearly") {
+      if (yearSpan === "custom" && customFromYear !== null && customToYear !== null) {
+        const minY = Math.min(customFromYear, customToYear);
+        const maxY = Math.max(customFromYear, customToYear);
+        sliced = base.filter((p) => p.year >= minY && p.year <= maxY);
+      } else if (yearSpan !== "all" && yearSpan !== "custom") {
+        sliced = base.slice(-Number(yearSpan));
+      }
+    }
     return sliced.map((p) => {
       const petiteVals = [
         p.prelevColumbides,
@@ -344,7 +405,7 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
         : null;
       return { ...p, prelevPetiteChasseTotal };
     });
-  }, [data, granularity, yearSpan]);
+  }, [data, granularity, yearSpan, customFromYear, customToYear]);
 
   const chartSeries = useMemo<TrendPoint[]>(() => {
     if (granularity === "monthly") return rawSeries;
@@ -676,19 +737,16 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
               </div>
 
               {granularity === "yearly" && (
-                <div className="inline-flex rounded-lg border border-slate-300 bg-slate-50 p-0.5">
-                  {(
-                    [
-                      { id: "5", label: "5 ans" },
-                      { id: "10", label: "10 ans" },
-                      { id: "all", label: "Tout" },
-                    ] as Array<{ id: YearSpan; label: string }>
-                  ).map((sp) => (
+                <div ref={rangeMenuRef} className="relative inline-flex rounded-lg border border-slate-300 bg-slate-50 p-0.5">
+                  {dynamicYearSpanButtons.map((sp) => (
                     <button
                       key={sp.id}
                       type="button"
-                      onClick={() => setYearSpan(sp.id)}
-                      className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors border ${
+                      onClick={() => {
+                        setYearSpan(sp.id);
+                        setRangeMenuOpen(false);
+                      }}
+                      className={`px-2.5 py-1 rounded-md text-xs font-semibold transition-colors border whitespace-nowrap ${
                         yearSpan === sp.id
                           ? activePillCls
                           : "border-transparent text-slate-800 hover:text-slate-950"
@@ -697,6 +755,104 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
                       {sp.label}
                     </button>
                   ))}
+
+                  {availableYears.length >= 2 && (
+                    <button
+                      type="button"
+                      onClick={openCustomRangeMenu}
+                      title="Choisir une période personnalisée (De - À)"
+                      className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold transition-colors border whitespace-nowrap ${
+                        yearSpan === "custom"
+                          ? activePillCls
+                          : "border-transparent text-slate-800 hover:text-slate-950"
+                      }`}
+                    >
+                      <CalendarRange className="h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        {yearSpan === "custom" && customFromYear !== null && customToYear !== null
+                          ? `${Math.min(customFromYear, customToYear)} - ${Math.max(customFromYear, customToYear)}`
+                          : "Période"}
+                      </span>
+                    </button>
+                  )}
+
+                  {rangeMenuOpen && availableYears.length >= 2 && (
+                    <div className="absolute right-0 top-full mt-1.5 z-50 w-[260px] max-w-[calc(100vw-2rem)] rounded-xl border border-slate-200 bg-white p-3 shadow-lg space-y-2.5">
+                      <div className="text-[11px] font-bold uppercase tracking-wide text-slate-600">
+                        Plage personnalisée ({availableYears[0]} - {availableYears[availableYears.length - 1]})
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="space-y-1 text-[11px] font-semibold text-slate-700">
+                          <span>De</span>
+                          <select
+                            value={customFromYear ?? availableYears[0]}
+                            onChange={(e) => {
+                              const nextFrom = Number(e.target.value);
+                              setCustomFromYear(nextFrom);
+                              if (customToYear !== null && nextFrom > customToYear) {
+                                setCustomToYear(nextFrom);
+                              }
+                              setYearSpan("custom");
+                            }}
+                            className="w-full h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-600"
+                          >
+                            {availableYears.map((yr) => (
+                              <option key={`from-${yr}`} value={yr}>
+                                {yr}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                        <label className="space-y-1 text-[11px] font-semibold text-slate-700">
+                          <span>À</span>
+                          <select
+                            value={customToYear ?? availableYears[availableYears.length - 1]}
+                            onChange={(e) => {
+                              const nextTo = Number(e.target.value);
+                              setCustomToYear(nextTo);
+                              if (customFromYear !== null && nextTo < customFromYear) {
+                                setCustomFromYear(nextTo);
+                              }
+                              setYearSpan("custom");
+                            }}
+                            className="w-full h-8 rounded-lg border border-slate-300 bg-white px-2 text-xs font-semibold text-slate-900 focus:outline-none focus:ring-1 focus:ring-emerald-600"
+                          >
+                            {availableYears.map((yr) => (
+                              <option key={`to-${yr}`} value={yr}>
+                                {yr}
+                              </option>
+                            ))}
+                          </select>
+                        </label>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setYearSpan("all");
+                            setRangeMenuOpen(false);
+                          }}
+                          className="text-[11px] font-semibold text-slate-600 hover:text-slate-950"
+                        >
+                          Tout afficher
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (customFromYear === null) setCustomFromYear(availableYears[0]);
+                            if (customToYear === null) {
+                              setCustomToYear(availableYears[availableYears.length - 1]);
+                            }
+                            setYearSpan("custom");
+                            setRangeMenuOpen(false);
+                          }}
+                          className="rounded-lg bg-emerald-700 hover:bg-emerald-800 text-white px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap"
+                        >
+                          Appliquer
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -705,16 +861,21 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
                 onClick={() => setLiveModalOpen(true)}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-emerald-50 text-xs font-semibold text-slate-950 whitespace-nowrap"
               >
-                <Activity className="h-3.5 w-3.5 text-emerald-800 shrink-0" />
+                <span
+                  aria-hidden="true"
+                  className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full border border-emerald-600 bg-emerald-50/70 shrink-0"
+                >
+                  <span className="h-1.5 w-1.5 rounded-full bg-slate-950" />
+                </span>
                 Campagne en live
               </button>
 
               {isAdminUser && !regionScope && (
                 <Link
                   href="/archives"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-900"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-900 whitespace-nowrap"
                 >
-                  <Archive className="h-3.5 w-3.5 text-emerald-800" />
+                  <Folder className="h-3.5 w-3.5 text-emerald-700 fill-emerald-100 shrink-0" />
                   Archives
                 </Link>
               )}
@@ -904,7 +1065,7 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
                   href="/archives"
                   className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-100 text-emerald-950 border border-emerald-300 text-xs font-semibold hover:bg-emerald-200"
                 >
-                  <Archive className="h-3.5 w-3.5" />
+                  <Folder className="h-3.5 w-3.5 text-emerald-700 fill-emerald-100 shrink-0" />
                   Importer l'historique pluriannuel (Archives)
                 </Link>
               )}
@@ -1669,7 +1830,12 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
         <DialogContent className="w-[calc(100%-2rem)] max-w-2xl max-h-[85vh] overflow-y-auto bg-white text-slate-950">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-slate-950 flex items-center gap-2">
-              <Activity className="h-4 w-4 text-emerald-800" />
+              <span
+                aria-hidden="true"
+                className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-emerald-600 bg-emerald-50/70 shrink-0"
+              >
+                <span className="h-2 w-2 rounded-full bg-slate-950" />
+              </span>
               Campagne en live ({data?.currentYear || new Date().getFullYear()})
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-700">

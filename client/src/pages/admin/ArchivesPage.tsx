@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useAuth } from "@/contexts/AuthContext";
 import { apiRequest } from "@/lib/api";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
 import { exportMultiSheetXlsx, exportToCsv } from "@/utils/export";
@@ -30,6 +31,7 @@ import {
   FolderKanban,
   LayoutGrid,
   List,
+  Lock,
   Pencil,
   Plus,
   Search,
@@ -92,6 +94,15 @@ interface ArchivesApiResponse {
   count: number;
   yearRange: { min: number; max: number } | null;
   rows: ChasseArchiveRecord[];
+  scope?: {
+    level: string;
+    label: string;
+    region?: string | null;
+    departement?: string | null;
+    arrondissement?: string | null;
+    commune?: string | null;
+    readOnly?: boolean;
+  };
   summary: {
     recettes: { count: number; total: number; mean: number; stdDev: number; cvPct: number; min: number; max: number };
     hunters: { count: number; total: number; mean: number; stdDev: number; cvPct: number; min: number; max: number };
@@ -274,7 +285,21 @@ function recordToForm(r: ChasseArchiveRecord): FormState {
   };
 }
 
-export default function ArchivesPage() {
+export interface ArchivesPageProps {
+  embedded?: boolean;
+  scopeOverride?: {
+    level?: string;
+    region?: string | null;
+    departement?: string | null;
+    arrondissement?: string | null;
+    commune?: string | null;
+    territoryDisplay?: string | null;
+  } | null;
+}
+
+export default function ArchivesPage({ embedded = false, scopeOverride = null }: ArchivesPageProps = {}) {
+  const { user } = useAuth();
+  const isAdminEditor = user?.role === "admin" && !embedded;
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -319,23 +344,57 @@ export default function ArchivesPage() {
   const [isParsingPressure, setIsParsingPressure] = useState(false);
   const [deletePressureYear, setDeletePressureYear] = useState<number | null>(null);
 
+  const territorialQueryString = useMemo(() => {
+    if (!embedded || user?.role !== "admin" || !scopeOverride) return "";
+    const params = new URLSearchParams();
+    if (scopeOverride.region) params.set("region", scopeOverride.region);
+    if (scopeOverride.departement) params.set("departement", scopeOverride.departement);
+    if (scopeOverride.arrondissement) params.set("arrondissement", scopeOverride.arrondissement);
+    if (scopeOverride.commune) params.set("commune", scopeOverride.commune);
+    const qs = params.toString();
+    return qs ? `?${qs}` : "";
+  }, [embedded, user?.role, scopeOverride]);
+
+  const archivesEndpoint = isAdminEditor
+    ? "/api/archives/chasse"
+    : `/api/archives/chasse/territorial${territorialQueryString}`;
+
   const { data, isLoading } = useQuery<ArchivesApiResponse | null>({
-    queryKey: ["/api/archives/chasse"],
+    queryKey: [isAdminEditor ? "/api/archives/chasse" : "/api/archives/chasse/territorial", territorialQueryString],
     queryFn: async () => {
-      const resp = await apiRequest<ArchivesApiResponse>("GET", "/api/archives/chasse");
+      const resp = await apiRequest<ArchivesApiResponse>("GET", archivesEndpoint);
       if (!(resp as any)?.ok) return null;
       return ((resp as any).data || null) as ArchivesApiResponse | null;
     },
     refetchOnMount: "always",
   });
 
+  const isReadOnly = !isAdminEditor || Boolean(data?.scope?.readOnly);
+  const scopeBadgeLabel =
+    data?.scope?.label ||
+    scopeOverride?.territoryDisplay ||
+    (user?.commune
+      ? `Commune de ${user.commune}`
+      : user?.arrondissement
+        ? `Arrondissement de ${user.arrondissement}`
+        : user?.departement
+          ? `Secteur / Département de ${user.departement}`
+          : user?.region
+            ? `Région de ${user.region}`
+            : "Ma circonscription");
+
+  const pressureRegionQs = useMemo(() => {
+    const reg = scopeOverride?.region || (!isAdminEditor ? user?.region : null);
+    return reg ? `?region=${encodeURIComponent(String(reg))}` : "";
+  }, [scopeOverride?.region, isAdminEditor, user?.region]);
+
   const { data: pressureArchiveData, isLoading: pressureLoading } = useQuery<{
     archivedYears: Array<{ year: number; campaignLabel: string; total: number; regionsCount: number; speciesCount: number }>;
     archivedRows: Array<{ year: number; campaignLabel: string; region: string; speciesName: string; category: string; quantity: number }>;
   } | null>({
-    queryKey: ["/api/archives/chasse/pressure"],
+    queryKey: ["/api/archives/chasse/pressure", pressureRegionQs],
     queryFn: async () => {
-      const resp = await apiRequest<any>("GET", "/api/archives/chasse/pressure");
+      const resp = await apiRequest<any>("GET", `/api/archives/chasse/pressure${pressureRegionQs}`);
       if (!(resp as any)?.ok) return null;
       return (resp as any).data || null;
     },
@@ -1021,16 +1080,24 @@ export default function ArchivesPage() {
   }, [pressureArchiveData]);
 
   return (
-    <div className="scodi-table-page p-3 sm:p-4 max-w-[1440px] mx-auto w-full text-slate-950 gap-3">
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept=".xlsx,.csv"
-        className="hidden"
-        onChange={handleFileChange}
-      />
+    <div
+      className={
+        embedded
+          ? "flex flex-col h-full min-h-0 p-3 sm:p-4 w-full text-slate-950 gap-3"
+          : "scodi-table-page p-3 sm:p-4 max-w-[1440px] mx-auto w-full text-slate-950 gap-3"
+      }
+    >
+      {!isReadOnly && (
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".xlsx,.csv"
+          className="hidden"
+          onChange={handleFileChange}
+        />
+      )}
 
-      {/* Barre supérieure fixe : Fil d'Ariane + Recherche + Bouton Vue consolidée */}
+      {/* Barre supérieure fixe : Fil d'Ariane + Badge Lecture seule + Recherche + Bouton Vue consolidée */}
       <div className="shrink-0 bg-white border border-slate-200/90 rounded-xl px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 shadow-2xs">
         <div className="flex items-center gap-2 min-w-0 flex-wrap">
           <div className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-950 min-w-0">
@@ -1057,6 +1124,13 @@ export default function ArchivesPage() {
               </>
             )}
           </div>
+
+          {isReadOnly && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-900 whitespace-nowrap shrink-0">
+              <Lock className="h-3 w-3 text-emerald-700 shrink-0" />
+              <span>Lecture seule - {scopeBadgeLabel}</span>
+            </span>
+          )}
 
           {isSingleFolderView && sortedByYearDesc.length > 1 && (
             <div className="inline-flex items-center gap-0.5 rounded-lg border border-slate-200 bg-slate-50 p-0.5 shrink-0">
@@ -1167,16 +1241,18 @@ export default function ArchivesPage() {
                 <option value="hunters_desc">Trier par : Chasseurs (Décroissant)</option>
               </select>
 
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={isParsingFile}
-                className="border-slate-200 bg-white text-slate-900 hover:bg-slate-50 text-xs font-semibold h-8 px-2.5 rounded-lg whitespace-nowrap shrink-0"
-              >
-                <Upload className="h-3.5 w-3.5 mr-1.5 text-slate-700 shrink-0" />
-                {isParsingFile ? "Analyse..." : "Importer"}
-              </Button>
+              {!isReadOnly && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isParsingFile}
+                  className="border-slate-200 bg-white text-slate-900 hover:bg-slate-50 text-xs font-semibold h-8 px-2.5 rounded-lg whitespace-nowrap shrink-0"
+                >
+                  <Upload className="h-3.5 w-3.5 mr-1.5 text-slate-700 shrink-0" />
+                  {isParsingFile ? "Analyse..." : "Importer"}
+                </Button>
+              )}
 
               <Button
                 type="button"
@@ -1208,14 +1284,16 @@ export default function ArchivesPage() {
                 Stats
               </Button>
 
-              <Button
-                type="button"
-                onClick={openAddModal}
-                className="bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold h-8 px-3 rounded-lg whitespace-nowrap shrink-0"
-              >
-                <Plus className="h-3.5 w-3.5 mr-1.5 shrink-0" />
-                Nouveau dossier
-              </Button>
+              {!isReadOnly && (
+                <Button
+                  type="button"
+                  onClick={openAddModal}
+                  className="bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold h-8 px-3 rounded-lg whitespace-nowrap shrink-0"
+                >
+                  <Plus className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+                  Nouveau dossier
+                </Button>
+              )}
             </div>
 
             <span className="text-xs font-medium text-slate-500 whitespace-nowrap">
@@ -1232,8 +1310,10 @@ export default function ArchivesPage() {
           ) : rows.length === 0 ? (
             <div className="flex-1 min-h-0 flex items-center justify-center bg-white rounded-xl border border-slate-200">
               <EmptyArchiveState
-                onImport={() => fileInputRef.current?.click()}
-                onCreate={openAddModal}
+                readOnly={isReadOnly}
+                scopeLabel={scopeBadgeLabel}
+                onImport={!isReadOnly ? () => fileInputRef.current?.click() : undefined}
+                onCreate={!isReadOnly ? openAddModal : undefined}
               />
             </div>
           ) : explorerLayout === "grid" ? (
@@ -1365,27 +1445,29 @@ export default function ArchivesPage() {
                           {tab3Count > 0 ? ` · ${tab3Count} lignes Tab. 3` : ""}
                           {customLinesCount > 0 ? ` · ${customLinesCount} recettes` : ""}
                         </span>
-                        <div
-                          className="inline-flex items-center gap-0.5 shrink-0 opacity-75 group-hover:opacity-100"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => openEditModal(r)}
-                            title={`Modifier la campagne ${r.campaignLabel}`}
-                            className="p-1 rounded hover:bg-slate-100 text-slate-600 hover:text-slate-950"
+                        {!isReadOnly && (
+                          <div
+                            className="inline-flex items-center gap-0.5 shrink-0 opacity-75 group-hover:opacity-100"
+                            onClick={(e) => e.stopPropagation()}
                           >
-                            <Pencil className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setDeleteTarget(r)}
-                            title={`Supprimer le dossier ${r.campaignLabel}`}
-                            className="p-1 rounded hover:bg-rose-50 text-slate-500 hover:text-rose-700"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(r)}
+                              title={`Modifier la campagne ${r.campaignLabel}`}
+                              className="p-1 rounded hover:bg-slate-100 text-slate-600 hover:text-slate-950"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setDeleteTarget(r)}
+                              title={`Supprimer le dossier ${r.campaignLabel}`}
+                              className="p-1 rounded hover:bg-rose-50 text-slate-500 hover:text-rose-700"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </div>
                     </div>
                   );
@@ -1447,7 +1529,11 @@ export default function ArchivesPage() {
                           className="py-2.5 px-3 text-center"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
+                          {isReadOnly ? (
+                            <span className="text-[11px] font-semibold text-emerald-800">Ouvrir</span>
+                          ) : (
+                            <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
+                          )}
                         </td>
                       </tr>
                     ))}
@@ -1497,7 +1583,7 @@ export default function ArchivesPage() {
             </TabsList>
 
             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-              {isSingleFolderView && activeFolderRow && (
+              {!isReadOnly && isSingleFolderView && activeFolderRow && (
                 <Button
                   type="button"
                   variant="outline"
@@ -1527,14 +1613,16 @@ export default function ArchivesPage() {
                 Stats
               </Button>
 
-              <Button
-                type="button"
-                onClick={openAddModal}
-                className="bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold h-8 px-3 rounded-lg whitespace-nowrap"
-              >
-                <Plus className="h-3.5 w-3.5 mr-1.5 shrink-0" />
-                Ajouter une année
-              </Button>
+              {!isReadOnly && (
+                <Button
+                  type="button"
+                  onClick={openAddModal}
+                  className="bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold h-8 px-3 rounded-lg whitespace-nowrap"
+                >
+                  <Plus className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+                  Ajouter une année
+                </Button>
+              )}
             </div>
           </div>
 
@@ -1553,9 +1641,11 @@ export default function ArchivesPage() {
                   <div className="py-10 text-center text-sm text-slate-700">Chargement...</div>
                 ) : huntersPermitsRows.length === 0 ? (
                   <EmptyArchiveState
+                    readOnly={isReadOnly}
+                    scopeLabel={scopeBadgeLabel}
                     campaignLabel={isSingleFolderView ? activeFolderRow?.campaignLabel : undefined}
-                    onEditFolder={isSingleFolderView && activeFolderRow ? () => openEditModal(activeFolderRow) : undefined}
-                    onImport={() => fileInputRef.current?.click()}
+                    onEditFolder={!isReadOnly && isSingleFolderView && activeFolderRow ? () => openEditModal(activeFolderRow) : undefined}
+                    onImport={!isReadOnly ? () => fileInputRef.current?.click() : undefined}
                   />
                 ) : (
                   <div className="scodi-table-scroll">
@@ -1570,7 +1660,7 @@ export default function ArchivesPage() {
                           <th className="py-2.5 px-3 text-right">Permis Résidents</th>
                           <th className="py-2.5 px-3 text-right">Permis Coutumiers</th>
                           <th className="py-2.5 px-3 text-right">Total Permis</th>
-                          <th className="py-2.5 px-3 text-center w-20">Actions</th>
+                          {!isReadOnly && <th className="py-2.5 px-3 text-center w-20">Actions</th>}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-200">
@@ -1586,9 +1676,11 @@ export default function ArchivesPage() {
                             <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.permitsResidents)}</td>
                             <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.permitsCoutumiers)}</td>
                             <td className="py-2 px-3 text-right tabular-nums font-bold">{fmtInt(r.permitsTotal)}</td>
-                            <td className="py-2 px-3 text-center">
-                              <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
-                            </td>
+                            {!isReadOnly && (
+                              <td className="py-2 px-3 text-center">
+                                <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
+                              </td>
+                            )}
                           </tr>
                         ))}
                       </tbody>
@@ -1603,7 +1695,7 @@ export default function ArchivesPage() {
                             <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(huntersPermitsRows, (r) => r.permitsResidents))}</td>
                             <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(huntersPermitsRows, (r) => r.permitsCoutumiers))}</td>
                             <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(huntersPermitsRows, (r) => r.permitsTotal))}</td>
-                            <td className="py-2.5 px-3" />
+                            {!isReadOnly && <td className="py-2.5 px-3" />}
                           </tr>
                         </tfoot>
                       )}
@@ -1629,9 +1721,11 @@ export default function ArchivesPage() {
                 <div className="py-10 text-center text-sm text-slate-700">Chargement...</div>
               ) : prelevRows.length === 0 ? (
                 <EmptyArchiveState
+                  readOnly={isReadOnly}
+                  scopeLabel={scopeBadgeLabel}
                   campaignLabel={isSingleFolderView ? activeFolderRow?.campaignLabel : undefined}
-                  onEditFolder={isSingleFolderView && activeFolderRow ? () => openEditModal(activeFolderRow) : undefined}
-                  onImport={() => fileInputRef.current?.click()}
+                  onEditFolder={!isReadOnly && isSingleFolderView && activeFolderRow ? () => openEditModal(activeFolderRow) : undefined}
+                  onImport={!isReadOnly ? () => fileInputRef.current?.click() : undefined}
                 />
               ) : (
                 <div className="scodi-table-scroll">
@@ -1646,7 +1740,7 @@ export default function ArchivesPage() {
                         <th className="py-2.5 px-3 text-right">Phacochères</th>
                         <th className="py-2.5 px-3 text-right">Pintades</th>
                         <th className="py-2.5 px-3 text-right">Total</th>
-                        <th className="py-2.5 px-3 text-center w-20">Actions</th>
+                        {!isReadOnly && <th className="py-2.5 px-3 text-center w-20">Actions</th>}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
@@ -1660,9 +1754,11 @@ export default function ArchivesPage() {
                           <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.prelevPhacocheres)}</td>
                           <td className="py-2 px-3 text-right tabular-nums">{fmtInt(r.prelevPintades)}</td>
                           <td className="py-2 px-3 text-right tabular-nums font-bold">{fmtInt(r.prelevTotal)}</td>
-                          <td className="py-2 px-3 text-center">
-                            <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
-                          </td>
+                          {!isReadOnly && (
+                            <td className="py-2 px-3 text-center">
+                              <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -1677,7 +1773,7 @@ export default function ArchivesPage() {
                           <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevPhacocheres))}</td>
                           <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevPintades))}</td>
                           <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(avgOf(prelevRows, (r) => r.prelevTotal))}</td>
-                          <td className="py-2.5 px-3" />
+                          {!isReadOnly && <td className="py-2.5 px-3" />}
                         </tr>
                         <tr className="bg-emerald-100/70">
                           <td className="py-2 px-3">TOTAL CUMULÉ</td>
@@ -1688,7 +1784,7 @@ export default function ArchivesPage() {
                           <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevPhacocheres))}</td>
                           <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevPintades))}</td>
                           <td className="py-2 px-3 text-right tabular-nums">{fmtInt(sumOf(prelevRows, (r) => r.prelevTotal))}</td>
-                          <td className="py-2 px-3" />
+                          {!isReadOnly && <td className="py-2 px-3" />}
                         </tr>
                       </tfoot>
                     )}
@@ -1714,9 +1810,11 @@ export default function ArchivesPage() {
                 <div className="py-10 text-center text-sm text-slate-700">Chargement...</div>
               ) : falemeRows.length === 0 ? (
                 <EmptyArchiveState
+                  readOnly={isReadOnly}
+                  scopeLabel={scopeBadgeLabel}
                   campaignLabel={isSingleFolderView ? activeFolderRow?.campaignLabel : undefined}
-                  onEditFolder={isSingleFolderView && activeFolderRow ? () => openEditModal(activeFolderRow) : undefined}
-                  onImport={() => fileInputRef.current?.click()}
+                  onEditFolder={!isReadOnly && isSingleFolderView && activeFolderRow ? () => openEditModal(activeFolderRow) : undefined}
+                  onImport={!isReadOnly ? () => fileInputRef.current?.click() : undefined}
                 />
               ) : (
                 <div className="scodi-table-scroll">
@@ -1727,7 +1825,7 @@ export default function ArchivesPage() {
                         <th className="py-2.5 px-4 text-right">Quota attribué</th>
                         <th className="py-2.5 px-4 text-right">Prélèvement exécuté</th>
                         <th className="py-2.5 px-4 text-right">Taux d'exécution</th>
-                        <th className="py-2.5 px-4 text-center w-24">Actions</th>
+                        {!isReadOnly && <th className="py-2.5 px-4 text-center w-24">Actions</th>}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
@@ -1737,9 +1835,11 @@ export default function ArchivesPage() {
                           <td className="py-2 px-4 text-right tabular-nums">{fmtInt(r.falemeQuota)}</td>
                           <td className="py-2 px-4 text-right tabular-nums font-bold">{fmtInt(r.falemeExecute)}</td>
                           <td className="py-2 px-4 text-right tabular-nums font-bold">{fmtPct(r.falemeTauxPct)}</td>
-                          <td className="py-2 px-4 text-center">
-                            <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
-                          </td>
+                          {!isReadOnly && (
+                            <td className="py-2 px-4 text-center">
+                              <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -1750,7 +1850,7 @@ export default function ArchivesPage() {
                           <td className="py-2.5 px-4 text-right tabular-nums">{fmtInt(avgOf(falemeRows, (r) => r.falemeQuota))}</td>
                           <td className="py-2.5 px-4 text-right tabular-nums">{fmtInt(avgOf(falemeRows, (r) => r.falemeExecute))}</td>
                           <td className="py-2.5 px-4 text-right tabular-nums">{fmtPct(summary?.falemeTauxMean ?? null)}</td>
-                          <td className="py-2.5 px-4" />
+                          {!isReadOnly && <td className="py-2.5 px-4" />}
                         </tr>
                       </tfoot>
                     )}
@@ -1770,23 +1870,27 @@ export default function ArchivesPage() {
                   ? `Recettes encaissées (FCFA) - Campagne ${activeFolderRow?.campaignLabel}`
                   : "Recettes annuelles encaissées de la chasse (FCFA)"}
               </CardTitle>
-              <Button
-                type="button"
-                onClick={() => openAddRevenueLineModal(activeFolderRow?.year)}
-                className="bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold h-8 px-3 self-start sm:self-auto"
-              >
-                <Plus className="h-3.5 w-3.5 mr-1.5" />
-                Nouvelle ligne de recette
-              </Button>
+              {!isReadOnly && (
+                <Button
+                  type="button"
+                  onClick={() => openAddRevenueLineModal(activeFolderRow?.year)}
+                  className="bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold h-8 px-3 self-start sm:self-auto"
+                >
+                  <Plus className="h-3.5 w-3.5 mr-1.5" />
+                  Nouvelle ligne de recette
+                </Button>
+              )}
             </CardHeader>
             <CardContent className="p-0">
               {isLoading ? (
                 <div className="py-10 text-center text-sm text-slate-700">Chargement...</div>
               ) : recettesRows.length === 0 ? (
                 <EmptyArchiveState
+                  readOnly={isReadOnly}
+                  scopeLabel={scopeBadgeLabel}
                   campaignLabel={isSingleFolderView ? activeFolderRow?.campaignLabel : undefined}
-                  onEditFolder={isSingleFolderView && activeFolderRow ? () => openEditModal(activeFolderRow) : undefined}
-                  onImport={() => fileInputRef.current?.click()}
+                  onEditFolder={!isReadOnly && isSingleFolderView && activeFolderRow ? () => openEditModal(activeFolderRow) : undefined}
+                  onImport={!isReadOnly ? () => fileInputRef.current?.click() : undefined}
                 />
               ) : (
                 <div className="overflow-x-auto max-h-[520px] overflow-y-auto">
@@ -1809,7 +1913,9 @@ export default function ArchivesPage() {
                         <th rowSpan={2} className="py-2 px-2.5 text-right align-bottom border-l border-slate-300 whitespace-nowrap">
                           Total (FCFA)
                         </th>
-                        <th rowSpan={2} className="py-2 px-2 text-center align-bottom w-16">Actions</th>
+                        {!isReadOnly && (
+                          <th rowSpan={2} className="py-2 px-2 text-center align-bottom w-16">Actions</th>
+                        )}
                       </tr>
                       <tr className="text-[10px] font-bold uppercase tracking-wide text-slate-700">
                         <th className="py-1.5 px-2 text-right border-l border-slate-300 whitespace-nowrap">P-Chasse</th>
@@ -1861,9 +1967,11 @@ export default function ArchivesPage() {
                           <td className="py-2 px-2.5 text-right tabular-nums font-bold border-l border-slate-300 whitespace-nowrap">
                             {fmtXof(r.recettesFcfa)}
                           </td>
-                          <td className="py-2 px-2 text-center">
-                            <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
-                          </td>
+                          {!isReadOnly && (
+                            <td className="py-2 px-2 text-center">
+                              <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -1904,9 +2012,11 @@ export default function ArchivesPage() {
                           <td className="py-2.5 px-2.5 text-right tabular-nums border-l border-slate-300 whitespace-nowrap">
                             {fmtXof(summary.recettes.mean)}
                           </td>
-                          <td className="py-2.5 px-2 text-center text-[10px] font-semibold text-slate-800 whitespace-nowrap">
-                            CV {summary.recettes.cvPct}%
-                          </td>
+                          {!isReadOnly && (
+                            <td className="py-2.5 px-2 text-center text-[10px] font-semibold text-slate-800 whitespace-nowrap">
+                              CV {summary.recettes.cvPct}%
+                            </td>
+                          )}
                         </tr>
                       </tfoot>
                     )}
@@ -1954,7 +2064,7 @@ export default function ArchivesPage() {
                         </button>
                       ))}
                     </div>
-                    {activeRow && (
+                    {!isReadOnly && activeRow && (
                       <Button
                         type="button"
                         variant="outline"
@@ -1980,7 +2090,7 @@ export default function ArchivesPage() {
                             <th className="py-2 px-3.5 text-left">Grand titre</th>
                             <th className="py-2 px-3.5 text-left">Libellé de la ligne (Sous-titre)</th>
                             <th className="py-2 px-3.5 text-right">Montant (FCFA)</th>
-                            <th className="py-2 px-3 text-center w-16">Action</th>
+                            {!isReadOnly && <th className="py-2 px-3 text-center w-16">Action</th>}
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-200">
@@ -1993,20 +2103,22 @@ export default function ArchivesPage() {
                               <td className="py-2 px-3.5 text-right tabular-nums font-bold whitespace-nowrap">
                                 {fmtXof(line.amount)}
                               </td>
-                              <td className="py-2 px-3 text-center">
-                                <button
-                                  type="button"
-                                  title="Supprimer cette ligne"
-                                  disabled={deleteRevenueLineMutation.isPending}
-                                  onClick={() =>
-                                    activeRow &&
-                                    deleteRevenueLineMutation.mutate({ year: activeRow.year, lineId: line.id })
-                                  }
-                                  className="p-1 rounded hover:bg-rose-100 text-slate-700 hover:text-rose-800"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
-                              </td>
+                              {!isReadOnly && (
+                                <td className="py-2 px-3 text-center">
+                                  <button
+                                    type="button"
+                                    title="Supprimer cette ligne"
+                                    disabled={deleteRevenueLineMutation.isPending}
+                                    onClick={() =>
+                                      activeRow &&
+                                      deleteRevenueLineMutation.mutate({ year: activeRow.year, lineId: line.id })
+                                    }
+                                    className="p-1 rounded hover:bg-rose-100 text-slate-700 hover:text-rose-800"
+                                  >
+                                    <Trash2 className="h-3.5 w-3.5" />
+                                  </button>
+                                </td>
+                              )}
                             </tr>
                           ))}
                         </tbody>
@@ -2018,7 +2130,7 @@ export default function ArchivesPage() {
                             <td className="py-2 px-3.5 text-right tabular-nums whitespace-nowrap">
                               {fmtXof(linesSum)}
                             </td>
-                            <td />
+                            {!isReadOnly && <td />}
                           </tr>
                         </tfoot>
                       </table>
@@ -2045,23 +2157,27 @@ export default function ArchivesPage() {
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
-                <input
-                  ref={pressureFileRef}
-                  type="file"
-                  accept=".xlsx,.csv"
-                  className="hidden"
-                  onChange={handlePressureFileChange}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={isParsingPressure}
-                  onClick={() => pressureFileRef.current?.click()}
-                  className="border-slate-300 bg-white text-slate-900 hover:bg-slate-50 text-xs font-semibold h-8 px-2.5"
-                >
-                  <Upload className="h-3.5 w-3.5 mr-1.5" />
-                  {isParsingPressure ? "Analyse..." : "Importer Tab. 3 (CSV/Excel)"}
-                </Button>
+                {!isReadOnly && (
+                  <>
+                    <input
+                      ref={pressureFileRef}
+                      type="file"
+                      accept=".xlsx,.csv"
+                      className="hidden"
+                      onChange={handlePressureFileChange}
+                    />
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={isParsingPressure}
+                      onClick={() => pressureFileRef.current?.click()}
+                      className="border-slate-300 bg-white text-slate-900 hover:bg-slate-50 text-xs font-semibold h-8 px-2.5"
+                    >
+                      <Upload className="h-3.5 w-3.5 mr-1.5" />
+                      {isParsingPressure ? "Analyse..." : "Importer Tab. 3 (CSV/Excel)"}
+                    </Button>
+                  </>
+                )}
                 <Button
                   type="button"
                   variant="outline"
@@ -2078,8 +2194,10 @@ export default function ArchivesPage() {
                 <div className="py-10 text-center text-sm text-slate-700">Chargement...</div>
               ) : !(pressureArchiveData?.archivedYears?.length) ? (
                 <EmptyArchiveState
+                  readOnly={isReadOnly}
+                  scopeLabel={scopeBadgeLabel}
                   campaignLabel={isSingleFolderView ? activeFolderRow?.campaignLabel : undefined}
-                  onImport={() => pressureFileRef.current?.click()}
+                  onImport={!isReadOnly ? () => pressureFileRef.current?.click() : undefined}
                 />
               ) : (() => {
                 const years = [...pressureArchiveData.archivedYears].sort((a, b) => a.year - b.year);
@@ -2128,7 +2246,7 @@ export default function ArchivesPage() {
                           Campagne {activeFolderRow?.campaignLabel} ({filtered.length} lignes régionales)
                         </span>
                       )}
-                      {effectivePressureYear !== "all" && filtered.length > 0 && (
+                      {!isReadOnly && effectivePressureYear !== "all" && filtered.length > 0 && (
                         <Button
                           type="button"
                           variant="outline"
@@ -2996,12 +3114,16 @@ function RowActions({ onEdit, onDelete }: { onEdit: () => void; onDelete: () => 
 }
 
 function EmptyArchiveState({
+  readOnly = false,
+  scopeLabel,
   onImport,
   onEditFolder,
   onCreate,
   campaignLabel,
 }: {
-  onImport: () => void;
+  readOnly?: boolean;
+  scopeLabel?: string;
+  onImport?: () => void;
   onEditFolder?: () => void;
   onCreate?: () => void;
   campaignLabel?: string;
@@ -3015,45 +3137,53 @@ function EmptyArchiveState({
         <p className="text-sm font-bold text-slate-950">
           {campaignLabel
             ? `Aucune donnée enregistrée pour la campagne ${campaignLabel}`
-            : "Aucune archive enregistrée"}
+            : readOnly && scopeLabel
+              ? `Aucun dossier archivé pour ${scopeLabel}`
+              : "Aucune archive enregistrée"}
         </p>
         <p className="text-xs text-slate-700">
-          {campaignLabel
-            ? "Importez un fichier CSV ou Excel (.xlsx), ou complétez directement les chiffres de ce dossier."
-            : "Importez un fichier CSV ou Excel (.xlsx), ou créez un nouveau dossier de campagne."}
+          {readOnly
+            ? "Les dossiers de votre circonscription apparaissent automatiquement en lecture seule au fil des campagnes enregistrées."
+            : campaignLabel
+              ? "Importez un fichier CSV ou Excel (.xlsx), ou complétez directement les chiffres de ce dossier."
+              : "Importez un fichier CSV ou Excel (.xlsx), ou créez un nouveau dossier de campagne."}
         </p>
       </div>
-      <div className="flex flex-wrap items-center justify-center gap-2">
-        {onEditFolder && (
-          <Button
-            type="button"
-            onClick={onEditFolder}
-            className="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold h-9 whitespace-nowrap"
-          >
-            <Pencil className="h-3.5 w-3.5 mr-1.5 shrink-0" />
-            Compléter cette campagne
-          </Button>
-        )}
-        {!onEditFolder && onCreate && (
-          <Button
-            type="button"
-            onClick={onCreate}
-            className="bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold h-9 whitespace-nowrap"
-          >
-            <Plus className="h-3.5 w-3.5 mr-1.5 shrink-0" />
-            Nouveau dossier
-          </Button>
-        )}
-        <Button
-          type="button"
-          variant="outline"
-          onClick={onImport}
-          className="border-slate-300 text-slate-900 text-xs font-semibold h-9 whitespace-nowrap"
-        >
-          <Upload className="h-3.5 w-3.5 mr-1.5 shrink-0" />
-          Importer CSV / Excel
-        </Button>
-      </div>
+      {!readOnly && (
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {onEditFolder && (
+            <Button
+              type="button"
+              onClick={onEditFolder}
+              className="bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-semibold h-9 whitespace-nowrap"
+            >
+              <Pencil className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+              Compléter cette campagne
+            </Button>
+          )}
+          {!onEditFolder && onCreate && (
+            <Button
+              type="button"
+              onClick={onCreate}
+              className="bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold h-9 whitespace-nowrap"
+            >
+              <Plus className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+              Nouveau dossier
+            </Button>
+          )}
+          {onImport && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={onImport}
+              className="border-slate-300 text-slate-900 text-xs font-semibold h-9 whitespace-nowrap"
+            >
+              <Upload className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+              Importer CSV / Excel
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

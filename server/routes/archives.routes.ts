@@ -828,32 +828,668 @@ export async function listChasseArchives(): Promise<ChasseArchiveRecord[]> {
   return extractRows(res).map(mapDbRow);
 }
 
-// GET /api/archives/chasse - Lire toutes les archives historiques cynégétiques
-router.get('/chasse', isAuthenticated, async (_req: Request, res: Response) => {
-  try {
-    const rows = await listChasseArchives();
-    const recettesVals = rows.map((r) => r.recettesFcfa).filter((v): v is number => v !== null);
-    const huntersVals = rows.map((r) => r.huntersTotal).filter((v): v is number => v !== null);
-    const permitsVals = rows.map((r) => r.permitsTotal).filter((v): v is number => v !== null);
-    const prelevVals = rows.map((r) => r.prelevTotal).filter((v): v is number => v !== null);
-    const falemeTauxVals = rows.map((r) => r.falemeTauxPct).filter((v): v is number => v !== null);
+interface ArchiveScopeInfo {
+  isAdmin: boolean;
+  readOnly: boolean;
+  level: 'national' | 'region' | 'departement' | 'arrondissement' | 'commune' | 'none';
+  region: string | null;
+  departement: string | null;
+  arrondissement: string | null;
+  commune: string | null;
+  label: string;
+}
 
-    return res.json({
-      hasData: rows.length > 0,
-      count: rows.length,
-      yearRange: rows.length > 0 ? { min: rows[0].year, max: rows[rows.length - 1].year } : null,
-      rows,
-      summary: {
-        recettes: computeSeriesStats(recettesVals),
-        hunters: computeSeriesStats(huntersVals),
-        permits: computeSeriesStats(permitsVals),
-        prelevements: computeSeriesStats(prelevVals),
-        falemeTauxMean:
-          falemeTauxVals.length > 0
-            ? Math.round((falemeTauxVals.reduce((a, b) => a + b, 0) / falemeTauxVals.length) * 10) / 10
-            : 0,
-      },
-    });
+function normTerritorialKey(raw: unknown): string {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/^(secteur|region|departement|arrondissement|commune)\s+(de\s+|du\s+|des\s+|d')?/i, '')
+    .replace(/[^a-z0-9]+/g, '');
+}
+
+function matchesTerritorialValue(candidate: unknown, target: string | null): boolean {
+  if (!target) return true;
+  const tn = normTerritorialKey(target);
+  if (!tn || tn === 'toutes' || tn === 'all' || tn === 'national') return true;
+  const cn = normTerritorialKey(candidate);
+  if (!cn) return false;
+  return cn === tn || cn.includes(tn) || tn.includes(cn);
+}
+
+async function resolveUserArchiveScope(req: Request, allowAdminQueryOverride = false): Promise<ArchiveScopeInfo> {
+  const reqUser = (req as any)?.user || {};
+  const userId = Number(reqUser.id || reqUser.userId || 0);
+
+  let dbRow: any = null;
+  if (Number.isInteger(userId) && userId > 0) {
+    const rows = extractRows(
+      await db
+        .execute(
+          sql`SELECT id, role, type, region, departement, arrondissement, commune, service_location, is_super_admin FROM users WHERE id = ${userId} LIMIT 1` as any
+        )
+        .catch(() => [])
+    );
+    dbRow = rows[0] || null;
+  }
+
+  const role = String(dbRow?.role || reqUser.role || '').toLowerCase();
+  const isSuper = Boolean(dbRow?.is_super_admin || reqUser.isSuperAdmin);
+  const isAdminUser = role === 'admin' || isSuper;
+
+  const cleanField = (v: unknown): string | null => {
+    const s = String(v || '').trim();
+    if (!s || ['toutes', 'all', 'national', 'null', 'undefined'].includes(s.toLowerCase())) return null;
+    return s;
+  };
+
+  if (isAdminUser) {
+    if (allowAdminQueryOverride) {
+      const qRegion = cleanField(req.query.region);
+      const qDept = cleanField(req.query.departement);
+      const qArr = cleanField(req.query.arrondissement);
+      const qCom = cleanField(req.query.commune);
+      if (qCom) {
+        return {
+          isAdmin: true,
+          readOnly: true,
+          level: 'commune',
+          region: qRegion,
+          departement: qDept,
+          arrondissement: qArr,
+          commune: qCom,
+          label: `Commune de ${qCom}`,
+        };
+      }
+      if (qArr) {
+        return {
+          isAdmin: true,
+          readOnly: true,
+          level: 'arrondissement',
+          region: qRegion,
+          departement: qDept,
+          arrondissement: qArr,
+          commune: null,
+          label: `Arrondissement de ${qArr}`,
+        };
+      }
+      if (qDept) {
+        return {
+          isAdmin: true,
+          readOnly: true,
+          level: 'departement',
+          region: qRegion,
+          departement: qDept,
+          arrondissement: null,
+          commune: null,
+          label: `Département de ${qDept}`,
+        };
+      }
+      if (qRegion) {
+        return {
+          isAdmin: true,
+          readOnly: true,
+          level: 'region',
+          region: qRegion,
+          departement: null,
+          arrondissement: null,
+          commune: null,
+          label: `Région de ${qRegion}`,
+        };
+      }
+    }
+    return {
+      isAdmin: true,
+      readOnly: false,
+      level: 'national',
+      region: null,
+      departement: null,
+      arrondissement: null,
+      commune: null,
+      label: 'National (DEFCCS)',
+    };
+  }
+
+  const region = cleanField(dbRow?.region ?? reqUser.region);
+  const departement = cleanField(dbRow?.departement ?? reqUser.departement);
+  const arrondissement = cleanField(dbRow?.arrondissement ?? reqUser.arrondissement);
+  const commune = cleanField(dbRow?.commune ?? reqUser.commune);
+
+  if (commune) {
+    return {
+      isAdmin: false,
+      readOnly: true,
+      level: 'commune',
+      region,
+      departement,
+      arrondissement,
+      commune,
+      label: `Commune de ${commune}`,
+    };
+  }
+  if (arrondissement) {
+    return {
+      isAdmin: false,
+      readOnly: true,
+      level: 'arrondissement',
+      region,
+      departement,
+      arrondissement,
+      commune: null,
+      label: `Arrondissement de ${arrondissement}`,
+    };
+  }
+  if (departement) {
+    return {
+      isAdmin: false,
+      readOnly: true,
+      level: 'departement',
+      region,
+      departement,
+      arrondissement: null,
+      commune: null,
+      label: `Secteur / Département de ${departement}`,
+    };
+  }
+  if (region) {
+    return {
+      isAdmin: false,
+      readOnly: true,
+      level: 'region',
+      region,
+      departement: null,
+      arrondissement: null,
+      commune: null,
+      label: `Région de ${region}`,
+    };
+  }
+
+  if (role === 'kpi-observer') {
+    return {
+      isAdmin: false,
+      readOnly: true,
+      level: 'national',
+      region: null,
+      departement: null,
+      arrondissement: null,
+      commune: null,
+      label: 'Périmètre national (Lecture seule)',
+    };
+  }
+
+  return {
+    isAdmin: false,
+    readOnly: true,
+    level: 'none',
+    region: null,
+    departement: null,
+    arrondissement: null,
+    commune: null,
+    label: 'Circonscription non définie',
+  };
+}
+
+function classifySpeciesFamily(name: string): 'canards' | 'columbides' | 'francolins' | 'gangas' | 'phacocheres' | 'pintades' | 'other' {
+  const n = normTerritorialKey(name);
+  if (n.includes('canard') || n.includes('sarcelle') || n.includes('oie') || n.includes('dendrocygne') || n.includes('gibierdeau')) return 'canards';
+  if (n.includes('tourterelle') || n.includes('pigeon') || n.includes('columbide')) return 'columbides';
+  if (n.includes('francolin') || n.includes('perdrix') || n.includes('caille')) return 'francolins';
+  if (n.includes('ganga')) return 'gangas';
+  if (n.includes('phacochere') || n.includes('sanglier')) return 'phacocheres';
+  if (n.includes('pintade')) return 'pintades';
+  return 'other';
+}
+
+function buildArchivesApiPayload(rows: ChasseArchiveRecord[], scope: ArchiveScopeInfo) {
+  const sorted = [...rows].sort((a, b) => a.year - b.year);
+  const recettesVals = sorted.map((r) => r.recettesFcfa).filter((v): v is number => v !== null);
+  const huntersVals = sorted.map((r) => r.huntersTotal).filter((v): v is number => v !== null);
+  const permitsVals = sorted.map((r) => r.permitsTotal).filter((v): v is number => v !== null);
+  const prelevVals = sorted.map((r) => r.prelevTotal).filter((v): v is number => v !== null);
+  const falemeTauxVals = sorted.map((r) => r.falemeTauxPct).filter((v): v is number => v !== null);
+
+  return {
+    hasData: sorted.length > 0,
+    count: sorted.length,
+    yearRange: sorted.length > 0 ? { min: sorted[0].year, max: sorted[sorted.length - 1].year } : null,
+    rows: sorted,
+    scope: {
+      level: scope.level,
+      label: scope.label,
+      region: scope.region,
+      departement: scope.departement,
+      arrondissement: scope.arrondissement,
+      commune: scope.commune,
+      readOnly: scope.readOnly,
+    },
+    summary: {
+      recettes: computeSeriesStats(recettesVals),
+      hunters: computeSeriesStats(huntersVals),
+      permits: computeSeriesStats(permitsVals),
+      prelevements: computeSeriesStats(prelevVals),
+      falemeTauxMean:
+        falemeTauxVals.length > 0
+          ? Math.round((falemeTauxVals.reduce((a, b) => a + b, 0) / falemeTauxVals.length) * 10) / 10
+          : 0,
+    },
+  };
+}
+
+async function listTerritorialChasseArchives(scope: ArchiveScopeInfo): Promise<ChasseArchiveRecord[]> {
+  if (scope.level === 'none') return [];
+  if (scope.level === 'national') {
+    return listChasseArchives();
+  }
+
+  await ensurePressureArchivesTable();
+
+  const matchesScope = (rec: {
+    region?: unknown;
+    departement?: unknown;
+    arrondissement?: unknown;
+    commune?: unknown;
+  }): boolean => {
+    if (scope.commune) {
+      return (
+        matchesTerritorialValue(rec.commune, scope.commune) &&
+        (!scope.region || !rec.region || matchesTerritorialValue(rec.region, scope.region))
+      );
+    }
+    if (scope.arrondissement) {
+      return (
+        matchesTerritorialValue(rec.arrondissement, scope.arrondissement) &&
+        (!scope.region || !rec.region || matchesTerritorialValue(rec.region, scope.region))
+      );
+    }
+    if (scope.departement) {
+      return (
+        matchesTerritorialValue(rec.departement, scope.departement) &&
+        (!scope.region || !rec.region || matchesTerritorialValue(rec.region, scope.region))
+      );
+    }
+    if (scope.region) {
+      return matchesTerritorialValue(rec.region, scope.region);
+    }
+    return false;
+  };
+
+  const [
+    hunterRows,
+    permitRows,
+    taxRows,
+    activityRows,
+    infractionRows,
+    licenceRows,
+    amodPayRows,
+    pressureRows,
+  ] = await Promise.all([
+    db
+      .execute(
+        sql`
+        SELECT
+          h.id,
+          COALESCE(h.category, '') AS category,
+          COALESCE(NULLIF(TRIM(h.created_by_region_snapshot), ''), NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), '')) AS region,
+          COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(h.departement), '')) AS departement,
+          u.arrondissement,
+          u.commune,
+          h.created_at
+        FROM hunters h
+        LEFT JOIN users u ON u.id = h.created_by_user_id
+        WHERE COALESCE(h.is_active, true) = true
+          AND h.created_at IS NOT NULL
+      ` as any
+      )
+      .then(extractRows)
+      .catch(() => []),
+
+    db
+      .execute(
+        sql`
+        SELECT
+          p.id,
+          COALESCE(p.price, 0) AS price,
+          COALESCE(p.type, '') AS permit_type,
+          COALESCE(pc.genre, '') AS pc_genre,
+          COALESCE(pc.name, '') AS pc_name,
+          COALESCE(h.category, '') AS hunter_category,
+          COALESCE(p.issue_date::timestamp, p.created_at) AS issued_at,
+          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), '')) AS region,
+          COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(h.departement), '')) AS departement,
+          u.arrondissement,
+          u.commune
+        FROM permits p
+        LEFT JOIN permit_categories pc ON pc.key = p.category_id
+        LEFT JOIN hunters h ON h.id = p.hunter_id
+        LEFT JOIN users u ON u.id = p.created_by
+        WHERE LOWER(COALESCE(p.status, 'active')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
+          AND COALESCE(p.issue_date::timestamp, p.created_at) IS NOT NULL
+      ` as any
+      )
+      .then(extractRows)
+      .catch(() => []),
+
+    db
+      .execute(
+        sql`
+        SELECT
+          t.id,
+          COALESCE(t.amount, 0) AS amount,
+          COALESCE(t.issue_date::timestamp, t.created_at) AS issued_at,
+          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), '')) AS region,
+          COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(h.departement), '')) AS departement,
+          u.arrondissement,
+          u.commune
+        FROM taxes t
+        LEFT JOIN users u ON u.id = t.created_by
+        LEFT JOIN hunters h ON h.id = t.hunter_id
+        WHERE COALESCE(t.issue_date::timestamp, t.created_at) IS NOT NULL
+      ` as any
+      )
+      .then(extractRows)
+      .catch(() => []),
+
+    db
+      .execute(
+        sql`
+        SELECT
+          ha.id,
+          GREATEST(COALESCE(ha.quantity, 1), 1) AS quantity,
+          COALESCE(NULLIF(TRIM(ha.species_name), ''), 'Non précisée') AS species_name,
+          COALESCE(NULLIF(TRIM(ha.region), ''), NULLIF(TRIM(hu.region), '')) AS region,
+          COALESCE(NULLIF(TRIM(ha.departement), ''), NULLIF(TRIM(hu.departement), '')) AS departement,
+          ha.arrondissement,
+          ha.commune,
+          ha.created_at
+        FROM hunting_activities ha
+        LEFT JOIN hunters hu ON hu.id = ha.hunter_id
+        WHERE ha.created_at IS NOT NULL
+      ` as any
+      )
+      .then(extractRows)
+      .catch(() => []),
+
+    db
+      .execute(
+        sql`
+        SELECT
+          inf.id,
+          COALESCE(inf.montant_chiffre, 0) AS amount,
+          COALESCE(inf.date_infraction::timestamp, inf.created_at) AS inf_date,
+          COALESCE(NULLIF(TRIM(l.region), ''), NULLIF(TRIM(u.region), ''), NULLIF(TRIM(ag.region), '')) AS region,
+          COALESCE(NULLIF(TRIM(l.departement), ''), NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(ag.departement), '')) AS departement,
+          COALESCE(l.arrondissement, u.arrondissement, ag.arrondissement) AS arrondissement,
+          COALESCE(l.commune, u.commune, ag.commune) AS commune
+        FROM infractions inf
+        LEFT JOIN lieux l ON l.id = inf.lieu_id
+        LEFT JOIN users u ON u.id = inf.created_by
+        LEFT JOIN users ag ON ag.id = inf.agent_id
+        WHERE COALESCE(inf.date_infraction::timestamp, inf.created_at) IS NOT NULL
+      ` as any
+      )
+      .then(extractRows)
+      .catch(() => []),
+
+    db
+      .execute(
+        sql`
+        SELECT
+          al.id,
+          COALESCE(al.amount, 0) AS amount,
+          COALESCE(al.licence_date::timestamp, al.confirmed_at, al.created_at) AS paid_at,
+          COALESCE(NULLIF(TRIM(a.region), ''), NULLIF(TRIM(u.region), '')) AS region,
+          u.departement,
+          u.arrondissement,
+          u.commune
+        FROM amodiataire_licences al
+        INNER JOIN amodiataires a ON a.id = al.amodiataire_id
+        LEFT JOIN users u ON u.id = a.created_by
+        WHERE LOWER(COALESCE(al.status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
+          AND COALESCE(al.licence_date::timestamp, al.confirmed_at, al.created_at) IS NOT NULL
+      ` as any
+      )
+      .then(extractRows)
+      .catch(() => []),
+
+    db
+      .execute(
+        sql`
+        SELECT
+          zap.id,
+          COALESCE(zap.amount, 0) AS amount,
+          COALESCE(zap.paid_at::timestamp, zap.confirmed_at, zap.created_at) AS paid_at,
+          COALESCE(NULLIF(TRIM(a.region), ''), NULLIF(TRIM(u.region), '')) AS region,
+          u.departement,
+          u.arrondissement,
+          u.commune
+        FROM zone_amodiation_payments zap
+        INNER JOIN amodiataires a ON a.id = zap.amodiataire_id
+        LEFT JOIN users u ON u.id = a.created_by
+        WHERE LOWER(COALESCE(zap.status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
+          AND COALESCE(zap.paid_at::timestamp, zap.confirmed_at, zap.created_at) IS NOT NULL
+      ` as any
+      )
+      .then(extractRows)
+      .catch(() => []),
+
+    scope.level === 'region' && scope.region
+      ? db
+          .execute(
+            sql`
+            SELECT year, campaign_label, region, species_name, quantity
+            FROM chasse_archives_pression_regionale
+            WHERE quantity > 0
+          ` as any
+          )
+          .then(extractRows)
+          .catch(() => [])
+      : Promise.resolve([]),
+  ]);
+
+  const byYear = new Map<number, ChasseArchiveRecord>();
+  const ensureBucket = (year: number, campaignLabel?: string): ChasseArchiveRecord => {
+    let rec = byYear.get(year);
+    if (!rec) {
+      rec = {
+        year,
+        campaignLabel: campaignLabel || `${year - 1}-${year}`,
+        huntersTouristes: null,
+        huntersResidentsCoutumiers: null,
+        huntersTotal: null,
+        permitsTouristes: null,
+        permitsResidents: null,
+        permitsCoutumiers: null,
+        permitsTotal: null,
+        prelevCanards: null,
+        prelevColumbides: null,
+        prelevFrancolins: null,
+        prelevGangas: null,
+        prelevPhacocheres: null,
+        prelevPintades: null,
+        prelevTotal: null,
+        falemeQuota: null,
+        falemeExecute: null,
+        falemeTauxPct: null,
+        recettesPermisFcfa: null,
+        recettesPermisPetiteChasseFcfa: null,
+        recettesPermisGibierEauFcfa: null,
+        recettesPermisGrandeChasseFcfa: null,
+        recettesTaxesAbattageFcfa: null,
+        recettesAmodiationFcfa: null,
+        recettesLicenceAmodiationFcfa: null,
+        recettesTaxeAmodiationFcfa: null,
+        recettesAutresRedevancesFcfa: null,
+        recettesContentieuxFcfa: null,
+        recettesLignes: [],
+        recettesFcfa: null,
+        source: scope.label,
+        notes: null,
+      };
+      byYear.set(year, rec);
+    }
+    return rec;
+  };
+
+  const addVal = (cur: number | null | undefined, delta: number): number => (cur ?? 0) + delta;
+
+  const yearFromDate = (raw: unknown): number | null => {
+    if (!raw) return null;
+    const d = new Date(raw as any);
+    const y = d.getFullYear();
+    return Number.isInteger(y) && y >= 1990 && y <= 2100 ? y : null;
+  };
+
+  for (const h of hunterRows) {
+    if (!matchesScope(h)) continue;
+    const y = yearFromDate(h.created_at);
+    if (!y) continue;
+    const rec = ensureBucket(y);
+    const cat = normTerritorialKey(h.category);
+    if (cat.includes('tourist')) {
+      rec.huntersTouristes = addVal(rec.huntersTouristes, 1);
+    } else {
+      rec.huntersResidentsCoutumiers = addVal(rec.huntersResidentsCoutumiers, 1);
+    }
+    rec.huntersTotal = addVal(rec.huntersTotal, 1);
+  }
+
+  for (const p of permitRows) {
+    if (!matchesScope(p)) continue;
+    const y = yearFromDate(p.issued_at);
+    if (!y) continue;
+    const rec = ensureBucket(y);
+    const hCat = normTerritorialKey(p.hunter_category || p.pc_name);
+    if (hCat.includes('tourist')) {
+      rec.permitsTouristes = addVal(rec.permitsTouristes, 1);
+    } else if (hCat.includes('coutum')) {
+      rec.permitsCoutumiers = addVal(rec.permitsCoutumiers, 1);
+    } else {
+      rec.permitsResidents = addVal(rec.permitsResidents, 1);
+    }
+    rec.permitsTotal = addVal(rec.permitsTotal, 1);
+
+    const price = Math.round(Number(p.price || 0));
+    if (price > 0) {
+      const pType = normTerritorialKey(`${p.permit_type} ${p.pc_genre} ${p.pc_name}`);
+      if (pType.includes('eau') || pType.includes('water')) {
+        rec.recettesPermisGibierEauFcfa = addVal(rec.recettesPermisGibierEauFcfa, price);
+      } else if (pType.includes('grande')) {
+        rec.recettesPermisGrandeChasseFcfa = addVal(rec.recettesPermisGrandeChasseFcfa, price);
+      } else {
+        rec.recettesPermisPetiteChasseFcfa = addVal(rec.recettesPermisPetiteChasseFcfa, price);
+      }
+      rec.recettesPermisFcfa = addVal(rec.recettesPermisFcfa, price);
+      rec.recettesFcfa = addVal(rec.recettesFcfa, price);
+    }
+  }
+
+  for (const t of taxRows) {
+    if (!matchesScope(t)) continue;
+    const y = yearFromDate(t.issued_at);
+    if (!y) continue;
+    const amount = Math.round(Number(t.amount || 0));
+    if (amount <= 0) continue;
+    const rec = ensureBucket(y);
+    rec.recettesTaxesAbattageFcfa = addVal(rec.recettesTaxesAbattageFcfa, amount);
+    rec.recettesFcfa = addVal(rec.recettesFcfa, amount);
+  }
+
+  for (const inf of infractionRows) {
+    if (!matchesScope(inf)) continue;
+    const y = yearFromDate(inf.inf_date);
+    if (!y) continue;
+    const amount = Math.round(Number(inf.amount || 0));
+    if (amount <= 0) continue;
+    const rec = ensureBucket(y);
+    rec.recettesContentieuxFcfa = addVal(rec.recettesContentieuxFcfa, amount);
+    rec.recettesFcfa = addVal(rec.recettesFcfa, amount);
+  }
+
+  for (const al of licenceRows) {
+    if (!matchesScope(al)) continue;
+    const y = yearFromDate(al.paid_at);
+    if (!y) continue;
+    const amount = Math.round(Number(al.amount || 0));
+    if (amount <= 0) continue;
+    const rec = ensureBucket(y);
+    rec.recettesLicenceAmodiationFcfa = addVal(rec.recettesLicenceAmodiationFcfa, amount);
+    rec.recettesAmodiationFcfa = addVal(rec.recettesAmodiationFcfa, amount);
+    rec.recettesFcfa = addVal(rec.recettesFcfa, amount);
+  }
+
+  for (const zp of amodPayRows) {
+    if (!matchesScope(zp)) continue;
+    const y = yearFromDate(zp.paid_at);
+    if (!y) continue;
+    const amount = Math.round(Number(zp.amount || 0));
+    if (amount <= 0) continue;
+    const rec = ensureBucket(y);
+    rec.recettesTaxeAmodiationFcfa = addVal(rec.recettesTaxeAmodiationFcfa, amount);
+    rec.recettesAmodiationFcfa = addVal(rec.recettesAmodiationFcfa, amount);
+    rec.recettesFcfa = addVal(rec.recettesFcfa, amount);
+  }
+
+  const liveActivityYears = new Set<number>();
+  for (const ha of activityRows) {
+    if (!matchesScope(ha)) continue;
+    const y = yearFromDate(ha.created_at);
+    if (!y) continue;
+    const qty = Math.max(1, Math.round(Number(ha.quantity || 1)));
+    const rec = ensureBucket(y);
+    liveActivityYears.add(y);
+    const fam = classifySpeciesFamily(ha.species_name);
+    if (fam === 'canards') rec.prelevCanards = addVal(rec.prelevCanards, qty);
+    else if (fam === 'columbides') rec.prelevColumbides = addVal(rec.prelevColumbides, qty);
+    else if (fam === 'francolins') rec.prelevFrancolins = addVal(rec.prelevFrancolins, qty);
+    else if (fam === 'gangas') rec.prelevGangas = addVal(rec.prelevGangas, qty);
+    else if (fam === 'phacocheres') rec.prelevPhacocheres = addVal(rec.prelevPhacocheres, qty);
+    else if (fam === 'pintades') rec.prelevPintades = addVal(rec.prelevPintades, qty);
+    rec.prelevTotal = addVal(rec.prelevTotal, qty);
+  }
+
+  // Compléter pour les comptes de niveau régional avec les prélèvements régionaux archivés (Tableau 3) de SA région uniquement
+  if (scope.level === 'region' && scope.region) {
+    for (const pr of pressureRows) {
+      if (!matchesTerritorialValue(pr.region, scope.region)) continue;
+      const y = Number(pr.year);
+      if (!Number.isInteger(y) || liveActivityYears.has(y)) continue;
+      const qty = Math.max(0, Math.round(Number(pr.quantity || 0)));
+      if (qty <= 0) continue;
+      const rec = ensureBucket(y, String(pr.campaign_label || `${y - 1}-${y}`));
+      rec.source = `DEFCCS (${scope.label})`;
+      const fam = classifySpeciesFamily(pr.species_name);
+      if (fam === 'canards') rec.prelevCanards = addVal(rec.prelevCanards, qty);
+      else if (fam === 'columbides') rec.prelevColumbides = addVal(rec.prelevColumbides, qty);
+      else if (fam === 'francolins') rec.prelevFrancolins = addVal(rec.prelevFrancolins, qty);
+      else if (fam === 'gangas') rec.prelevGangas = addVal(rec.prelevGangas, qty);
+      else if (fam === 'phacocheres') rec.prelevPhacocheres = addVal(rec.prelevPhacocheres, qty);
+      else if (fam === 'pintades') rec.prelevPintades = addVal(rec.prelevPintades, qty);
+      rec.prelevTotal = addVal(rec.prelevTotal, qty);
+    }
+  }
+
+  return Array.from(byYear.values()).sort((a, b) => a.year - b.year);
+}
+
+// GET /api/archives/chasse/territorial - Dossiers de campagnes strictement filtrés sur la circonscription du compte connecté (Lecture seule)
+router.get('/chasse/territorial', isAuthenticated, async (req: Request, res: Response) => {
+  try {
+    const scope = await resolveUserArchiveScope(req, true);
+    const rows = await listTerritorialChasseArchives(scope);
+    return res.json(buildArchivesApiPayload(rows, { ...scope, readOnly: true }));
+  } catch (error) {
+    console.error('Erreur GET /api/archives/chasse/territorial:', error);
+    return res.status(500).json({ message: 'Erreur lors du chargement des archives territoriales' });
+  }
+});
+
+// GET /api/archives/chasse - Lire toutes les archives historiques cynégétiques (Admin national, sinon circonscription stricte)
+router.get('/chasse', isAuthenticated, async (req: Request, res: Response) => {
+  try {
+    const scope = await resolveUserArchiveScope(req, false);
+    const rows = scope.isAdmin ? await listChasseArchives() : await listTerritorialChasseArchives(scope);
+    return res.json(buildArchivesApiPayload(rows, scope));
   } catch (error) {
     console.error('Erreur GET /api/archives/chasse:', error);
     return res.status(500).json({ message: 'Erreur lors du chargement des archives cynégétiques' });
@@ -1180,7 +1816,10 @@ router.get('/chasse/pressure', isAuthenticated, async (req: Request, res: Respon
         }
       }
     }
-    const rawRegion = String(req.query.region || '').trim();
+    const userScope = await resolveUserArchiveScope(req, true);
+    const rawRegion = userScope.isAdmin
+      ? String(req.query.region || '').trim()
+      : String(userScope.region || '').trim();
     const normStr = (s: any) =>
       String(s || '')
         .trim()
@@ -1204,6 +1843,9 @@ router.get('/chasse/pressure', isAuthenticated, async (req: Request, res: Respon
         SELECT
           EXTRACT(YEAR FROM ha.created_at)::int AS year,
           COALESCE(NULLIF(TRIM(ha.region), ''), NULLIF(TRIM(hu.region), ''), 'DEFCCS') AS region,
+          COALESCE(NULLIF(TRIM(ha.departement), ''), NULLIF(TRIM(hu.departement), '')) AS departement,
+          ha.arrondissement,
+          ha.commune,
           COALESCE(NULLIF(TRIM(ha.species_name), ''), 'Non précisée') AS species_name,
           COALESCE(NULLIF(TRIM(es.groupe), ''), NULLIF(TRIM(p.type), ''), 'petite_chasse') AS category,
           SUM(GREATEST(COALESCE(ha.quantity, 1), 1))::int AS quantity
@@ -1212,7 +1854,7 @@ router.get('/chasse/pressure', isAuthenticated, async (req: Request, res: Respon
         LEFT JOIN permits p ON p.id = ha.permit_id
         LEFT JOIN especes es ON LOWER(TRIM(es.nom)) = LOWER(TRIM(ha.species_name))
         WHERE ha.created_at IS NOT NULL
-        GROUP BY 1, 2, 3, 4
+        GROUP BY 1, 2, 3, 4, 5, 6, 7
       ` as any).then(extractRows).catch(() => []),
     ]);
 
@@ -1224,25 +1866,38 @@ router.get('/chasse/pressure', isAuthenticated, async (req: Request, res: Respon
     };
 
     const matchesReg = (reg: string) => {
-      if (!targetRegionNorm) return true;
+      if (!userScope.isAdmin && userScope.level === 'none') return false;
+      if (!targetRegionNorm) return userScope.isAdmin || userScope.level === 'national';
       const rn = normStr(reg);
       return Boolean(rn && (rn === targetRegionNorm || rn.includes(targetRegionNorm) || targetRegionNorm.includes(rn)));
     };
 
-    const archivedRows = archivedRes
-      .filter((r) => matchesReg(r.region))
-      .map((r) => ({
-        year: Number(r.year),
-        campaignLabel: String(r.campaign_label || `${Number(r.year) - 1}-${Number(r.year)}`),
-        region: String(r.region || 'DEFCCS').toUpperCase(),
-        speciesName: String(r.species_name || 'Non précisée'),
-        category: normCat(r.category),
-        quantity: Number(r.quantity || 0),
-        source: 'archive' as const,
-      }));
+    const matchesLiveSubScope = (r: any) => {
+      if (userScope.isAdmin || userScope.level === 'national' || userScope.level === 'region') return true;
+      if (userScope.commune) return matchesTerritorialValue(r.commune, userScope.commune);
+      if (userScope.arrondissement) return matchesTerritorialValue(r.arrondissement, userScope.arrondissement);
+      if (userScope.departement) return matchesTerritorialValue(r.departement, userScope.departement);
+      return false;
+    };
+
+    // Les Tableaux 3 DEFCCS sont agrégés par région : visibles par Admin/National et niveau Régional uniquement
+    const archivedRows =
+      !userScope.isAdmin && !['national', 'region'].includes(userScope.level)
+        ? []
+        : archivedRes
+            .filter((r) => matchesReg(r.region))
+            .map((r) => ({
+              year: Number(r.year),
+              campaignLabel: String(r.campaign_label || `${Number(r.year) - 1}-${Number(r.year)}`),
+              region: String(r.region || 'DEFCCS').toUpperCase(),
+              speciesName: String(r.species_name || 'Non précisée'),
+              category: normCat(r.category),
+              quantity: Number(r.quantity || 0),
+              source: 'archive' as const,
+            }));
 
     const liveRows = liveRes
-      .filter((r) => matchesReg(r.region) && Number(r.quantity || 0) > 0)
+      .filter((r) => matchesReg(r.region) && matchesLiveSubScope(r) && Number(r.quantity || 0) > 0)
       .map((r) => ({
         year: Number(r.year) || new Date().getFullYear(),
         campaignLabel: `Campagne live (${Number(r.year) || new Date().getFullYear()})`,

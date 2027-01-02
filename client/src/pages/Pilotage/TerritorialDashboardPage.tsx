@@ -39,6 +39,7 @@ import PilotageSmsPanel from "./PilotageSmsPanel";
 
 const LazyMapPage = lazy(() => import("@/pages/MapPage"));
 const LazyNationalStatistics = lazy(() => import("@/pages/National/NationalStatistics"));
+const LazyArchivesPage = lazy(() => import("@/pages/admin/ArchivesPage"));
 
 interface TerritorialOverviewResponse {
   ok: boolean;
@@ -114,7 +115,7 @@ interface TerritorialOverviewResponse {
 }
 
 type TabKey = "chasse" | "reboisement" | "alerte" | "cites" | "sms" | "map" | `extra:${string}`;
-type ChasseSubTab = "synthese" | "regions" | "categories" | "especes" | "infractions" | "alertes" | "recette" | "armes";
+type ChasseSubTab = "synthese" | "regions" | "categories" | "especes" | "infractions" | "alertes" | "recette" | "armes" | "archives";
 type AlerteSubTab = "synthese" | "inbox";
 
 const NATURE_LABELS: Record<string, string> = {
@@ -913,6 +914,7 @@ export default function TerritorialDashboardPage() {
                   { key: "infractions" as ChasseSubTab, label: "Infractions" },
                   { key: "recette" as ChasseSubTab, label: "Recettes" },
                   { key: "armes" as ChasseSubTab, label: "Armes" },
+                  { key: "archives" as ChasseSubTab, label: "Archives" },
                 ] as const
               ).map((sub) => {
                 const isSubActive = chasseSubTab === sub.key;
@@ -1042,6 +1044,29 @@ export default function TerritorialDashboardPage() {
         <div className="w-full space-y-6">
           {chasseSubTab === "synthese" ? (
             <ChasseExecutiveSection chasse={chasse} />
+          ) : chasseSubTab === "archives" ? (
+            <div className="w-full h-[max(560px,calc(100dvh-210px))] rounded-xl overflow-hidden border border-slate-200 bg-[#f4f6f9]">
+              <Suspense
+                fallback={
+                  <div className="w-full h-full flex items-center justify-center gap-3 text-emerald-800">
+                    <Loader2 className="h-6 w-6 animate-spin text-emerald-600" />
+                    <span className="text-sm font-medium">Chargement des dossiers archivés...</span>
+                  </div>
+                }
+              >
+                <LazyArchivesPage
+                  embedded
+                  scopeOverride={{
+                    level: scope.level,
+                    region: scope.region,
+                    departement: scope.departement,
+                    arrondissement: scope.arrondissement,
+                    commune: scope.commune,
+                    territoryDisplay: scope.territoryDisplay,
+                  }}
+                />
+              </Suspense>
+            </div>
           ) : (
             <Suspense
               fallback={

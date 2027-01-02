@@ -1286,7 +1286,7 @@ function Router() {
         </Route>
         <Route path="/archives">
           <ChasseRoute>
-            <ProtectedRoute adminOnly>
+            <ProtectedRoute adminOrAgentOrSubAgentOnly>
               <ArchivesPage />
             </ProtectedRoute>
           </ChasseRoute>

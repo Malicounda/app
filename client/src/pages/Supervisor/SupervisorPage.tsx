@@ -1,4 +1,5 @@
-import React, { useState, useMemo, useRef, useEffect, useCallback } from "react";
+import React, { useState, useMemo, useRef, useEffect, useCallback, Suspense } from "react";
+import { lazyWithRetry as lazy } from "@/utils/lazyWithRetry";
 import L from "leaflet";
 import "leaflet.markercluster";
 import "leaflet.markercluster/dist/MarkerCluster.css";
@@ -11,6 +12,7 @@ import {
   AlertTriangle,
   Info,
   BookOpen,
+  Folder,
   X,
   MapPin,
   HelpCircle,
@@ -467,6 +469,8 @@ function SupervisorLiveMap({
   );
 }
 
+const LazyArchivesPage = lazy(() => import("@/pages/admin/ArchivesPage"));
+
 export default function SupervisorPage() {
   const { user } = useAuth();
   const [, setLocation] = useLocation();
@@ -487,8 +491,9 @@ export default function SupervisorPage() {
   const [resolutionNote, setResolutionNote] = useState("");
   const [photoZoomUrl, setPhotoZoomUrl] = useState<string | null>(null);
 
-  // Modales existantes conservées (Carnet de suivi + Licence)
+  // Modales existantes conservées (Carnet de suivi + Archives + Licence)
   const [showStatsModal, setShowStatsModal] = useState(false);
+  const [showArchivesModal, setShowArchivesModal] = useState(false);
   const [showLicense, setShowLicense] = useState(false);
   const [monthFilter, setMonthFilter] = useState<string>("all");
   const [timePeriod, setTimePeriod] = useState<"week" | "month" | "year" | "all">("all");
@@ -1011,6 +1016,15 @@ export default function SupervisorPage() {
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowArchivesModal(true)}
+              className="inline-flex items-center justify-center h-8 w-8 rounded-lg border border-slate-200 bg-white text-emerald-700 hover:bg-emerald-50 shrink-0 transition-colors"
+              title="Archives de ma circonscription (Lecture seule)"
+            >
+              <Folder className="h-4 w-4 fill-emerald-100" />
+            </button>
+
             <button
               type="button"
               onClick={() => setShowStatsModal(true)}
@@ -1736,6 +1750,45 @@ export default function SupervisorPage() {
                   </button>
                 ))}
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {showArchivesModal && (
+        <div
+          className="fixed inset-0 z-[10050] bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-2 sm:p-4"
+          onClick={() => setShowArchivesModal(false)}
+        >
+          <div
+            className="w-full max-w-6xl h-[min(90dvh,calc(100dvh-2rem))] bg-[#f4f6f9] rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="shrink-0 bg-white border-b border-slate-200 px-4 py-2.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <Folder className="h-4 w-4 text-emerald-700 fill-emerald-100 shrink-0" />
+                <h3 className="text-sm font-bold text-slate-900 truncate">
+                  Archives de votre circonscription {adminScope.name ? `- ${adminScope.name}` : ""}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowArchivesModal(false)}
+                className="h-8 w-8 rounded-lg hover:bg-slate-100 text-slate-600 flex items-center justify-center shrink-0"
+                aria-label="Fermer les archives"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="flex-1 min-h-0 overflow-hidden">
+              <Suspense
+                fallback={
+                  <div className="h-full flex items-center justify-center text-sm text-slate-600">
+                    Chargement des dossiers archivés...
+                  </div>
+                }
+              >
+                <LazyArchivesPage embedded />
+              </Suspense>
             </div>
           </div>
         </div>
