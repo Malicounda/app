@@ -43,6 +43,12 @@ import {
     ensureNavMenuAndPasswordAuditSchema,
     resolveDisabledNavKeysForUser,
 } from './navMenuRules.controller.js';
+import {
+    ensureAccountDeletionSchema,
+    requestAccountDeletion,
+    submitAccountReactivationRequest,
+    verifyUserPlainPassword,
+} from '../lib/accountDeletion.js';
 import { validateEmailDomainDeliverable } from '../lib/emailDomainValidation.js';
 import {
     isPasswordResetSmtpConfigured,
@@ -282,6 +288,33 @@ export const login = async (req: Request, res: Response) => {
 
         if ((user as any).active === false || (user as any).isActive === false) {
             console.warn(`[LOGIN] Compte inactif pour ${user.username} (role=${user.role})`);
+            try {
+                await ensureAccountDeletionSchema();
+                const delRes = await pg.query(
+                    `SELECT deletion_requested_at, reactivation_requested_at, anonymized_at, is_suspended
+                     FROM users WHERE id = $1 LIMIT 1`,
+                    [user.id]
+                );
+                const delRow = delRes.rows?.[0];
+                if (delRow?.anonymized_at) {
+                    return res.status(401).json({
+                        message: "Ce compte a été définitivement supprimé.",
+                        code: "ACCOUNT_ANONYMIZED",
+                    });
+                }
+                if (delRow?.deletion_requested_at && !delRow?.is_suspended) {
+                    return res.status(403).json({
+                        message: delRow.reactivation_requested_at
+                            ? "Votre compte est désactivé suite à votre demande de suppression. Votre demande de réactivation est déjà en cours d'examen par le Super-Administrateur."
+                            : "Votre compte est actuellement désactivé suite à votre demande de suppression et est en attente de clôture en fin de campagne.",
+                        code: "ACCOUNT_DELETION_PENDING",
+                        deletionRequestedAt: delRow.deletion_requested_at,
+                        reactivationRequestedAt: delRow.reactivation_requested_at || null,
+                    });
+                }
+            } catch {
+                // fallback message classique
+            }
             return res.status(401).json({ message: "Ce compte est actuellement désactivé. Veuillez contacter un administrateur pour le réactiver." });
         }
 
@@ -757,6 +790,21 @@ export const register = async (req: Request, res: Response) => {
         // Vérifier si l'utilisateur existe déjà (username)
         const existingUser = await storage.getUserByUsername(username);
         if (existingUser) {
+            try {
+                await ensureAccountDeletionSchema();
+                const delCheck = await pg.query(
+                    `SELECT deletion_requested_at, anonymized_at FROM users WHERE id = $1 LIMIT 1`,
+                    [existingUser.id]
+                );
+                if (delCheck.rows?.[0]?.deletion_requested_at && !delCheck.rows?.[0]?.anonymized_at) {
+                    return res.status(409).json({
+                        message:
+                            "Une demande de suppression est en cours pour ce dossier (conservation réglementaire jusqu'à clôture de la campagne). Pour réactiver votre compte, connectez-vous et cliquez sur « Demander la réactivation ».",
+                        field: 'username',
+                        code: 'ACCOUNT_DELETION_PENDING',
+                    });
+                }
+            } catch {}
             console.log('[REGISTER] Nom d\'utilisateur déjà pris:', username);
             return res.status(409).json({
                 message: "Ce nom d'utilisateur est déjà utilisé.",
@@ -768,6 +816,21 @@ export const register = async (req: Request, res: Response) => {
         // Vérifier si l'email existe déjà
         const existingEmail = await storage.getUserByEmail(email);
         if (existingEmail) {
+            try {
+                await ensureAccountDeletionSchema();
+                const delCheck = await pg.query(
+                    `SELECT deletion_requested_at, anonymized_at FROM users WHERE id = $1 LIMIT 1`,
+                    [existingEmail.id]
+                );
+                if (delCheck.rows?.[0]?.deletion_requested_at && !delCheck.rows?.[0]?.anonymized_at) {
+                    return res.status(409).json({
+                        message:
+                            "Une demande de suppression est en cours pour cette adresse e-mail (conservation réglementaire jusqu'à clôture de la campagne). Pour réactiver votre compte, connectez-vous et cliquez sur « Demander la réactivation ».",
+                        field: 'email',
+                        code: 'ACCOUNT_DELETION_PENDING',
+                    });
+                }
+            } catch {}
             console.log('[REGISTER] Email déjà utilisé:', email);
             return res.status(409).json({
                 message: "Cette adresse email est déjà utilisée.",
@@ -2909,5 +2972,219 @@ export const regenerateSuperAdminBackupCodesController = async (req: Request, re
     } catch (error) {
         console.error('[AUTH] Erreur regenerateSuperAdminBackupCodes:', error);
         return res.status(500).json({ message: 'Impossible de régénérer les codes de secours.' });
+    }
+};
+
+const requestMyDeletionSchema = z.object({
+    currentPassword: z.string().min(1, 'Veuillez saisir votre mot de passe actuel.'),
+    reason: z.string().max(500).optional().nullable(),
+});
+
+/**
+ * POST /api/auth/me/request-deletion
+ * Permet à un Chasseur ou un Guide authentifié de demander la suppression de son compte.
+ * - Compte sans activité réglementaire : suppression et anonymisation immédiates.
+ * - Compte avec activité réglementaire : désactivation immédiate jusqu'à clôture de campagne par SuperAdmin.
+ */
+export const requestMyAccountDeletionController = async (req: Request, res: Response) => {
+    try {
+        const reqUser = (req as any).user;
+        const userId = Number(reqUser?.id);
+        if (!Number.isInteger(userId) || userId <= 0) {
+            return res.status(401).json({ message: 'Non authentifié.' });
+        }
+
+        const parsed = requestMyDeletionSchema.safeParse(req.body || {});
+        if (!parsed.success) {
+            return res.status(400).json({
+                message: parsed.error.issues[0]?.message || 'Mot de passe actuel requis.',
+            });
+        }
+
+        const userRes = await pg.query(
+            `SELECT id, password, role, is_super_admin FROM users WHERE id = $1 LIMIT 1`,
+            [userId]
+        );
+        const row = userRes.rows?.[0];
+        if (!row) {
+            return res.status(404).json({ message: 'Compte introuvable.' });
+        }
+
+        const roleNorm = String(row.role || '').toLowerCase();
+        if (row.is_super_admin || !['hunter', 'hunting-guide'].includes(roleNorm)) {
+            return res.status(403).json({
+                message: 'La suppression autonome est réservée aux comptes Chasseur et Guide de chasse.',
+            });
+        }
+
+        const pwdOk = await verifyUserPlainPassword(row.password, parsed.data.currentPassword);
+        if (!pwdOk) {
+            return res.status(403).json({ message: 'Mot de passe actuel incorrect.' });
+        }
+
+        const result = await requestAccountDeletion({
+            targetUserId: userId,
+            reason: parsed.data.reason || null,
+            io: req.app.get('io'),
+            userSockets: req.app.get('userSockets'),
+        });
+
+        try {
+            req.session?.destroy(() => {});
+        } catch {}
+        res.clearCookie('scodi_token');
+        res.clearCookie('connect.sid');
+
+        return res.json({
+            ok: true,
+            mode: result.mode,
+            message: result.message,
+        });
+    } catch (error: any) {
+        const status = Number(error?.status) || 500;
+        console.error('[AUTH] Erreur requestMyAccountDeletionController:', error);
+        return res.status(status).json({
+            message: error?.message || 'Impossible de traiter la demande de suppression.',
+        });
+    }
+};
+
+const publicDeletionSchema = z.object({
+    identifier: z.string().min(1, 'Identifiant ou adresse e-mail requis.'),
+    password: z.string().min(1, 'Mot de passe requis.'),
+    reason: z.string().max(500).optional().nullable(),
+});
+
+/**
+ * POST /api/auth/public-account-deletion
+ * Point d'entrée public conforme Google Play (/suppression-compte) pour les Chasseurs et Guides.
+ */
+export const publicAccountDeletionController = async (req: Request, res: Response) => {
+    try {
+        const clientIp = extractClientIp(req);
+        const rl = await checkDistributedRateLimit(`pub_del:${clientIp}`, 10, 15 * 60);
+        if (!rl.allowed) {
+            return res.status(429).json({
+                message: 'Trop de tentatives. Veuillez réessayer dans quelques minutes.',
+            });
+        }
+
+        const parsed = publicDeletionSchema.safeParse(req.body || {});
+        if (!parsed.success) {
+            return res.status(400).json({
+                message: parsed.error.issues[0]?.message || 'Informations incomplètes.',
+            });
+        }
+
+        const cleanId = parsed.data.identifier.trim();
+        await ensureAccountDeletionSchema();
+        const userRes = await pg.query(
+            `SELECT id, password, role, is_super_admin, deletion_requested_at, anonymized_at
+             FROM users
+             WHERE LOWER(username) = LOWER($1)
+                OR LOWER(email) = LOWER($1)
+                OR phone = $1
+             LIMIT 1`,
+            [cleanId]
+        );
+        const row = userRes.rows?.[0];
+        if (!row) {
+            return res.status(401).json({ message: 'Identifiant ou mot de passe incorrect.' });
+        }
+
+        const pwdOk = await verifyUserPlainPassword(row.password, parsed.data.password);
+        if (!pwdOk) {
+            return res.status(401).json({ message: 'Identifiant ou mot de passe incorrect.' });
+        }
+
+        const roleNorm = String(row.role || '').toLowerCase();
+        if (row.is_super_admin || !['hunter', 'hunting-guide'].includes(roleNorm)) {
+            return res.status(403).json({
+                message: 'Cette procédure publique concerne uniquement les comptes Chasseur et Guide de chasse.',
+            });
+        }
+
+        if (row.anonymized_at) {
+            return res.json({
+                ok: true,
+                mode: 'immediate_anonymized',
+                message: 'Ce compte est déjà définitivement supprimé.',
+            });
+        }
+
+        if (row.deletion_requested_at) {
+            return res.json({
+                ok: true,
+                mode: 'deactivated_pending_campaign_end',
+                message:
+                    'Votre demande de suppression est déjà enregistrée et votre compte est désactivé en attente de clôture en fin de campagne.',
+            });
+        }
+
+        const result = await requestAccountDeletion({
+            targetUserId: Number(row.id),
+            reason: parsed.data.reason || null,
+            io: req.app.get('io'),
+            userSockets: req.app.get('userSockets'),
+        });
+
+        return res.json({
+            ok: true,
+            mode: result.mode,
+            message: result.message,
+        });
+    } catch (error: any) {
+        const status = Number(error?.status) || 500;
+        console.error('[AUTH] Erreur publicAccountDeletionController:', error);
+        return res.status(status).json({
+            message: error?.message || 'Impossible de traiter la demande de suppression.',
+        });
+    }
+};
+
+const requestReactivationSchema = z.object({
+    identifier: z.string().min(1, 'Identifiant requis.'),
+    password: z.string().min(1, 'Mot de passe requis.'),
+});
+
+/**
+ * POST /api/auth/request-reactivation
+ * Permet à un Chasseur ou Guide dont le compte est désactivé suite à sa demande de suppression
+ * de solliciter la réactivation auprès du Super-Administrateur.
+ */
+export const requestReactivationController = async (req: Request, res: Response) => {
+    try {
+        const clientIp = extractClientIp(req);
+        const rl = await checkDistributedRateLimit(`req_react:${clientIp}`, 10, 15 * 60);
+        if (!rl.allowed) {
+            return res.status(429).json({
+                message: 'Trop de tentatives. Veuillez réessayer dans quelques minutes.',
+            });
+        }
+
+        const parsed = requestReactivationSchema.safeParse(req.body || {});
+        if (!parsed.success) {
+            return res.status(400).json({
+                message: parsed.error.issues[0]?.message || 'Identifiant et mot de passe requis.',
+            });
+        }
+
+        const result = await submitAccountReactivationRequest({
+            identifier: parsed.data.identifier,
+            password: parsed.data.password,
+            ip: clientIp,
+        });
+
+        return res.json({
+            ok: true,
+            alreadyRequested: result.alreadyRequested,
+            message: result.message,
+        });
+    } catch (error: any) {
+        const status = Number(error?.status) || 500;
+        console.error('[AUTH] Erreur requestReactivationController:', error);
+        return res.status(status).json({
+            message: error?.message || 'Impossible d\'enregistrer la demande de réactivation.',
+        });
     }
 };

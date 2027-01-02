@@ -1,7 +1,7 @@
 import { resolveDomainLoginTarget, usePortalDomains } from "@/hooks/usePortalDomains";
 import { useDomainVisual } from "@/lib/domainIcons";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Eye, EyeOff, Lock, User } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Eye, EyeOff, Loader2, Lock, RotateCcw, User } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useLocation } from "wouter";
@@ -10,6 +10,15 @@ import { z } from "zod";
 import ForgotPasswordDialog from "@/components/auth/ForgotPasswordDialog";
 import LoginDomainsBreadcrumb from "@/components/auth/LoginDomainsBreadcrumb";
 import { Button } from "@/components/ui/button";
+import {
+    Dialog,
+    DialogContent,
+    DialogDescription,
+    DialogFooter,
+    DialogHeader,
+    DialogTitle,
+} from "@/components/ui/dialog";
+import { apiRequest } from "@/lib/queryClient";
 import {
     Form,
     FormControl,
@@ -53,6 +62,15 @@ export default function Login() {
   const showCreateAccount = !isDesktopClient && allowChasseSelfRegistration;
   const [showPassword, setShowPassword] = useState(false);
   const [showForgotPassword, setShowForgotPassword] = useState(false);
+  const [deletionPendingDialog, setDeletionPendingDialog] = useState<{
+    identifier: string;
+    password: string;
+    message: string;
+    deletionRequestedAt?: string | null;
+    reactivationRequestedAt?: string | null;
+  } | null>(null);
+  const [requestingReactivation, setRequestingReactivation] = useState(false);
+  const [reactivationSentMsg, setReactivationSentMsg] = useState<string | null>(null);
   const [, setLocation] = useLocation();
   const [loginTheme, setLoginTheme] = useState<{ bgImage?: string; bgColor?: string; primary?: string }>({});
 
@@ -186,6 +204,19 @@ export default function Login() {
 
       // La redirection est gérée par l'effet ci-dessus qui surveille isAuthenticated et user
     } catch (e: any) {
+      if (e?.body?.code === 'ACCOUNT_DELETION_PENDING') {
+        setReactivationSentMsg(null);
+        setDeletionPendingDialog({
+          identifier: values.identifier,
+          password: values.password || '',
+          message:
+            e?.body?.message ||
+            "Votre compte est actuellement désactivé suite à votre demande de suppression et est en attente de clôture en fin de campagne.",
+          deletionRequestedAt: e?.body?.deletionRequestedAt || null,
+          reactivationRequestedAt: e?.body?.reactivationRequestedAt || null,
+        });
+        return;
+      }
       const msg = String(e?.message || '').toLowerCase();
       if (msg.includes('connexion internet') || msg.includes('offline') || msg.includes('failed to fetch')) {
         toast({
@@ -197,6 +228,36 @@ export default function Login() {
         console.error("Erreur d'authentification:", e);
         // Échec affiché par AppErrorDialog (style Accès refusé)
       }
+    }
+  };
+
+  const handleRequestReactivation = async () => {
+    if (!deletionPendingDialog) return;
+    setRequestingReactivation(true);
+    try {
+      const res = await apiRequest<{ ok: boolean; message: string }>({
+        url: "/api/auth/request-reactivation",
+        method: "POST",
+        silent: true,
+        data: {
+          identifier: deletionPendingDialog.identifier,
+          password: deletionPendingDialog.password,
+        },
+      });
+      setReactivationSentMsg(
+        res?.message || "Votre demande de réactivation a bien été transmise au Super-Administrateur."
+      );
+      setDeletionPendingDialog((prev) =>
+        prev ? { ...prev, reactivationRequestedAt: new Date().toISOString() } : null
+      );
+    } catch (err: any) {
+      toast({
+        title: "Impossible d'envoyer la demande",
+        description: err?.message || "Une erreur est survenue.",
+        variant: "destructive",
+      });
+    } finally {
+      setRequestingReactivation(false);
     }
   };
 
@@ -482,6 +543,84 @@ export default function Login() {
           </div>
         </div>
       </div>
+
+      {/* Modale compte désactivé suite à demande de suppression -> demande de réactivation au SuperAdmin */}
+      <Dialog
+        open={Boolean(deletionPendingDialog)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setDeletionPendingDialog(null);
+            setReactivationSentMsg(null);
+          }
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-md rounded-2xl p-5">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base text-slate-900">
+              <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0" />
+              <span>Compte désactivé (suppression en attente)</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600 pt-1 leading-relaxed">
+              {deletionPendingDialog?.message}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 text-xs text-slate-700">
+            {deletionPendingDialog?.deletionRequestedAt && (
+              <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2">
+                Demande enregistrée le :{" "}
+                <strong>
+                  {new Date(deletionPendingDialog.deletionRequestedAt).toLocaleString("fr-FR")}
+                </strong>
+              </div>
+            )}
+
+            {reactivationSentMsg ? (
+              <div className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-2.5 text-emerald-800 flex items-start gap-2">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 mt-0.5" />
+                <span>{reactivationSentMsg}</span>
+              </div>
+            ) : deletionPendingDialog?.reactivationRequestedAt ? (
+              <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2.5 text-amber-900">
+                Une demande de réactivation est déjà en cours d&apos;examen par le Super-Administrateur.
+              </div>
+            ) : (
+              <p className="text-slate-600 leading-relaxed">
+                Si vous avez changé d&apos;avis avant la clôture définitive de la campagne, vous pouvez demander la réactivation de votre compte auprès du Super-Administrateur.
+              </p>
+            )}
+          </div>
+
+          <DialogFooter className="gap-2 sm:gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setDeletionPendingDialog(null);
+                setReactivationSentMsg(null);
+              }}
+              className="whitespace-nowrap"
+            >
+              Fermer
+            </Button>
+            {!reactivationSentMsg && !deletionPendingDialog?.reactivationRequestedAt && (
+              <Button
+                type="button"
+                disabled={requestingReactivation}
+                onClick={handleRequestReactivation}
+                className="bg-[#0b5d3f] hover:bg-[#094a32] text-white whitespace-nowrap"
+              >
+                {requestingReactivation ? (
+                  <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+                ) : (
+                  <RotateCcw className="h-4 w-4 mr-1.5" />
+                )}
+                Demander la réactivation
+              </Button>
+            )}
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

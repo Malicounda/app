@@ -30,6 +30,7 @@ import {
     Pencil
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import DeleteMyAccountSection from "@/components/profile/DeleteMyAccountSection";
 
 // Cache mémoire de session pour la photo du guide (évite tout rechargement au changement d'onglet)
 const guideProfilePhotoCache = new Map<string, string>();
@@ -776,6 +777,10 @@ export default function GuideProfilePage() {
                         </div>
                     </CardContent>
                 </Card>
+
+                <div className="mt-6">
+                    <DeleteMyAccountSection roleLabel="votre compte Guide de chasse" />
+                </div>
             </div>
             <div className="mt-8 pt-6 border-t border-gray-100 pb-10 flex flex-col items-center gap-0.5 select-none pointer-events-none">
                 <img

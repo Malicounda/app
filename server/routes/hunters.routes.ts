@@ -18,6 +18,13 @@ import { resolveStoredBinary } from '../lib/objectStorage.js';
 import { extractExpectedVersion, sendVersionConflict } from '../lib/optimisticLock.js';
 import { parsePaginationParams, setPaginationHeaders } from '../lib/pagination.js';
 import { getHunterDefaultPassword, getHunterSimplifiedCreationEnabled } from './settings.routes.js';
+import {
+  anonymizeAndCloseAccount,
+  ensureAccountDeletionSchema,
+  getSuperAdminAccountDeletionSummary,
+  reactivateDeletedAccountBySuperAdmin,
+  verifyActorPasswordById,
+} from '../lib/accountDeletion.js';
 
 
 const router = Router();
@@ -102,6 +109,8 @@ router.get('/superadmin/overview', isAuthenticated, async (req: Request, res: Re
     if (!isSuperAdmin) {
       return res.status(403).json({ message: 'Accès réservé au SuperAdmin.' });
     }
+
+    await ensureAccountDeletionSchema();
 
     const renewalCountSql = `
       GREATEST(
@@ -195,8 +204,14 @@ router.get('/superadmin/overview', isAuthenticated, async (req: Request, res: Re
       linked_acc AS (
         SELECT DISTINCT ON (u.hunter_id)
           u.hunter_id,
+          u.id AS account_user_id,
           u.username AS account_username,
-          u.is_active AS account_active
+          u.is_active AS account_active,
+          u.is_suspended AS account_suspended,
+          u.deletion_requested_at AS deletion_requested_at,
+          u.deletion_reason AS deletion_reason,
+          u.reactivation_requested_at AS reactivation_requested_at,
+          u.anonymized_at AS anonymized_at
         FROM users u
         WHERE u.hunter_id IS NOT NULL
         ORDER BY u.hunter_id, u.id ASC
@@ -223,8 +238,14 @@ router.get('/superadmin/overview', isAuthenticated, async (req: Request, res: Re
         COALESCE(NULLIF(TRIM(h.created_by_departement_snapshot), ''), NULLIF(TRIM(cu.departement::text), '')) AS "createdByDepartementSnapshot",
         NULLIF(TRIM(CONCAT_WS(' ', cu.first_name, cu.last_name)), '') AS "createdByFullName",
         cu.username AS "createdByUsername",
+        la.account_user_id AS "accountUserId",
         la.account_username AS "accountUsername",
         la.account_active AS "accountActive",
+        la.account_suspended AS "accountSuspended",
+        la.deletion_requested_at AS "deletionRequestedAt",
+        la.deletion_reason AS "deletionReason",
+        la.reactivation_requested_at AS "reactivationRequestedAt",
+        la.anonymized_at AS "anonymizedAt",
         COALESCE(pa.permits_count, 0) AS "permitsCount",
         COALESCE(pa.active_permits_count, 0) AS "activePermitsCount",
         COALESCE(pa.permits_renewals_count, 0) AS "permitsRenewalsCount",
@@ -283,6 +304,7 @@ router.get('/superadmin/overview', isAuthenticated, async (req: Request, res: Re
       return {
         ...r,
         id: Number(r.id),
+        accountUserId: r.accountUserId ? Number(r.accountUserId) : null,
         createdByName: r.createdByFullName || r.createdByUsername || (serviceLabel || null),
         registeredBy: serviceLabel || null,
         registrationRegion: effectiveRegRegion || null,
@@ -300,10 +322,131 @@ router.get('/superadmin/overview', isAuthenticated, async (req: Request, res: Re
       };
     });
 
-    return res.json({ items });
+    const deletionSummary = await getSuperAdminAccountDeletionSummary();
+
+    return res.json({
+      items,
+      guidePendingItems: deletionSummary.guidePendingItems,
+      deletionSummary: {
+        pendingDeletionCount: deletionSummary.pendingDeletionCount,
+        pendingReactivationCount: deletionSummary.pendingReactivationCount,
+        totalAttentionCount: deletionSummary.totalAttentionCount,
+      },
+    });
   } catch (error) {
     console.error('[GET /api/hunters/superadmin/overview] error:', error);
     return res.status(500).json({ message: 'Impossible de charger la vue complète des chasseurs.' });
+  }
+});
+
+// Compteur léger pour la pastille de notification SuperAdmin (Sidebar "Changement Profil" et onglet "Suivi Chasseurs")
+router.get('/superadmin/deletion-summary', isAuthenticated, async (req: Request, res: Response) => {
+  try {
+    const reqUser: any = req.user as any;
+    const isSuperAdmin =
+      Boolean(reqUser?.isSuperAdmin) ||
+      ['superadmin', 'super-admin', 'super_admin'].includes(String(reqUser?.role || '').toLowerCase());
+    if (!isSuperAdmin) {
+      return res.status(403).json({ message: 'Accès réservé au SuperAdmin.' });
+    }
+    const summary = await getSuperAdminAccountDeletionSummary();
+    return res.json({
+      pendingDeletionCount: summary.pendingDeletionCount,
+      pendingReactivationCount: summary.pendingReactivationCount,
+      totalAttentionCount: summary.totalAttentionCount,
+    });
+  } catch (error) {
+    console.error('[GET /api/hunters/superadmin/deletion-summary] error:', error);
+    return res.status(500).json({ message: 'Impossible de charger le compteur des demandes.' });
+  }
+});
+
+// Réactivation d'un compte désactivé suite à une demande de suppression (SuperAdmin uniquement, mot de passe requis)
+router.post('/superadmin/accounts/:userId/reactivate', isAuthenticated, async (req: Request, res: Response) => {
+  try {
+    const reqUser: any = req.user as any;
+    const isSuperAdmin =
+      Boolean(reqUser?.isSuperAdmin) ||
+      ['superadmin', 'super-admin', 'super_admin'].includes(String(reqUser?.role || '').toLowerCase());
+    if (!isSuperAdmin) {
+      return res.status(403).json({ message: 'Action réservée au Super-Administrateur.' });
+    }
+
+    const targetUserId = Number(req.params.userId);
+    if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
+      return res.status(400).json({ message: 'Identifiant utilisateur invalide.' });
+    }
+
+    const adminPassword = String(req.body?.adminPassword || '');
+    if (!adminPassword.trim()) {
+      return res.status(400).json({ message: 'Veuillez saisir votre mot de passe Super-Administrateur.' });
+    }
+
+    const pwdOk = await verifyActorPasswordById(Number(reqUser.id), adminPassword);
+    if (!pwdOk) {
+      return res.status(403).json({ message: 'Mot de passe Super-Administrateur incorrect.' });
+    }
+
+    const result = await reactivateDeletedAccountBySuperAdmin({
+      targetUserId,
+      actorUserId: Number(reqUser.id),
+    });
+
+    return res.json({
+      ok: true,
+      ...result,
+      message: 'Le compte a été réactivé avec succès.',
+    });
+  } catch (error: any) {
+    const status = Number(error?.status) || 500;
+    console.error('[POST /api/hunters/superadmin/accounts/:userId/reactivate] error:', error);
+    return res.status(status).json({ message: error?.message || 'Impossible de réactiver le compte.' });
+  }
+});
+
+// Clôture et anonymisation définitive après fin de campagne (SuperAdmin uniquement, mot de passe requis)
+router.post('/superadmin/accounts/:userId/finalize-deletion', isAuthenticated, async (req: Request, res: Response) => {
+  try {
+    const reqUser: any = req.user as any;
+    const isSuperAdmin =
+      Boolean(reqUser?.isSuperAdmin) ||
+      ['superadmin', 'super-admin', 'super_admin'].includes(String(reqUser?.role || '').toLowerCase());
+    if (!isSuperAdmin) {
+      return res.status(403).json({ message: 'Action réservée au Super-Administrateur.' });
+    }
+
+    const targetUserId = Number(req.params.userId);
+    if (!Number.isInteger(targetUserId) || targetUserId <= 0) {
+      return res.status(400).json({ message: 'Identifiant utilisateur invalide.' });
+    }
+
+    const adminPassword = String(req.body?.adminPassword || '');
+    if (!adminPassword.trim()) {
+      return res.status(400).json({ message: 'Veuillez saisir votre mot de passe Super-Administrateur.' });
+    }
+
+    const pwdOk = await verifyActorPasswordById(Number(reqUser.id), adminPassword);
+    if (!pwdOk) {
+      return res.status(403).json({ message: 'Mot de passe Super-Administrateur incorrect.' });
+    }
+
+    const result = await anonymizeAndCloseAccount({
+      targetUserId,
+      actorUserId: Number(reqUser.id),
+      reason: typeof req.body?.reason === 'string' ? req.body.reason : 'Clôture définitive après fin de campagne',
+      io: req.app.get('io'),
+      userSockets: req.app.get('userSockets'),
+    });
+
+    return res.json({
+      ok: true,
+      ...result,
+      message: 'Le compte a été définitivement clôturé et anonymisé. Les permis, taxes et prélèvements restent intacts dans les archives.',
+    });
+  } catch (error: any) {
+    const status = Number(error?.status) || 500;
+    console.error('[POST /api/hunters/superadmin/accounts/:userId/finalize-deletion] error:', error);
+    return res.status(status).json({ message: error?.message || 'Impossible de clôturer définitivement le compte.' });
   }
 });
 
@@ -317,6 +460,8 @@ router.get('/superadmin/:hunterId/operations', isAuthenticated, async (req: Requ
     if (!isSuperAdmin) {
       return res.status(403).json({ message: 'Accès réservé au SuperAdmin.' });
     }
+
+    await ensureAccountDeletionSchema();
     const hunterId = Number(req.params.hunterId);
     if (!Number.isInteger(hunterId) || hunterId <= 0) {
       return res.status(400).json({ message: 'Identifiant chasseur invalide.' });

@@ -118,6 +118,30 @@ export function HunterProfilesManagement() {
   const [filterMode, setFilterMode] = useState<FilterMode>('all');
   const [detailRow, setDetailRow] = useState<HunterProfileRow | null>(null);
   const [accessTarget, setAccessTarget] = useState<{ row: HunterProfileRow; nextActive: boolean } | null>(null);
+
+  const isSuperAdminFlag = isUserSuperAdmin(user);
+  const { data: deletionSummary } = useQuery<{
+    pendingDeletionCount: number;
+    pendingReactivationCount: number;
+    totalAttentionCount: number;
+  }>({
+    queryKey: ['superadmin-account-deletion-summary'],
+    queryFn: async () => {
+      try {
+        const res = await authenticatedFetch('/api/hunters/superadmin/deletion-summary');
+        if (!res.ok) return { pendingDeletionCount: 0, pendingReactivationCount: 0, totalAttentionCount: 0 };
+        return await res.json();
+      } catch {
+        return { pendingDeletionCount: 0, pendingReactivationCount: 0, totalAttentionCount: 0 };
+      }
+    },
+    enabled: Boolean(isSuperAdminFlag),
+    staleTime: 30_000,
+  });
+  const suiviBadgeCount =
+    (deletionSummary?.pendingReactivationCount ?? 0) > 0
+      ? deletionSummary!.pendingReactivationCount
+      : (deletionSummary?.totalAttentionCount ?? 0);
   const [togglingAccess, setTogglingAccess] = useState(false);
   const [createAccessRow, setCreateAccessRow] = useState<HunterProfileRow | null>(null);
   const [newAccessUsername, setNewAccessUsername] = useState('');
@@ -628,7 +652,21 @@ export function HunterProfilesManagement() {
               className="h-8 gap-1.5 whitespace-nowrap shrink-0"
             >
               <BarChart3 className="h-3.5 w-3.5 shrink-0" />
-              Suivi Chasseurs
+              <span>Suivi Chasseurs</span>
+              {suiviBadgeCount > 0 && (
+                <span
+                  className={`inline-flex items-center justify-center min-w-[18px] h-4 px-1 rounded-full text-[10px] font-bold text-white ${
+                    (deletionSummary?.pendingReactivationCount ?? 0) > 0 ? 'bg-amber-500' : 'bg-rose-500'
+                  }`}
+                  title={
+                    (deletionSummary?.pendingReactivationCount ?? 0) > 0
+                      ? `${deletionSummary?.pendingReactivationCount} demande(s) de réactivation en attente`
+                      : `${deletionSummary?.totalAttentionCount} compte(s) désactivé(s) en attente de clôture`
+                  }
+                >
+                  {suiviBadgeCount > 99 ? '99+' : suiviBadgeCount}
+                </span>
+              )}
             </Button>
             <Button
               size="sm"

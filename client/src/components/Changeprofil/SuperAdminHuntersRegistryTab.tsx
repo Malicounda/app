@@ -1,8 +1,10 @@
 import { useDeferredValue, useMemo, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   ArrowRight,
   BarChart3,
+  CheckCircle2,
   ClipboardList,
   Eye,
   FileSpreadsheet,
@@ -15,7 +17,10 @@ import {
   Search,
   ShieldCheck,
   Target,
+  Trash2,
   UserCheck,
+  UserRound,
+  UserRoundX,
 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -23,10 +28,13 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { useToast } from '@/hooks/use-toast';
 import { authenticatedFetch } from '@/lib/authenticatedFetch';
 import { useVirtualTableWindow } from '@/hooks/useVirtualTableWindow';
 import { exportArrayToCsv } from '@/utils/export';
@@ -59,8 +67,14 @@ export interface SuperAdminHunterOverviewItem {
   registeredBy?: string | null;
   registrationRegion?: string | null;
   registrationDepartement?: string | null;
+  accountUserId?: number | null;
   accountUsername?: string | null;
   accountActive?: boolean | null;
+  accountSuspended?: boolean | null;
+  deletionRequestedAt?: string | null;
+  deletionReason?: string | null;
+  reactivationRequestedAt?: string | null;
+  anonymizedAt?: string | null;
   permitsCount: number;
   activePermitsCount: number;
   permitsRenewalsCount?: number;
@@ -173,7 +187,22 @@ function formatFcfa(amount?: number | null): string {
   return `${Math.round(n).toLocaleString('fr-FR')} FCFA`;
 }
 
+interface GuidePendingDeletionItem {
+  userId: number;
+  username: string;
+  firstName: string | null;
+  lastName: string | null;
+  phone: string | null;
+  email: string | null;
+  region: string | null;
+  deletionRequestedAt: string;
+  deletionReason: string | null;
+  reactivationRequestedAt: string | null;
+}
+
 export default function SuperAdminHuntersRegistryTab() {
+  const { toast } = useToast();
+  const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search);
   const [residenceFilter, setResidenceFilter] = useState<string>('all');
@@ -182,8 +211,25 @@ export default function SuperAdminHuntersRegistryTab() {
   const [analyseOpen, setAnalyseOpen] = useState(false);
   const [selectedHunter, setSelectedHunter] = useState<SuperAdminHunterOverviewItem | null>(null);
   const [opsTab, setOpsTab] = useState<'permits' | 'taxes' | 'prelevements' | 'requests' | 'history'>('permits');
+  const [accountActionModal, setAccountActionModal] = useState<{
+    mode: 'reactivate' | 'finalize';
+    userId: number;
+    displayName: string;
+    roleLabel: string;
+  } | null>(null);
+  const [adminPassword, setAdminPassword] = useState('');
+  const [actionSubmitting, setActionSubmitting] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
-  const { data, isLoading, isError } = useQuery<{ items: SuperAdminHunterOverviewItem[] }>({
+  const { data, isLoading, isError } = useQuery<{
+    items: SuperAdminHunterOverviewItem[];
+    guidePendingItems?: GuidePendingDeletionItem[];
+    deletionSummary?: {
+      pendingDeletionCount: number;
+      pendingReactivationCount: number;
+      totalAttentionCount: number;
+    };
+  }>({
     queryKey: ['/api/hunters/superadmin/overview'],
     queryFn: async () => {
       const res = await authenticatedFetch('/api/hunters/superadmin/overview');
@@ -192,6 +238,50 @@ export default function SuperAdminHuntersRegistryTab() {
     },
     staleTime: 20_000,
   });
+
+  const handleConfirmAccountAction = async () => {
+    if (!accountActionModal) return;
+    if (!adminPassword.trim()) {
+      setActionError('Veuillez saisir votre mot de passe Super-Administrateur.');
+      return;
+    }
+    setActionError(null);
+    setActionSubmitting(true);
+    try {
+      const endpoint =
+        accountActionModal.mode === 'reactivate'
+          ? `/api/hunters/superadmin/accounts/${accountActionModal.userId}/reactivate`
+          : `/api/hunters/superadmin/accounts/${accountActionModal.userId}/finalize-deletion`;
+      const res = await authenticatedFetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ adminPassword }),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setActionError(payload?.message || 'Opération refusée.');
+        return;
+      }
+      toast({
+        title:
+          accountActionModal.mode === 'reactivate'
+            ? 'Compte réactivé'
+            : 'Compte clôturé et anonymisé',
+        description: payload?.message || 'Action enregistrée avec succès.',
+      });
+      setAccountActionModal(null);
+      setAdminPassword('');
+      setSelectedHunter(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['/api/hunters/superadmin/overview'] }),
+        queryClient.invalidateQueries({ queryKey: ['superadmin-account-deletion-summary'] }),
+      ]);
+    } catch (err: any) {
+      setActionError(err?.message || 'Erreur réseau lors du traitement.');
+    } finally {
+      setActionSubmitting(false);
+    }
+  };
 
   const { data: opsData, isLoading: opsLoading } = useQuery<HunterOperationsPayload>({
     queryKey: ['/api/hunters/superadmin/operations', selectedHunter?.id],
@@ -205,6 +295,14 @@ export default function SuperAdminHuntersRegistryTab() {
   });
 
   const items = data?.items || [];
+  const guidePendingItems = data?.guidePendingItems || [];
+
+  const isHunterEffectivelyActive = (h: SuperAdminHunterOverviewItem): boolean => {
+    if (h.anonymizedAt) return false;
+    if (h.deletionRequestedAt) return false;
+    if (h.accountActive === false) return false;
+    return Boolean(h.isActive);
+  };
 
   const isMobileHunter = (h: SuperAdminHunterOverviewItem): boolean => {
     const rawReg = String(h.createdByRegionSnapshot || '').trim();
@@ -257,8 +355,12 @@ export default function SuperAdminHuntersRegistryTab() {
           return false;
         }
       }
-      if (statusFilter === 'active' && !h.isActive) return false;
-      if (statusFilter === 'inactive' && h.isActive) return false;
+      const effectiveActive = isHunterEffectivelyActive(h);
+      if (statusFilter === 'active' && !effectiveActive) return false;
+      if (statusFilter === 'inactive' && effectiveActive) return false;
+      if (statusFilter === 'reactivation_requested' && !(h.reactivationRequestedAt && !h.anonymizedAt)) return false;
+      if (statusFilter === 'deletion_requested' && !(h.deletionRequestedAt && !h.anonymizedAt)) return false;
+      if (statusFilter === 'anonymized' && !h.anonymizedAt) return false;
       if (statusFilter === 'mobile' && !isMobileHunter(h)) return false;
       if (statusFilter === 'with_permits' && h.permitsCount <= 0) return false;
       if (statusFilter === 'without_permits' && h.permitsCount > 0) return false;
@@ -294,7 +396,7 @@ export default function SuperAdminHuntersRegistryTab() {
     statusFilter !== 'all';
 
   const tableWindow = useVirtualTableWindow(filteredItems, {
-    rowHeight: 60,
+    rowHeight: 68,
     viewportHeight: 540,
     overscan: 12,
     threshold: 35,
@@ -403,7 +505,10 @@ export default function SuperAdminHuntersRegistryTab() {
         >
           <option value="all">Tous statuts</option>
           <option value="active">Actifs</option>
-          <option value="inactive">Inactifs</option>
+          <option value="inactive">Désactivés / Inactifs</option>
+          <option value="reactivation_requested">Demandes de réactivation</option>
+          <option value="deletion_requested">Suppression demandée (en attente)</option>
+          <option value="anonymized">Clôturés / Anonymisés</option>
           <option value="mobile">En mobilité inter-régionale</option>
           <option value="with_permits">Avec permis</option>
           <option value="without_permits">Sans permis</option>
@@ -453,6 +558,87 @@ export default function SuperAdminHuntersRegistryTab() {
         </div>
       </div>
 
+      {/* Bandeau compact des Guides de chasse ayant demandé suppression / réactivation */}
+      {guidePendingItems.length > 0 && (
+        <div className="shrink-0 rounded-lg border border-amber-300 bg-amber-50/80 px-3 py-2.5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-semibold text-amber-950">
+            <span className="flex items-center gap-1.5">
+              <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+              Guides de chasse désactivés en attente de décision ({guidePendingItems.length})
+            </span>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+            {guidePendingItems.map((g) => {
+              const gName = `${g.firstName || ''} ${String(g.lastName || '').toUpperCase()}`.trim() || g.username;
+              return (
+                <div
+                  key={g.userId}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-white px-2.5 py-2 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <div className="h-7 w-7 rounded-full bg-slate-100 border border-slate-200 text-slate-400 flex items-center justify-center shrink-0">
+                      <UserRoundX className="h-3.5 w-3.5" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-semibold text-slate-900 truncate flex items-center gap-1.5">
+                        <span className="truncate">{gName}</span>
+                        {g.reactivationRequestedAt && (
+                          <Badge className="bg-amber-500 text-white text-[9.5px] px-1.5 py-0">
+                            Réactivation demandée
+                          </Badge>
+                        )}
+                      </div>
+                      <div className="text-[10.5px] text-slate-500 truncate">
+                        Compte désactivé · {g.phone || g.username}
+                        {g.region ? ` · ${g.region}` : ''}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setAdminPassword('');
+                        setActionError(null);
+                        setAccountActionModal({
+                          mode: 'reactivate',
+                          userId: g.userId,
+                          displayName: gName,
+                          roleLabel: 'Guide de chasse',
+                        });
+                      }}
+                      className="h-7 px-2 text-[11px] border-emerald-300 text-emerald-800 hover:bg-emerald-50 whitespace-nowrap"
+                    >
+                      Réactiver
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setAdminPassword('');
+                        setActionError(null);
+                        setAccountActionModal({
+                          mode: 'finalize',
+                          userId: g.userId,
+                          displayName: gName,
+                          roleLabel: 'Guide de chasse',
+                        });
+                      }}
+                      className="h-7 px-2 text-[11px] border-red-300 text-red-700 hover:bg-red-50 whitespace-nowrap"
+                    >
+                      Clôturer
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Tableau autonome virtualisé (table-fixed + colgroup + hauteur de ligne constante) */}
       <div className="scodi-table-card bg-card border border-border rounded-lg shadow-2xs">
         <div
@@ -460,14 +646,14 @@ export default function SuperAdminHuntersRegistryTab() {
           onScroll={tableWindow.onScroll}
           className="scodi-table-scroll"
         >
-          <table className="w-full min-w-[960px] table-fixed text-xs border-collapse">
+          <table className="w-full min-w-[990px] table-fixed text-xs border-collapse">
             <colgroup>
-              <col className="w-[190px]" />
+              <col className="w-[235px]" />
+              <col className="w-[175px]" />
+              <col className="w-[145px]" />
               <col className="w-[180px]" />
-              <col className="w-[150px]" />
-              <col className="w-[185px]" />
-              <col className="w-[125px]" />
-              <col className="w-[135px]" />
+              <col className="w-[120px]" />
+              <col className="w-[130px]" />
               <col className="w-[82px]" />
             </colgroup>
             <thead className="sticky top-0 z-10 bg-muted/90 backdrop-blur border-b border-border text-[11px] text-muted-foreground">
@@ -510,26 +696,97 @@ export default function SuperAdminHuntersRegistryTab() {
                   {tableWindow.visibleItems.map((h) => {
                     const regRegion = getHunterRegistrationRegion(h);
                     const mobile = isMobileHunter(h);
+                    const effectiveActive = isHunterEffectivelyActive(h);
+                    const hasReactivationReq = Boolean(h.reactivationRequestedAt && !h.anonymizedAt);
+                    const hasDeletionReq = Boolean(h.deletionRequestedAt && !h.anonymizedAt);
+                    const isAnon = Boolean(h.anonymizedAt);
                     return (
                       <tr
                         key={h.id}
-                        className="h-[60px] border-b border-border/60 hover:bg-muted/30 transition-colors"
+                        className={`h-[68px] border-b border-border/60 transition-colors ${
+                          hasReactivationReq
+                            ? 'bg-amber-50/40 hover:bg-amber-50/70'
+                            : !effectiveActive
+                              ? 'bg-slate-50/40 hover:bg-muted/30'
+                              : 'hover:bg-muted/30'
+                        }`}
                       >
                         <td className="px-3 py-1.5">
-                          <div className="font-semibold text-foreground truncate flex items-center gap-1.5">
-                            <span className="truncate">
-                              {`${h.firstName || ''} ${String(h.lastName || '').toUpperCase()}`.trim() || '-'}
-                            </span>
-                            <span
-                              className={`inline-block h-2 w-2 rounded-full shrink-0 ${
-                                h.isActive ? 'bg-emerald-500' : 'bg-slate-300'
+                          <div className="flex items-center gap-2 min-w-0">
+                            <div
+                              className={`h-7 w-7 rounded-full flex items-center justify-center shrink-0 border ${
+                                effectiveActive
+                                  ? 'bg-amber-100/90 text-amber-700 border-amber-300/80'
+                                  : 'bg-slate-100 text-slate-400 border-slate-200'
                               }`}
-                              title={h.isActive ? 'Compte actif' : 'Compte inactif'}
-                            />
-                          </div>
-                          <div className="text-[10.5px] text-muted-foreground truncate">
-                            {h.phone || h.idNumber || '-'}
-                            {h.category ? ` · ${h.category}` : ''}
+                              title={
+                                isAnon
+                                  ? 'Compte clôturé et anonymisé'
+                                  : hasReactivationReq
+                                    ? 'Compte désactivé - Réactivation demandée'
+                                    : !effectiveActive
+                                      ? 'Compte désactivé'
+                                      : 'Compte chasseur actif'
+                              }
+                            >
+                              {effectiveActive ? (
+                                <UserRound className="h-3.5 w-3.5" />
+                              ) : (
+                                <UserRoundX className="h-3.5 w-3.5" />
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <div className="font-semibold text-foreground truncate flex items-center gap-1.5">
+                                <span className={`truncate ${!effectiveActive ? 'text-slate-500' : ''}`}>
+                                  {`${h.firstName || ''} ${String(h.lastName || '').toUpperCase()}`.trim() || '-'}
+                                </span>
+                                <span
+                                  className={`inline-block h-2 w-2 rounded-full shrink-0 ${
+                                    effectiveActive
+                                      ? 'bg-emerald-500'
+                                      : hasReactivationReq
+                                        ? 'bg-amber-500 animate-pulse'
+                                        : isAnon
+                                          ? 'bg-rose-400'
+                                          : 'bg-slate-300'
+                                  }`}
+                                  title={
+                                    effectiveActive
+                                      ? 'Compte actif'
+                                      : hasReactivationReq
+                                        ? 'Compte désactivé - Demande de réactivation en attente'
+                                        : hasDeletionReq
+                                          ? 'Compte désactivé - Demande de suppression en attente'
+                                          : isAnon
+                                            ? 'Compte définitivement clôturé et anonymisé'
+                                            : 'Compte désactivé'
+                                  }
+                                />
+                              </div>
+                              <div className="text-[10.5px] text-muted-foreground truncate">
+                                {h.phone || h.idNumber || '-'}
+                                {h.category ? ` · ${h.category}` : ''}
+                              </div>
+                              {!effectiveActive && (
+                                <div className="flex items-center gap-1.5 mt-0.5 truncate">
+                                  <span
+                                    className={`text-[10px] font-medium truncate ${
+                                      isAnon
+                                        ? 'text-rose-600'
+                                        : hasReactivationReq
+                                          ? 'text-amber-700 font-semibold'
+                                          : 'text-slate-500'
+                                    }`}
+                                  >
+                                    {isAnon
+                                      ? 'Compte clôturé (anonymisé)'
+                                      : hasReactivationReq
+                                        ? 'Compte désactivé · Réactivation demandée'
+                                        : 'Compte désactivé'}
+                                  </span>
+                                </div>
+                              )}
+                            </div>
                           </div>
                         </td>
 
@@ -733,6 +990,85 @@ export default function SuperAdminHuntersRegistryTab() {
                   </div>
                 </div>
               </div>
+
+              {/* Bandeau d'action SuperAdmin si demande de suppression / réactivation en cours */}
+              {selectedHunter.accountUserId &&
+                (selectedHunter.deletionRequestedAt || selectedHunter.anonymizedAt) && (
+                  <div
+                    className={`rounded-lg border p-3 text-xs shrink-0 flex flex-wrap items-center justify-between gap-3 ${
+                      selectedHunter.anonymizedAt
+                        ? 'border-rose-200 bg-rose-50/70 text-rose-900'
+                        : selectedHunter.reactivationRequestedAt
+                          ? 'border-amber-300 bg-amber-50/80 text-amber-950'
+                          : 'border-slate-200 bg-slate-50 text-slate-800'
+                    }`}
+                  >
+                    <div className="space-y-0.5 min-w-0 flex-1">
+                      <div className="font-semibold flex items-center gap-1.5 flex-wrap">
+                        {selectedHunter.anonymizedAt ? (
+                          <span>Compte clôturé et anonymisé le {formatDateTimeShort(selectedHunter.anonymizedAt)}</span>
+                        ) : selectedHunter.reactivationRequestedAt ? (
+                          <>
+                            <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0" />
+                            <span>
+                              Compte désactivé (demande de réactivation le {formatDateTimeShort(selectedHunter.reactivationRequestedAt)})
+                            </span>
+                          </>
+                        ) : (
+                          <span>
+                            Compte désactivé suite à demande de suppression du {formatDateTimeShort(selectedHunter.deletionRequestedAt)}
+                          </span>
+                        )}
+                      </div>
+                      {selectedHunter.deletionReason && (
+                        <div className="text-[11px] opacity-85">
+                          Motif : {selectedHunter.deletionReason}
+                        </div>
+                      )}
+                    </div>
+                    {!selectedHunter.anonymizedAt && (
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => {
+                            setAdminPassword('');
+                            setActionError(null);
+                            setAccountActionModal({
+                              mode: 'reactivate',
+                              userId: selectedHunter.accountUserId!,
+                              displayName: `${selectedHunter.firstName} ${String(selectedHunter.lastName || '').toUpperCase()}`.trim(),
+                              roleLabel: 'Chasseur',
+                            });
+                          }}
+                          className="h-8 px-2.5 text-xs bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5 mr-1 shrink-0" />
+                          Réactiver le compte
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="destructive"
+                          onClick={() => {
+                            setAdminPassword('');
+                            setActionError(null);
+                            setAccountActionModal({
+                              mode: 'finalize',
+                              userId: selectedHunter.accountUserId!,
+                              displayName: `${selectedHunter.firstName} ${String(selectedHunter.lastName || '').toUpperCase()}`.trim(),
+                              roleLabel: 'Chasseur',
+                            });
+                          }}
+                          className="h-8 px-2.5 text-xs whitespace-nowrap"
+                        >
+                          <Trash2 className="h-3.5 w-3.5 mr-1 shrink-0" />
+                          Clôturer et anonymiser
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
 
               {/* Onglets de détail des opérations */}
               <div className="flex flex-wrap gap-1.5 border-b border-border pb-2 shrink-0">
@@ -954,6 +1290,107 @@ export default function SuperAdminHuntersRegistryTab() {
               </div>
             </div>
           )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale confirmation SuperAdmin (Réactiver ou Clôturer et anonymiser définitivement) */}
+      <Dialog
+        open={Boolean(accountActionModal)}
+        onOpenChange={(open) => {
+          if (!open && !actionSubmitting) {
+            setAccountActionModal(null);
+            setAdminPassword('');
+            setActionError(null);
+          }
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-md rounded-2xl p-5">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              {accountActionModal?.mode === 'reactivate' ? (
+                <>
+                  <CheckCircle2 className="h-5 w-5 text-emerald-600 shrink-0" />
+                  <span>Réactiver le compte</span>
+                </>
+              ) : (
+                <>
+                  <Trash2 className="h-5 w-5 text-red-600 shrink-0" />
+                  <span>Clôturer et anonymiser définitivement</span>
+                </>
+              )}
+            </DialogTitle>
+            <DialogDescription className="text-xs leading-relaxed pt-1">
+              {accountActionModal?.mode === 'reactivate' ? (
+                <>
+                  Confirmez la réactivation immédiate du compte {accountActionModal.roleLabel}{' '}
+                  <strong>{accountActionModal.displayName}</strong>. La demande de suppression sera annulée.
+                </>
+              ) : (
+                <>
+                  Action irréversible pour <strong>{accountActionModal?.displayName}</strong> ({accountActionModal?.roleLabel}) : les données personnelles (e-mail, identifiant, téléphone, photo, adresse, CNI) seront définitivement effacées et anonymisées, tout en conservant intacts les permis, taxes, prélèvements et archives de campagne.
+                </>
+              )}
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3 py-1">
+            {actionError && (
+              <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                {actionError}
+              </div>
+            )}
+            <div className="space-y-1.5">
+              <Label htmlFor="sa-confirm-del-pwd" className="text-xs font-medium">
+                Mot de passe Super-Administrateur (obligatoire)
+              </Label>
+              <Input
+                id="sa-confirm-del-pwd"
+                type="password"
+                autoComplete="current-password"
+                value={adminPassword}
+                onChange={(e) => setAdminPassword(e.target.value)}
+                placeholder="Saisissez votre mot de passe SuperAdmin"
+                disabled={actionSubmitting}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && adminPassword.trim()) {
+                    void handleConfirmAccountAction();
+                  }
+                }}
+              />
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2 sm:gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={actionSubmitting}
+              onClick={() => {
+                setAccountActionModal(null);
+                setAdminPassword('');
+                setActionError(null);
+              }}
+              className="whitespace-nowrap"
+            >
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              variant={accountActionModal?.mode === 'finalize' ? 'destructive' : 'default'}
+              disabled={actionSubmitting || !adminPassword.trim()}
+              onClick={handleConfirmAccountAction}
+              className={
+                accountActionModal?.mode === 'reactivate'
+                  ? 'bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap'
+                  : 'whitespace-nowrap'
+              }
+            >
+              {actionSubmitting && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
+              {accountActionModal?.mode === 'reactivate'
+                ? 'Confirmer la réactivation'
+                : 'Confirmer la clôture définitive'}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

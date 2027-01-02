@@ -104,6 +104,7 @@ const Permits = lazy(() => import("@/pages/Permis/Permits"));
 const ProduitsForestiers = lazy(() => import("@/pages/ProduitsForestiers"));
 const ChassePublicPage = lazy(() => import("@/pages/ChassePublicPage"));
 const AlertesPublicPage = lazy(() => import("@/pages/AlertesPublicPage"));
+const AccountDeletionPublicPage = lazy(() => import("@/pages/AccountDeletionPublicPage"));
 const Agents = lazy(() => import("@/pages/Profile/Agents"));
 const Hunters = lazy(() => import("@/pages/Profile/Hunters"));
 const Profile = lazy(() => import("@/pages/Profile/ProfilePage"));
@@ -314,7 +315,9 @@ function Router() {
     // Sur navigateur Web classique (jamais sur APK ni Electron), masquer la page publique/connexion
     // derrière la page de maintenance si l'accès Web est désactivé pour le domaine ciblé (ou globalement).
     const isPublicCitesVerify =
-      normalizedLocation === '/verify/cites' || normalizedLocation.startsWith('/verify/cites/');
+      normalizedLocation === '/verify/cites' ||
+      normalizedLocation.startsWith('/verify/cites/') ||
+      normalizedLocation === '/suppression-compte';
     if (!isAuthenticated && clientChannel === 'web' && !isPublicCitesVerify) {
       if (portalDomains.isLoading) {
         return <div className="min-h-[100svh] w-full bg-[#f5f5f5]" />;
@@ -412,6 +415,7 @@ function Router() {
         />
         <Route path="/chasse" component={ChassePublicPage} />
         <Route path="/alertes" component={AlertesPublicPage} />
+        <Route path="/suppression-compte" component={AccountDeletionPublicPage} />
         <Route
           path="/a-propos"
           component={() => {

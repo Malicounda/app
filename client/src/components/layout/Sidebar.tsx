@@ -254,6 +254,32 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
   const unreadMsg = unreadMsgCount?.total ?? 0;
   const unreadMsgDisplay = unreadMsg > 99 ? '99+' : unreadMsg;
 
+  // Pastille SuperAdmin : demandes de suppression / réactivation de comptes Chasseurs et Guides
+  const { data: deletionSummary } = useQuery<{
+    pendingDeletionCount: number;
+    pendingReactivationCount: number;
+    totalAttentionCount: number;
+  }>({
+    queryKey: ['superadmin-account-deletion-summary'],
+    queryFn: async () => {
+      try {
+        const res = await authenticatedFetch('/api/hunters/superadmin/deletion-summary');
+        if (!res.ok) return { pendingDeletionCount: 0, pendingReactivationCount: 0, totalAttentionCount: 0 };
+        return await res.json();
+      } catch {
+        return { pendingDeletionCount: 0, pendingReactivationCount: 0, totalAttentionCount: 0 };
+      }
+    },
+    enabled: Boolean(user && isSuperAdminNav),
+    refetchInterval: Boolean(user && isSuperAdminNav) ? 60_000 : false,
+    refetchIntervalInBackground: false,
+    staleTime: 30_000,
+  });
+  const pendingReactivationCount = deletionSummary?.pendingReactivationCount ?? 0;
+  const pendingDeletionTotal = deletionSummary?.totalAttentionCount ?? 0;
+  const deletionBadgeCount = pendingReactivationCount > 0 ? pendingReactivationCount : pendingDeletionTotal;
+  const deletionBadgeDisplay = deletionBadgeCount > 99 ? '99+' : deletionBadgeCount;
+
   // Count pending permit requests for admin/agents (fallback 120 s si WebSocket coupée)
   const { data: pendingRequestsCount = 0 } = useQuery({
     queryKey: ['pending-permit-requests-count'],
@@ -665,10 +691,42 @@ export default function Sidebar({ isOpen = true, onClose = () => {}, collapsed =
               onClick={handleLinkClick}
               className={location === '/changeprofil' ? activeLinkStyle : linkStyle}
             >
-              <span className={iconWrapCls}>
+              <span className={cn(iconWrapCls, collapsed && 'relative')}>
                 <ProfileChangeIcon className={cn('text-slate-400', iconSize)} />
+                {collapsed && deletionBadgeCount > 0 && (
+                  <span
+                    className={cn(
+                      'absolute -top-2 left-1/2 -translate-x-1/2 inline-flex items-center justify-center min-w-[18px] h-5 px-1 rounded-full text-white text-[10px] font-semibold',
+                      pendingReactivationCount > 0 ? 'bg-amber-500' : 'bg-rose-500'
+                    )}
+                    title={
+                      pendingReactivationCount > 0
+                        ? `${pendingReactivationCount} demande(s) de réactivation en attente`
+                        : `${pendingDeletionTotal} compte(s) en attente de clôture`
+                    }
+                  >
+                    {deletionBadgeDisplay}
+                  </span>
+                )}
               </span>
-              <span className={labelCls}>Changement Profil</span>
+              <span className={cn(labelCls, 'flex items-center gap-2')}>
+                Changement Profil
+                {!collapsed && deletionBadgeCount > 0 && (
+                  <span
+                    className={cn(
+                      'ml-1 inline-flex items-center justify-center min-w-[18px] h-5 px-1.5 rounded-full text-white text-[10px] font-semibold',
+                      pendingReactivationCount > 0 ? 'bg-amber-500' : 'bg-rose-500'
+                    )}
+                    title={
+                      pendingReactivationCount > 0
+                        ? `${pendingReactivationCount} demande(s) de réactivation en attente`
+                        : `${pendingDeletionTotal} compte(s) en attente de clôture`
+                    }
+                  >
+                    {deletionBadgeDisplay}
+                  </span>
+                )}
+              </span>
             </Link>
 
             <Link

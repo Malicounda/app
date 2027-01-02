@@ -16,9 +16,12 @@ import {
   heartbeat,
   login,
   logout,
+  publicAccountDeletionController,
   regenerateSuperAdminBackupCodesController,
   register,
   requestEmailChange,
+  requestMyAccountDeletionController,
+  requestReactivationController,
   resendLoginTwoFactorOtp,
   resetPassword,
   setupSuperAdminTwoFactorController,
@@ -43,6 +46,10 @@ router.get('/heartbeat', isAuthenticated, heartbeat);
 router.get('/session-config', isAuthenticated, getSessionClientConfig);
 router.get('/me', isAuthenticated, getMe);
 router.get('/me/export', isAuthenticated, exportMyPersonalData);
+router.post('/me/request-deletion', isAuthenticated, requestMyAccountDeletionController);
+// Public account deletion (Google Play URL) & reactivation request for deactivated accounts
+router.post('/public-account-deletion', publicAccountDeletionController);
+router.post('/request-reactivation', requestReactivationController);
 // Public checks for availability
 router.get('/check-username', checkUsername);
 router.get('/check-email', checkEmail);

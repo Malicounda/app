@@ -110,8 +110,10 @@ async function throwIfResNotOk(res: Response, ctx?: { url?: string; method?: str
       const isVerifyPasswordEndpoint = typeof detail.url === 'string' && /\/api(?:\/v1)?\/auth\/verify-password/.test(detail.url);
       const isReplacedSession =
         res.status === 401 && (body?.code === 'SESSION_REPLACED' || body?.code === 'SESSION_REVOKED');
+      const isAccountDeletionPending =
+        res.status === 403 && body?.code === 'ACCOUNT_DELETION_PENDING';
 
-      if (!ctx?.silent && !isDuplicateAlert && !isStaleMessaging404 && !isIgnoredOfflineEndpoint && !isAlertsDeleteTimeout && !isVerifyPasswordEndpoint && !isReplacedSession) {
+      if (!ctx?.silent && !isDuplicateAlert && !isStaleMessaging404 && !isIgnoredOfflineEndpoint && !isAlertsDeleteTimeout && !isVerifyPasswordEndpoint && !isReplacedSession && !isAccountDeletionPending) {
         window.dispatchEvent(new CustomEvent('apiRefusal', { detail }));
       }
     } catch (e) { if (import.meta.env.DEV) console.warn('[SCODI-DEBUG] Silenced error', e); }

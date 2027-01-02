@@ -36,6 +36,7 @@ import {
 } from "@/lib/offlineSnapshotCache";
 import { isNetworkLikelyOffline } from "@/lib/pwaUtils";
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import DeleteMyAccountSection from "@/components/profile/DeleteMyAccountSection";
 
 // Cache mémoire de session pour la photo de profil chasseur (0 rechargement au changement d'onglet)
 const hunterProfileAvatarCache = new Map<string, string>();
@@ -1041,6 +1042,8 @@ export default function HunterProfilePage() {
               </CardContent>
             </Card>
           )}
+
+          <DeleteMyAccountSection roleLabel="votre compte Chasseur" />
         </div>
       </div>
 

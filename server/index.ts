@@ -419,6 +419,8 @@ app.use(['/api/auth/verify-reset-otp', '/api/v1/auth/verify-reset-otp'], authLim
 app.use(['/api/auth/reset-password', '/api/v1/auth/reset-password'], authLimiter);
 app.use(['/api/auth/check-email', '/api/v1/auth/check-email'], authLimiter);
 app.use(['/api/auth/check-username', '/api/v1/auth/check-username'], authLimiter);
+app.use(['/api/auth/request-reactivation', '/api/v1/auth/request-reactivation'], authLimiter);
+app.use(['/api/auth/public-account-deletion', '/api/v1/auth/public-account-deletion'], authLimiter);
 app.use(['/api/users/register', '/api/v1/users/register'], authLimiter);
 app.use(
   [
@@ -503,7 +505,9 @@ app.use((req: Request, res: Response, next: NextFunction) => {
       p === '/api/auth/forgot-password' ||
       p === '/api/auth/verify-reset-otp' ||
       p === '/api/auth/reset-password' ||
-      p === '/api/auth/verify-password'
+      p === '/api/auth/verify-password' ||
+      p === '/api/auth/request-reactivation' ||
+      p === '/api/auth/public-account-deletion'
     ) return true;
     // Paramètre public d'animation OTP pour les pages de connexion (GET seulement)
     if (p === '/api/settings/public/otp-animation' && r.method === 'GET') return true;

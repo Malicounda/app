@@ -259,6 +259,15 @@ export const SYSTEM_MESSAGE_CATALOG: SystemMessageDefinition[] = [
     defaultTitle: "Nouvelle Alerte SYSCoDi",
     defaultBody: "Une nouvelle notification est disponible dans votre espace.",
   },
+  {
+    key: "account_deletion_confirm",
+    category: "clock",
+    kind: "dialog",
+    label: "Confirmation suppression de compte (Chasseur et Guide)",
+    defaultTitle: "Supprimer mon compte",
+    defaultBody:
+      "Votre compte sera immédiatement désactivé et déconnecté. Vos permis délivrés, taxes d'abattage, prélèvements synchronisés et dossiers réglementaires restent conservés jusqu'à la fin de la campagne avant clôture définitive par l'administration.",
+  },
 ];
 
 function readSuperAdminThemeRaw(): any {

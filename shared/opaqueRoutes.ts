@@ -22,6 +22,7 @@ export const PUBLIC_ROUTE_PATHS: readonly string[] = [
   "/alerte",
   "/alerte-login",
   "/a-propos",
+  "/suppression-compte",
   "/agent-dashboard",
 ];
 
