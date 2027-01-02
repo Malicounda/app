@@ -19,9 +19,9 @@ import {
   Target,
   Trash2,
   UserCheck,
-  UserRound,
   UserRoundX,
 } from 'lucide-react';
+import { HuntersIcon, UserProfileIcon } from '@/components/icons/CustomIcons';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -200,14 +200,50 @@ interface GuidePendingDeletionItem {
   reactivationRequestedAt: string | null;
 }
 
+export interface SuperAdminAmodiataireOverviewItem {
+  id: number;
+  name: string;
+  companyName?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  region?: string | null;
+  departement?: string | null;
+  commune?: string | null;
+  isActive: boolean;
+  createdAt?: string | null;
+  accountUserId?: number | null;
+  accountUsername?: string | null;
+  accountActive?: boolean | null;
+  accountSuspended?: boolean | null;
+  deletionRequestedAt?: string | null;
+  deletionReason?: string | null;
+  reactivationRequestedAt?: string | null;
+  anonymizedAt?: string | null;
+  zonesCount: number;
+  zoneNames?: string | null;
+  guidesCount: number;
+  huntersCount: number;
+  licencesCount: number;
+  licencesTotalFcfa: number;
+  amodiationPaymentsCount: number;
+  amodiationPaymentsTotalFcfa: number;
+  totalPaidFcfa: number;
+}
+
 export default function SuperAdminHuntersRegistryTab() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
+  const [entityView, setEntityView] = useState<'hunters' | 'amodiataires'>('hunters');
   const [search, setSearch] = useState('');
   const deferredSearch = useDeferredValue(search);
   const [residenceFilter, setResidenceFilter] = useState<string>('all');
   const [registrationFilter, setRegistrationFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [amoSearch, setAmoSearch] = useState('');
+  const deferredAmoSearch = useDeferredValue(amoSearch);
+  const [amoRegionFilter, setAmoRegionFilter] = useState<string>('all');
+  const [amoStatusFilter, setAmoStatusFilter] = useState<string>('all');
+  const [selectedAmodiataire, setSelectedAmodiataire] = useState<SuperAdminAmodiataireOverviewItem | null>(null);
   const [analyseOpen, setAnalyseOpen] = useState(false);
   const [selectedHunter, setSelectedHunter] = useState<SuperAdminHunterOverviewItem | null>(null);
   const [opsTab, setOpsTab] = useState<'permits' | 'taxes' | 'prelevements' | 'requests' | 'history'>('permits');
@@ -223,6 +259,7 @@ export default function SuperAdminHuntersRegistryTab() {
 
   const { data, isLoading, isError } = useQuery<{
     items: SuperAdminHunterOverviewItem[];
+    amodiataires?: SuperAdminAmodiataireOverviewItem[];
     guidePendingItems?: GuidePendingDeletionItem[];
     deletionSummary?: {
       pendingDeletionCount: number;
@@ -272,6 +309,7 @@ export default function SuperAdminHuntersRegistryTab() {
       setAccountActionModal(null);
       setAdminPassword('');
       setSelectedHunter(null);
+      setSelectedAmodiataire(null);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['/api/hunters/superadmin/overview'] }),
         queryClient.invalidateQueries({ queryKey: ['superadmin-account-deletion-summary'] }),
@@ -295,6 +333,7 @@ export default function SuperAdminHuntersRegistryTab() {
   });
 
   const items = data?.items || [];
+  const amodiataires = data?.amodiataires || [];
   const guidePendingItems = data?.guidePendingItems || [];
 
   const isHunterEffectivelyActive = (h: SuperAdminHunterOverviewItem): boolean => {
@@ -302,6 +341,112 @@ export default function SuperAdminHuntersRegistryTab() {
     if (h.deletionRequestedAt) return false;
     if (h.accountActive === false) return false;
     return Boolean(h.isActive);
+  };
+
+  const isAmoEffectivelyActive = (a: SuperAdminAmodiataireOverviewItem): boolean => {
+    if (a.anonymizedAt) return false;
+    if (a.deletionRequestedAt) return false;
+    if (a.accountActive === false) return false;
+    return Boolean(a.isActive);
+  };
+
+  const amoAttentionCount = useMemo(
+    () => amodiataires.filter((a) => Boolean(a.deletionRequestedAt && !a.anonymizedAt)).length,
+    [amodiataires]
+  );
+
+  const hunterAttentionCount = useMemo(
+    () => items.filter((h) => Boolean(h.deletionRequestedAt && !h.anonymizedAt)).length,
+    [items]
+  );
+
+  const amoRegionOptions = useMemo(() => {
+    const map = new Map<string, { label: string; count: number }>();
+    amodiataires.forEach((a) => {
+      const reg = String(a.region || '').trim();
+      if (!reg) return;
+      const key = normalizeHunterGeoKey(reg);
+      const prev = map.get(key);
+      if (prev) prev.count += 1;
+      else map.set(key, { label: reg, count: 1 });
+    });
+    return Array.from(map.values()).sort(
+      (a, b) => b.count - a.count || a.label.localeCompare(b.label, 'fr')
+    );
+  }, [amodiataires]);
+
+  const filteredAmodiataires = useMemo(() => {
+    const q = deferredAmoSearch.trim().toLowerCase();
+    return amodiataires.filter((a) => {
+      if (amoRegionFilter !== 'all') {
+        if (normalizeHunterGeoKey(String(a.region || '')) !== normalizeHunterGeoKey(amoRegionFilter)) {
+          return false;
+        }
+      }
+      const effActive = isAmoEffectivelyActive(a);
+      if (amoStatusFilter === 'active' && !effActive) return false;
+      if (amoStatusFilter === 'inactive' && effActive) return false;
+      if (amoStatusFilter === 'reactivation_requested' && !(a.reactivationRequestedAt && !a.anonymizedAt)) return false;
+      if (amoStatusFilter === 'deletion_requested' && !(a.deletionRequestedAt && !a.anonymizedAt)) return false;
+      if (amoStatusFilter === 'anonymized' && !a.anonymizedAt) return false;
+      if (amoStatusFilter === 'with_payments' && a.totalPaidFcfa <= 0) return false;
+      if (amoStatusFilter === 'without_payments' && a.totalPaidFcfa > 0) return false;
+
+      if (!q) return true;
+      const hay = [
+        a.name,
+        a.companyName,
+        a.phone,
+        a.email,
+        a.region,
+        a.departement,
+        a.zoneNames,
+        a.accountUsername,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [amodiataires, deferredAmoSearch, amoRegionFilter, amoStatusFilter]);
+
+  const hasActiveAmoFilters =
+    Boolean(amoSearch.trim()) || amoRegionFilter !== 'all' || amoStatusFilter !== 'all';
+
+  const handleExportAmoCsv = () => {
+    const header = [
+      'Amodiataire',
+      'Structure',
+      'Téléphone',
+      'Compte',
+      'Statut',
+      'Région',
+      'Département',
+      'Nb Zones',
+      'Zones amodiées',
+      'Guides',
+      'Chasseurs accueillis',
+      'Licences (FCFA)',
+      'Taxes amodiation (FCFA)',
+      'Total versé (FCFA)',
+    ];
+    const rows = filteredAmodiataires.map((a) => [
+      a.name || '',
+      a.companyName || '-',
+      a.phone || '-',
+      a.accountUsername || '-',
+      a.anonymizedAt ? 'Clôturé (anonymisé)' : isAmoEffectivelyActive(a) ? 'Actif' : 'Compte désactivé',
+      a.region || '-',
+      a.departement || '-',
+      String(a.zonesCount),
+      a.zoneNames || '-',
+      String(a.guidesCount),
+      String(a.huntersCount),
+      String(Math.round(a.licencesTotalFcfa || 0)),
+      String(Math.round(a.amodiationPaymentsTotalFcfa || 0)),
+      String(Math.round(a.totalPaidFcfa || 0)),
+    ]);
+    exportArrayToCsv(`suivi_amodiataires_superadmin_${new Date().toISOString().slice(0, 10)}.csv`, header, rows);
   };
 
   const isMobileHunter = (h: SuperAdminHunterOverviewItem): boolean => {
@@ -457,6 +602,294 @@ export default function SuperAdminHuntersRegistryTab() {
 
   return (
     <div className="scodi-table-page">
+      {/* Sélecteur de profil suivi : Chasseurs vs Amodiataires */}
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex items-center gap-1 rounded-lg border border-border bg-card p-1 shadow-2xs">
+          <button
+            type="button"
+            onClick={() => setEntityView('hunters')}
+            className={`inline-flex items-center gap-1.5 h-7 px-3 rounded-md text-xs font-semibold transition-colors whitespace-nowrap border ${
+              entityView === 'hunters'
+                ? 'bg-amber-50 text-amber-900 border-amber-300 shadow-2xs dark:bg-amber-950/50 dark:text-amber-200 dark:border-amber-700/70'
+                : 'border-transparent text-foreground hover:bg-muted'
+            }`}
+          >
+            <HuntersIcon className="h-4 w-4 shrink-0 text-amber-500" size={16} />
+            <span>Chasseurs ({items.length})</span>
+            {hunterAttentionCount > 0 && (
+              <span className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-white text-[10px] font-bold">
+                {hunterAttentionCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setEntityView('amodiataires')}
+            className={`inline-flex items-center gap-1.5 h-7 px-3 rounded-md text-xs font-semibold transition-colors whitespace-nowrap border ${
+              entityView === 'amodiataires'
+                ? 'bg-purple-50 text-purple-900 border-purple-300 shadow-2xs dark:bg-purple-950/50 dark:text-purple-200 dark:border-purple-700/70'
+                : 'border-transparent text-foreground hover:bg-muted'
+            }`}
+          >
+            <UserProfileIcon className="h-4 w-4 shrink-0 text-purple-600" size={16} />
+            <span>Amodiataires ({amodiataires.length})</span>
+            {amoAttentionCount > 0 && (
+              <span className="inline-flex items-center justify-center min-w-[16px] h-4 px-1 rounded-full bg-purple-600 text-white text-[10px] font-bold">
+                {amoAttentionCount}
+              </span>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {entityView === 'amodiataires' ? (
+        <>
+          {/* Bandeau de filtres spécifique Amodiataires */}
+          <div className="shrink-0 bg-card border border-border rounded-lg p-3 flex flex-wrap items-center gap-2 shadow-2xs">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="w-3.5 h-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <Input
+                value={amoSearch}
+                onChange={(e) => setAmoSearch(e.target.value)}
+                placeholder="Rechercher amodiataire, société, zone amodiée, téléphone..."
+                className="h-8 pl-8 text-xs"
+              />
+            </div>
+
+            <select
+              value={amoRegionFilter}
+              onChange={(e) => setAmoRegionFilter(e.target.value)}
+              className="h-8 rounded-md border border-input bg-background px-2 text-xs max-w-[195px]"
+              aria-label="Filtrer les amodiataires par région"
+            >
+              <option value="all">Région : Toutes</option>
+              {amoRegionOptions.map((r) => (
+                <option key={r.label} value={r.label}>
+                  {r.label} ({r.count})
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={amoStatusFilter}
+              onChange={(e) => setAmoStatusFilter(e.target.value)}
+              className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+              aria-label="Filtrer les amodiataires par statut"
+            >
+              <option value="all">Tous statuts</option>
+              <option value="active">Actifs</option>
+              <option value="inactive">Désactivés / Inactifs</option>
+              <option value="reactivation_requested">Demandes de réactivation</option>
+              <option value="deletion_requested">Suppression demandée</option>
+              <option value="anonymized">Clôturés / Anonymisés</option>
+              <option value="with_payments">Avec paiements enregistrés</option>
+              <option value="without_payments">Sans paiement enregistré</option>
+            </select>
+
+            <div className="flex items-center gap-1.5 ml-auto shrink-0">
+              {hasActiveAmoFilters && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setAmoSearch('');
+                    setAmoRegionFilter('all');
+                    setAmoStatusFilter('all');
+                  }}
+                  className="h-8 px-2 text-xs whitespace-nowrap shrink-0"
+                >
+                  <RotateCcw className="w-3.5 h-3.5 mr-1 shrink-0" />
+                  Réinitialiser
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={filteredAmodiataires.length === 0}
+                onClick={handleExportAmoCsv}
+                className="h-8 px-2.5 text-xs gap-1.5 whitespace-nowrap shrink-0"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                <span>Excel</span>
+              </Button>
+            </div>
+          </div>
+
+          {/* Tableau des Amodiataires */}
+          <div className="scodi-table-card bg-card border border-border rounded-lg shadow-2xs">
+            <div className="scodi-table-scroll">
+              <table className="w-full min-w-[960px] table-fixed text-xs border-collapse">
+                <colgroup>
+                  <col className="w-[240px]" />
+                  <col className="w-[140px]" />
+                  <col className="w-[180px]" />
+                  <col className="w-[125px]" />
+                  <col className="w-[125px]" />
+                  <col className="w-[125px]" />
+                  <col className="w-[82px]" />
+                </colgroup>
+                <thead className="sticky top-0 z-10 bg-muted/90 backdrop-blur border-b border-border text-[11px] text-muted-foreground">
+                  <tr>
+                    <th className="text-left px-3 py-2.5 font-semibold">Amodiataire</th>
+                    <th className="text-left px-2.5 py-2.5 font-semibold">Territoire</th>
+                    <th className="text-left px-2.5 py-2.5 font-semibold">Zones amodiées</th>
+                    <th className="text-left px-2.5 py-2.5 font-semibold">Guides et Chasseurs</th>
+                    <th className="text-right px-2.5 py-2.5 font-semibold">Licences</th>
+                    <th className="text-right px-2.5 py-2.5 font-semibold">Taxes amodiation</th>
+                    <th className="text-right px-3 py-2.5 font-semibold">Détails</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {isLoading ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-10 text-center text-muted-foreground">
+                        Chargement de la liste des amodiataires...
+                      </td>
+                    </tr>
+                  ) : filteredAmodiataires.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="px-4 py-10 text-center text-muted-foreground">
+                        Aucun amodiataire ne correspond à ces critères.
+                      </td>
+                    </tr>
+                  ) : (
+                    filteredAmodiataires.map((a) => {
+                      const effActive = isAmoEffectivelyActive(a);
+                      const hasReact = Boolean(a.reactivationRequestedAt && !a.anonymizedAt);
+                      const isAnon = Boolean(a.anonymizedAt);
+                      return (
+                        <tr
+                          key={a.id}
+                          className={`h-[68px] border-b border-border/60 transition-colors ${
+                            hasReact
+                              ? 'bg-amber-50/40 hover:bg-amber-50/70'
+                              : !effActive
+                                ? 'bg-slate-50/40 hover:bg-muted/30'
+                                : 'hover:bg-muted/30'
+                          }`}
+                        >
+                          <td className="px-3 py-1.5">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <div
+                                className={`h-7 w-7 rounded-full flex items-center justify-center shrink-0 border ${
+                                  effActive
+                                    ? 'bg-purple-100/90 text-purple-600 border-purple-300/80'
+                                    : 'bg-slate-100 text-slate-400 border-slate-200'
+                                }`}
+                              >
+                                {effActive ? (
+                                  <UserProfileIcon className="h-4 w-4 text-purple-600" size={16} />
+                                ) : (
+                                  <UserRoundX className="h-3.5 w-3.5" />
+                                )}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="font-semibold text-foreground truncate flex items-center gap-1.5">
+                                  <span className={`truncate ${!effActive ? 'text-slate-500' : ''}`}>
+                                    {a.name || '-'}
+                                  </span>
+                                  <span
+                                    className={`inline-block h-2 w-2 rounded-full shrink-0 ${
+                                      effActive
+                                        ? 'bg-emerald-500'
+                                        : hasReact
+                                          ? 'bg-amber-500 animate-pulse'
+                                          : isAnon
+                                            ? 'bg-rose-400'
+                                            : 'bg-slate-300'
+                                    }`}
+                                    title={effActive ? 'Compte actif' : hasReact ? 'Réactivation demandée' : 'Compte désactivé'}
+                                  />
+                                </div>
+                                <div className="text-[10.5px] text-muted-foreground truncate">
+                                  {a.companyName ? `${a.companyName} · ` : ''}
+                                  {a.phone || a.accountUsername || '-'}
+                                </div>
+                                {!effActive && (
+                                  <div
+                                    className={`text-[10px] font-medium truncate mt-0.5 ${
+                                      isAnon
+                                        ? 'text-rose-600'
+                                        : hasReact
+                                          ? 'text-amber-700 font-semibold'
+                                          : 'text-slate-500'
+                                    }`}
+                                  >
+                                    {isAnon
+                                      ? 'Compte clôturé (anonymisé)'
+                                      : hasReact
+                                        ? 'Compte désactivé · Réactivation demandée'
+                                        : 'Compte désactivé'}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-2.5 py-1.5">
+                            <div className="font-medium text-foreground truncate">{a.region || '-'}</div>
+                            <div className="text-[10.5px] text-muted-foreground truncate">{a.departement || '-'}</div>
+                          </td>
+                          <td className="px-2.5 py-1.5">
+                            <div className="font-semibold text-foreground truncate">
+                              {a.zonesCount} zone{a.zonesCount > 1 ? 's' : ''}
+                            </div>
+                            <div className="text-[10.5px] text-muted-foreground truncate" title={a.zoneNames || ''}>
+                              {a.zoneNames || 'Aucune zone rattachée'}
+                            </div>
+                          </td>
+                          <td className="px-2.5 py-1.5">
+                            <div className="font-medium text-foreground truncate">
+                              {a.huntersCount} chasseur{a.huntersCount > 1 ? 's' : ''}
+                            </div>
+                            <div className="text-[10.5px] text-muted-foreground truncate">
+                              {a.guidesCount} guide{a.guidesCount > 1 ? 's' : ''}
+                            </div>
+                          </td>
+                          <td className="px-2.5 py-1.5 text-right tabular-nums">
+                            <div className="font-semibold text-foreground">{formatFcfa(a.licencesTotalFcfa)}</div>
+                            <div className="text-[10.5px] text-muted-foreground">
+                              {a.licencesCount} licence{a.licencesCount > 1 ? 's' : ''}
+                            </div>
+                          </td>
+                          <td className="px-2.5 py-1.5 text-right tabular-nums">
+                            <div className="font-semibold text-emerald-700 dark:text-emerald-400">
+                              {formatFcfa(a.amodiationPaymentsTotalFcfa)}
+                            </div>
+                            <div className="text-[10.5px] text-muted-foreground">
+                              {a.amodiationPaymentsCount} paiement{a.amodiationPaymentsCount > 1 ? 's' : ''}
+                            </div>
+                          </td>
+                          <td className="px-3 py-1.5 text-right">
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              onClick={() => setSelectedAmodiataire(a)}
+                              className="h-7 px-2 text-[11px] gap-1 whitespace-nowrap"
+                            >
+                              <Eye className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+                              <span>Voir</span>
+                            </Button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <div className="px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs bg-muted/40 border-t border-border text-muted-foreground">
+              <span>
+                Affichés : <strong className="text-foreground">{filteredAmodiataires.length}</strong> / {amodiataires.length} amodiataire{amodiataires.length > 1 ? 's' : ''}
+              </span>
+              <span className="text-[11px]">Cliquez sur « Voir » pour consulter la fiche ou traiter une demande de réactivation / clôture</span>
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
       {/* Bandeau autonome de recherche, filtres (domicile + lieu d'enregistrement) et actions - sans grande carte englobante */}
       <div className="shrink-0 bg-card border border-border rounded-lg p-3 flex flex-wrap items-center gap-2 shadow-2xs">
         <div className="relative flex-1 min-w-[200px]">
@@ -716,7 +1149,7 @@ export default function SuperAdminHuntersRegistryTab() {
                             <div
                               className={`h-7 w-7 rounded-full flex items-center justify-center shrink-0 border ${
                                 effectiveActive
-                                  ? 'bg-amber-100/90 text-amber-700 border-amber-300/80'
+                                  ? 'bg-amber-100/90 text-amber-500 border-amber-300/80'
                                   : 'bg-slate-100 text-slate-400 border-slate-200'
                               }`}
                               title={
@@ -730,7 +1163,7 @@ export default function SuperAdminHuntersRegistryTab() {
                               }
                             >
                               {effectiveActive ? (
-                                <UserRound className="h-3.5 w-3.5" />
+                                <HuntersIcon className="h-4 w-4 text-amber-500" size={16} />
                               ) : (
                                 <UserRoundX className="h-3.5 w-3.5" />
                               )}
@@ -908,6 +1341,133 @@ export default function SuperAdminHuntersRegistryTab() {
           <span className="text-[11px]">Cliquez sur « Voir » pour consulter tous les permis, taxes et opérations</span>
         </div>
       </div>
+        </>
+      )}
+
+      {/* Modale Fiche complète d'un Amodiataire (avec actions Réactiver / Clôturer si demande en cours) */}
+      <Dialog open={Boolean(selectedAmodiataire)} onOpenChange={(o) => !o && setSelectedAmodiataire(null)}>
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-xl max-h-[min(84dvh,calc(100dvh-2rem))] flex flex-col p-0 gap-0 overflow-hidden rounded-2xl">
+          <DialogHeader className="shrink-0 px-5 py-4 border-b border-border bg-muted/40 text-left pr-10">
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <UserProfileIcon className="h-4 w-4 text-purple-600 shrink-0" size={16} />
+              <span className="truncate">{selectedAmodiataire?.name || 'Amodiataire'}</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-left">
+              Fiche de suivi amodiataire : zones attribuées, redevances versées et statut du compte.
+            </DialogDescription>
+          </DialogHeader>
+
+          {selectedAmodiataire && (
+            <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-lg border border-border bg-muted/30 p-3">
+                <div>
+                  <div className="text-[10.5px] uppercase text-muted-foreground font-semibold">Structure et contact</div>
+                  <div className="font-semibold text-foreground mt-0.5">{selectedAmodiataire.companyName || selectedAmodiataire.name}</div>
+                  <div className="text-[11px] text-muted-foreground">
+                    Tél : {selectedAmodiataire.phone || '-'} · Compte : {selectedAmodiataire.accountUsername || 'Non lié'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10.5px] uppercase text-muted-foreground font-semibold">Territoire et zones</div>
+                  <div className="font-semibold text-foreground mt-0.5">
+                    {selectedAmodiataire.region || '-'}
+                    {selectedAmodiataire.departement ? ` / ${selectedAmodiataire.departement}` : ''}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    {selectedAmodiataire.zoneNames || 'Aucune zone rattachée'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10.5px] uppercase text-muted-foreground font-semibold">Équipe et chasseurs</div>
+                  <div className="font-semibold text-foreground mt-0.5">
+                    {selectedAmodiataire.huntersCount} chasseur{selectedAmodiataire.huntersCount > 1 ? 's' : ''} · {selectedAmodiataire.guidesCount} guide{selectedAmodiataire.guidesCount > 1 ? 's' : ''}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10.5px] uppercase text-muted-foreground font-semibold">Total redevances versées</div>
+                  <div className="font-bold text-emerald-700 mt-0.5 tabular-nums">
+                    {formatFcfa(selectedAmodiataire.totalPaidFcfa)}
+                  </div>
+                  <div className="text-[11px] text-muted-foreground">
+                    Lic. {formatFcfa(selectedAmodiataire.licencesTotalFcfa)} · Taxe {formatFcfa(selectedAmodiataire.amodiationPaymentsTotalFcfa)}
+                  </div>
+                </div>
+              </div>
+
+              {selectedAmodiataire.accountUserId &&
+                (selectedAmodiataire.deletionRequestedAt || selectedAmodiataire.anonymizedAt) && (
+                  <div
+                    className={`rounded-lg border p-3 space-y-2 ${
+                      selectedAmodiataire.anonymizedAt
+                        ? 'border-rose-200 bg-rose-50/70 text-rose-900'
+                        : selectedAmodiataire.reactivationRequestedAt
+                          ? 'border-amber-300 bg-amber-50/80 text-amber-950'
+                          : 'border-slate-200 bg-slate-50 text-slate-800'
+                    }`}
+                  >
+                    <div className="font-semibold">
+                      {selectedAmodiataire.anonymizedAt
+                        ? `Compte clôturé et anonymisé le ${formatDateTimeShort(selectedAmodiataire.anonymizedAt)}`
+                        : selectedAmodiataire.reactivationRequestedAt
+                          ? `Compte désactivé (demande de réactivation le ${formatDateTimeShort(selectedAmodiataire.reactivationRequestedAt)})`
+                          : `Compte désactivé suite à demande de suppression du ${formatDateTimeShort(selectedAmodiataire.deletionRequestedAt)}`}
+                    </div>
+                    {selectedAmodiataire.deletionReason && (
+                      <div className="text-[11px] opacity-85">Motif : {selectedAmodiataire.deletionReason}</div>
+                    )}
+                    {!selectedAmodiataire.anonymizedAt && (
+                      <div className="flex flex-wrap gap-2 pt-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => {
+                            setAdminPassword('');
+                            setActionError(null);
+                            setAccountActionModal({
+                              mode: 'reactivate',
+                              userId: selectedAmodiataire.accountUserId!,
+                              displayName: selectedAmodiataire.name,
+                              roleLabel: 'Amodiataire',
+                            });
+                          }}
+                          className="h-8 px-2.5 text-xs bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap"
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5 mr-1 shrink-0" />
+                          Réactiver le compte
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="destructive"
+                          onClick={() => {
+                            setAdminPassword('');
+                            setActionError(null);
+                            setAccountActionModal({
+                              mode: 'finalize',
+                              userId: selectedAmodiataire.accountUserId!,
+                              displayName: selectedAmodiataire.name,
+                              roleLabel: 'Amodiataire',
+                            });
+                          }}
+                          className="h-8 px-2.5 text-xs whitespace-nowrap"
+                        >
+                          <Trash2 className="h-3.5 w-3.5 mr-1 shrink-0" />
+                          Clôturer et anonymiser
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
+            </div>
+          )}
+
+          <div className="shrink-0 px-5 py-3 border-t border-border bg-muted/30 flex justify-end">
+            <Button type="button" variant="outline" size="sm" onClick={() => setSelectedAmodiataire(null)}>
+              Fermer
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
 
       {/* Modale Analyse (indicateurs synthétiques rangés hors du tableau, standard SCODI) */}
       <Dialog open={analyseOpen} onOpenChange={setAnalyseOpen}>
@@ -937,7 +1497,7 @@ export default function SuperAdminHuntersRegistryTab() {
         <DialogContent className="w-[calc(100vw-1.5rem)] max-w-3xl max-h-[88dvh] flex flex-col overflow-hidden rounded-2xl p-5">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base">
-              <ClipboardList className="h-4 w-4 text-emerald-700 shrink-0" />
+              <HuntersIcon className="h-4 w-4 text-amber-500 shrink-0" size={16} />
               <span className="truncate">
                 Dossier complet : {selectedHunter ? `${selectedHunter.firstName} ${String(selectedHunter.lastName || '').toUpperCase()}` : ''}
               </span>

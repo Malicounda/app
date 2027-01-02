@@ -13,6 +13,7 @@ import {
 import { db } from '../db.js';
 import { resolveAdministrativeAreas } from '../lib/resolveAdminAreas.js';
 import { listChasseArchives } from './archives.routes.js';
+import { computeAmodiataireCampaignAnalytics } from '../lib/amodiataireCampaignAnalytics.js';
 import { isAdmin, isAuthenticated } from './middlewares/auth.middleware.js';
 
 const router = Router();
@@ -2216,6 +2217,59 @@ router.get('/national/overview-trends', isAuthenticated, async (req, res) => {
   } catch (error) {
     console.error('Erreur /api/stats/national/overview-trends:', error);
     return res.status(500).json({ message: 'Erreur lors du chargement de la vue stratégique' });
+  }
+});
+
+// GET /api/stats/national/amodiataires-analytics - Évolution multi-annuelle et classement des zones amodiées (Vue globale)
+router.get('/national/amodiataires-analytics', isAuthenticated, async (req, res) => {
+  try {
+    const reqUser: any = (req as any).user || {};
+    const role = String(reqUser.role || '').toLowerCase();
+    const isAdminOrSuper =
+      role === 'admin' ||
+      Boolean(reqUser.isSuperAdmin) ||
+      ['superadmin', 'super-admin', 'super_admin'].includes(role);
+
+    const cleanField = (v: unknown): string | null => {
+      const s = String(v || '').trim();
+      if (!s || ['toutes', 'all', 'national', 'null', 'undefined'].includes(s.toLowerCase())) return null;
+      return s;
+    };
+
+    const qRegion = cleanField(req.query.region);
+    const userRegion = cleanField(reqUser.region);
+    const userDept = cleanField(reqUser.departement);
+    const rawYear = req.query.year ? Number(req.query.year) : null;
+    const year = rawYear && Number.isInteger(rawYear) && rawYear >= 1990 && rawYear <= 2100 ? rawYear : null;
+
+    let scope: {
+      isAdmin: boolean;
+      level: 'national' | 'region' | 'departement' | 'arrondissement' | 'commune' | 'amodiataire' | 'none';
+      region: string | null;
+      departement: string | null;
+      arrondissement: string | null;
+      commune: string | null;
+    };
+
+    if (isAdminOrSuper) {
+      scope = qRegion
+        ? { isAdmin: false, level: 'region', region: qRegion, departement: null, arrondissement: null, commune: null }
+        : { isAdmin: true, level: 'national', region: null, departement: null, arrondissement: null, commune: null };
+    } else if (userDept) {
+      scope = { isAdmin: false, level: 'departement', region: userRegion, departement: userDept, arrondissement: null, commune: null };
+    } else if (userRegion) {
+      scope = { isAdmin: false, level: 'region', region: userRegion, departement: null, arrondissement: null, commune: null };
+    } else {
+      scope = qRegion
+        ? { isAdmin: false, level: 'region', region: qRegion, departement: null, arrondissement: null, commune: null }
+        : { isAdmin: true, level: 'national', region: null, departement: null, arrondissement: null, commune: null };
+    }
+
+    const payload = await computeAmodiataireCampaignAnalytics({ scope, year });
+    return res.json(payload);
+  } catch (error) {
+    console.error('Erreur /api/stats/national/amodiataires-analytics:', error);
+    return res.status(500).json({ message: "Erreur lors du chargement de l'analyse des amodiataires" });
   }
 });
 

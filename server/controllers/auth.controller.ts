@@ -3011,9 +3011,9 @@ export const requestMyAccountDeletionController = async (req: Request, res: Resp
         }
 
         const roleNorm = String(row.role || '').toLowerCase();
-        if (row.is_super_admin || !['hunter', 'hunting-guide'].includes(roleNorm)) {
+        if (row.is_super_admin || !['hunter', 'hunting-guide', 'amodiataire'].includes(roleNorm)) {
             return res.status(403).json({
-                message: 'La suppression autonome est réservée aux comptes Chasseur et Guide de chasse.',
+                message: 'La suppression autonome est réservée aux comptes Chasseur, Guide de chasse et Amodiataire.',
             });
         }
 
@@ -3098,9 +3098,9 @@ export const publicAccountDeletionController = async (req: Request, res: Respons
         }
 
         const roleNorm = String(row.role || '').toLowerCase();
-        if (row.is_super_admin || !['hunter', 'hunting-guide'].includes(roleNorm)) {
+        if (row.is_super_admin || !['hunter', 'hunting-guide', 'amodiataire'].includes(roleNorm)) {
             return res.status(403).json({
-                message: 'Cette procédure publique concerne uniquement les comptes Chasseur et Guide de chasse.',
+                message: 'Cette procédure publique concerne uniquement les comptes Chasseur, Guide de chasse et Amodiataire.',
             });
         }
 

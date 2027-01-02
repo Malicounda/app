@@ -322,10 +322,108 @@ router.get('/superadmin/overview', isAuthenticated, async (req: Request, res: Re
       };
     });
 
-    const deletionSummary = await getSuperAdminAccountDeletionSummary();
+    const [deletionSummary, amodiatairesRes] = await Promise.all([
+      getSuperAdminAccountDeletionSummary(),
+      pg
+        .query(`
+          WITH z_agg AS (
+            SELECT
+              z.amodiataire_id,
+              COUNT(*)::int AS zones_count,
+              STRING_AGG(z.name, ', ' ORDER BY z.name) AS zone_names
+            FROM zones z
+            WHERE z.amodiataire_id IS NOT NULL
+              AND COALESCE(z.status, 'active') <> 'deleted'
+            GROUP BY z.amodiataire_id
+          ),
+          g_agg AS (
+            SELECT
+              z.amodiataire_id,
+              COUNT(DISTINCT hg.id)::int AS guides_count,
+              COUNT(DISTINCT gha.hunter_id)::int AS hunters_count
+            FROM zones z
+            LEFT JOIN zone_guides zg ON zg.zone_id = z.id
+            LEFT JOIN hunting_guides hg ON hg.id = zg.guide_id OR hg.zone_id = z.id
+            LEFT JOIN guide_hunter_associations gha ON gha.guide_id = hg.id
+            WHERE z.amodiataire_id IS NOT NULL
+            GROUP BY z.amodiataire_id
+          ),
+          lic_agg AS (
+            SELECT
+              al.amodiataire_id,
+              COUNT(*)::int AS licences_count,
+              COALESCE(SUM(COALESCE(al.amount, 0)), 0)::numeric AS licences_total
+            FROM amodiataire_licences al
+            WHERE LOWER(COALESCE(al.status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
+            GROUP BY al.amodiataire_id
+          ),
+          pay_agg AS (
+            SELECT
+              zap.amodiataire_id,
+              COUNT(*)::int AS payments_count,
+              COALESCE(SUM(COALESCE(zap.amount, 0)), 0)::numeric AS payments_total
+            FROM zone_amodiation_payments zap
+            WHERE LOWER(COALESCE(zap.status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
+            GROUP BY zap.amodiataire_id
+          )
+          SELECT
+            a.id,
+            a.name,
+            a.company_name AS "companyName",
+            a.phone,
+            a.email,
+            a.region,
+            a.departement,
+            a.commune,
+            a.is_active AS "isActive",
+            a.created_at AS "createdAt",
+            u.id AS "accountUserId",
+            u.username AS "accountUsername",
+            u.is_active AS "accountActive",
+            u.is_suspended AS "accountSuspended",
+            u.deletion_requested_at AS "deletionRequestedAt",
+            u.deletion_reason AS "deletionReason",
+            u.reactivation_requested_at AS "reactivationRequestedAt",
+            u.anonymized_at AS "anonymizedAt",
+            COALESCE(za.zones_count, 0)::int AS "zonesCount",
+            za.zone_names AS "zoneNames",
+            COALESCE(ga.guides_count, 0)::int AS "guidesCount",
+            COALESCE(ga.hunters_count, 0)::int AS "huntersCount",
+            COALESCE(la.licences_count, 0)::int AS "licencesCount",
+            COALESCE(la.licences_total, 0)::float8 AS "licencesTotalFcfa",
+            COALESCE(pa.payments_count, 0)::int AS "amodiationPaymentsCount",
+            COALESCE(pa.payments_total, 0)::float8 AS "amodiationPaymentsTotalFcfa"
+          FROM amodiataires a
+          LEFT JOIN users u ON u.id = a.user_id
+          LEFT JOIN z_agg za ON za.amodiataire_id = a.id
+          LEFT JOIN g_agg ga ON ga.amodiataire_id = a.id
+          LEFT JOIN lic_agg la ON la.amodiataire_id = a.id
+          LEFT JOIN pay_agg pa ON pa.amodiataire_id = a.id
+          ORDER BY (CASE WHEN u.reactivation_requested_at IS NOT NULL THEN 0 WHEN u.deletion_requested_at IS NOT NULL THEN 1 ELSE 2 END), a.created_at DESC
+        `)
+        .catch((err: any) => {
+          console.warn('[GET /api/hunters/superadmin/overview] amodiataires error:', err?.message || err);
+          return { rows: [] };
+        }),
+    ]);
+
+    const amodiataires = (amodiatairesRes.rows || []).map((a: any) => ({
+      ...a,
+      id: Number(a.id),
+      accountUserId: a.accountUserId ? Number(a.accountUserId) : null,
+      zonesCount: Number(a.zonesCount || 0),
+      guidesCount: Number(a.guidesCount || 0),
+      huntersCount: Number(a.huntersCount || 0),
+      licencesCount: Number(a.licencesCount || 0),
+      licencesTotalFcfa: Number(a.licencesTotalFcfa || 0),
+      amodiationPaymentsCount: Number(a.amodiationPaymentsCount || 0),
+      amodiationPaymentsTotalFcfa: Number(a.amodiationPaymentsTotalFcfa || 0),
+      totalPaidFcfa: Number(a.licencesTotalFcfa || 0) + Number(a.amodiationPaymentsTotalFcfa || 0),
+    }));
 
     return res.json({
       items,
+      amodiataires,
       guidePendingItems: deletionSummary.guidePendingItems,
       deletionSummary: {
         pendingDeletionCount: deletionSummary.pendingDeletionCount,

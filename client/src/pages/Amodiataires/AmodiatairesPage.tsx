@@ -26,6 +26,7 @@ import { getMessagingDomaineIdForHook } from "@/utils/messagingDomain";
 import { formatSenegalPhone, isValidSenegalPhone } from "@/utils/phone";
 import { compressImageFileToWebp, compressImageFilesToWebp } from "@/lib/imageCompression";
 import AmodiataireGeoResourceFields from "@/components/amodiataires/AmodiataireGeoResourceFields";
+import AmodiatairesCampaignPanel from "@/components/archives/AmodiatairesCampaignPanel";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3,
@@ -43,6 +44,7 @@ import {
   EyeOff,
   FileCheck2,
   FileSpreadsheet,
+  Folder,
   HeartHandshake,
   Landmark,
   Layers,
@@ -1446,6 +1448,7 @@ export default function AmodiatairesPage() {
 
     const sheetTabs = [
       { id: "profil", label: "Profil et Zones", icon: FaDrawPolygon },
+      { id: "campagnes", label: "Dossiers de campagnes", icon: Folder },
       { id: "droits", label: "Droits et Quittances", icon: FileCheck2 },
       { id: "equipe", label: "Guides, Pisteurs et Chasseurs", icon: Users },
       { id: "kpi", label: "KPI Zone et Prélèvements", icon: BarChart3 },
@@ -2322,6 +2325,14 @@ export default function AmodiatairesPage() {
                   </Table>
                 </CardContent>
               </Card>
+            </TabsContent>
+
+            {/* 7. DOSSIERS DE CAMPAGNES (LECTURE SEULE) */}
+            <TabsContent value="campagnes" className="space-y-4">
+              <AmodiatairesCampaignPanel
+                mode="amodiataire-folders"
+                filterAmodiataireId={selectedAmo?.id ?? null}
+              />
             </TabsContent>
           </div>
         </Tabs>

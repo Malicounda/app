@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { apiRequest } from "@/lib/api";
 import { authenticatedFetch } from "@/lib/authenticatedFetch";
+import AmodiatairesCampaignPanel from "@/components/archives/AmodiatairesCampaignPanel";
 import { exportMultiSheetXlsx, exportToCsv } from "@/utils/export";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -2084,6 +2085,12 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
               >
                 Suivi régional (Tab. 3)
               </TabsTrigger>
+              <TabsTrigger
+                value="amodiataires"
+                className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none px-3 py-1.5 rounded-lg"
+              >
+                Amodiataires et Zones Amodiées
+              </TabsTrigger>
             </TabsList>
 
             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -2952,6 +2959,19 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
               })()}
             </CardContent>
           </Card>
+        </TabsContent>
+
+        {/* Onglet 6 : Amodiataires et Zones Amodiées (Classement chasseurs reçus et contribution recettes) */}
+        <TabsContent value="amodiataires" className="scodi-table-tab-panel mt-0">
+          <AmodiatairesCampaignPanel
+            mode="archive-tab"
+            year={isSingleFolderView && activeFolderRow ? activeFolderRow.year : null}
+            campaignLabel={
+              isSingleFolderView && activeFolderRow
+                ? `Campagne ${activeFolderRow.campaignLabel}`
+                : "Toutes campagnes (Vue consolidée)"
+            }
+          />
         </TabsContent>
       </Tabs>
       )}

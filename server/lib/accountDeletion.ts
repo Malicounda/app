@@ -42,6 +42,7 @@ export interface RegulatoryActivitySummary {
   prelevements: number;
   infractions: number;
   guideAssociations: number;
+  amodiationRecords?: number;
 }
 
 async function safeCount(query: string, params: any[]): Promise<number> {
@@ -79,7 +80,15 @@ export async function checkUserRegulatoryActivity(
     // ignore
   }
 
-  const [permits, permitRequests, taxes, prelevements, infractions, guideAssociations] =
+  let amodiataireId: number | null = null;
+  try {
+    const ar = await pg.query(`SELECT id FROM amodiataires WHERE user_id = $1 LIMIT 1`, [userId]);
+    if (ar.rows?.[0]?.id) amodiataireId = Number(ar.rows[0].id);
+  } catch {
+    // ignore
+  }
+
+  const [permits, permitRequests, taxes, prelevements, infractions, guideAssociations, amodiationRecords] =
     await Promise.all([
       effectiveHunterId
         ? safeCount(`SELECT COUNT(*)::int AS cnt FROM permits WHERE hunter_id = $1`, [effectiveHunterId])
@@ -108,6 +117,13 @@ export async function checkUserRegulatoryActivity(
             [guideId, effectiveHunterId]
           )
         : Promise.resolve(0),
+      amodiataireId
+        ? Promise.all([
+            safeCount(`SELECT COUNT(*)::int AS cnt FROM zones WHERE amodiataire_id = $1`, [amodiataireId]),
+            safeCount(`SELECT COUNT(*)::int AS cnt FROM amodiataire_licences WHERE amodiataire_id = $1`, [amodiataireId]),
+            safeCount(`SELECT COUNT(*)::int AS cnt FROM zone_amodiation_payments WHERE amodiataire_id = $1`, [amodiataireId]),
+          ]).then(([z, l, p]) => z + l + p)
+        : Promise.resolve(0),
     ]);
 
   const hasActivity =
@@ -116,7 +132,8 @@ export async function checkUserRegulatoryActivity(
     taxes > 0 ||
     prelevements > 0 ||
     infractions > 0 ||
-    guideAssociations > 0;
+    guideAssociations > 0 ||
+    amodiationRecords > 0;
 
   return {
     hasActivity,
@@ -126,6 +143,7 @@ export async function checkUserRegulatoryActivity(
     prelevements,
     infractions,
     guideAssociations,
+    amodiationRecords,
   };
 }
 
@@ -217,9 +235,9 @@ export async function anonymizeAndCloseAccount(params: {
     throw Object.assign(new Error('Compte utilisateur introuvable.'), { status: 404 });
   }
   const roleNorm = String(row.role || '').toLowerCase();
-  if (row.is_super_admin || !['hunter', 'hunting-guide'].includes(roleNorm)) {
+  if (row.is_super_admin || !['hunter', 'hunting-guide', 'amodiataire'].includes(roleNorm)) {
     throw Object.assign(
-      new Error('La suppression définitive par cette procédure est réservée aux comptes Chasseur et Guide.'),
+      new Error('La suppression définitive par cette procédure est réservée aux comptes Chasseur, Guide et Amodiataire.'),
       { status: 403 }
     );
   }
@@ -286,6 +304,22 @@ export async function anonymizeAndCloseAccount(params: {
     )
     .catch(() => {});
 
+  await pg
+    .query(
+      `UPDATE amodiataires
+       SET
+         name = $2,
+         phone = NULL,
+         email = NULL,
+         address = NULL,
+         id_number = $3,
+         photo = NULL,
+         is_active = false
+       WHERE user_id = $1`,
+      [targetUserId, `Compte Supprimé #${targetUserId}`, `ANON-A-${targetUserId}-${ts}`]
+    )
+    .catch(() => {});
+
   await revokeUserAccessEverywhere(
     targetUserId,
     io,
@@ -334,9 +368,9 @@ export async function requestAccountDeletion(params: {
     throw Object.assign(new Error('Compte introuvable.'), { status: 404 });
   }
   const roleNorm = String(row.role || '').toLowerCase();
-  if (row.is_super_admin || !['hunter', 'hunting-guide'].includes(roleNorm)) {
+  if (row.is_super_admin || !['hunter', 'hunting-guide', 'amodiataire'].includes(roleNorm)) {
     throw Object.assign(
-      new Error('La suppression autonome est réservée aux comptes Chasseur et Guide de chasse.'),
+      new Error('La suppression autonome est réservée aux comptes Chasseur, Guide de chasse et Amodiataire.'),
       { status: 403 }
     );
   }
@@ -384,6 +418,10 @@ export async function requestAccountDeletion(params: {
 
   await pg
     .query(`UPDATE hunting_guides SET is_active = false WHERE user_id = $1`, [targetUserId])
+    .catch(() => {});
+
+  await pg
+    .query(`UPDATE amodiataires SET is_active = false WHERE user_id = $1`, [targetUserId])
     .catch(() => {});
 
   await revokeUserAccessEverywhere(targetUserId, io, userSockets);
@@ -546,6 +584,10 @@ export async function reactivateDeletedAccountBySuperAdmin(params: {
     .query(`UPDATE hunting_guides SET is_active = true WHERE user_id = $1`, [targetUserId])
     .catch(() => {});
 
+  await pg
+    .query(`UPDATE amodiataires SET is_active = true WHERE user_id = $1`, [targetUserId])
+    .catch(() => {});
+
   // Resynchroniser token_version (PostgreSQL + Redis + cache local) pour garantir une reconnexion sans 401 TOKEN_OUTDATED
   try {
     await bumpUserTokenVersion(targetUserId);
@@ -592,7 +634,7 @@ export async function getSuperAdminAccountDeletionSummary(): Promise<{
         COUNT(*) FILTER (WHERE deletion_requested_at IS NOT NULL AND anonymized_at IS NULL)::int AS pending_deletion,
         COUNT(*) FILTER (WHERE reactivation_requested_at IS NOT NULL AND deletion_requested_at IS NOT NULL AND anonymized_at IS NULL)::int AS pending_reactivation
       FROM users
-      WHERE role IN ('hunter', 'hunting-guide')
+      WHERE role IN ('hunter', 'hunting-guide', 'amodiataire')
     `),
     pg.query(`
       SELECT

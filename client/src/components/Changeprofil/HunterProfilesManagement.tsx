@@ -652,7 +652,7 @@ export function HunterProfilesManagement() {
               className="h-8 gap-1.5 whitespace-nowrap shrink-0"
             >
               <BarChart3 className="h-3.5 w-3.5 shrink-0" />
-              <span>Suivi Chasseurs</span>
+              <span>Suivi Chasseurs et Amodiataires</span>
               {suiviBadgeCount > 0 && (
                 <span
                   className={`inline-flex items-center justify-center min-w-[18px] h-4 px-1 rounded-full text-[10px] font-bold text-white ${

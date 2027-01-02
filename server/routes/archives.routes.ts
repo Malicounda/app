@@ -17,6 +17,11 @@ import {
   OFFICIAL_DEFCCS_PRESSURE_ARCHIVES,
   type PressureArchiveRowInput,
 } from '../lib/officialPressureArchives.js';
+import {
+  computeAmodiataireCampaignAnalytics,
+  deleteAmodiataireCampaignSnapshot,
+  snapshotAmodiataireCampaignArchive,
+} from '../lib/amodiataireCampaignAnalytics.js';
 
 const router = Router();
 
@@ -849,11 +854,12 @@ export async function listChasseArchives(): Promise<ChasseArchiveRecord[]> {
 interface ArchiveScopeInfo {
   isAdmin: boolean;
   readOnly: boolean;
-  level: 'national' | 'region' | 'departement' | 'arrondissement' | 'commune' | 'none';
+  level: 'national' | 'region' | 'departement' | 'arrondissement' | 'commune' | 'amodiataire' | 'none';
   region: string | null;
   departement: string | null;
   arrondissement: string | null;
   commune: string | null;
+  amodiataireId?: number | null;
   label: string;
 }
 
@@ -1019,6 +1025,41 @@ async function resolveUserArchiveScope(req: Request, allowAdminQueryOverride = f
   const departement = cleanField(dbRow?.departement ?? reqUser.departement);
   const arrondissement = cleanField(dbRow?.arrondissement ?? reqUser.arrondissement);
   const commune = cleanField(dbRow?.commune ?? reqUser.commune);
+
+  if (role === 'amodiataire') {
+    const amoRows = extractRows(
+      await db
+        .execute(
+          sql`SELECT id, name, region, departement, commune FROM amodiataires WHERE user_id = ${userId} LIMIT 1` as any
+        )
+        .catch(() => [])
+    );
+    const amo = amoRows[0];
+    if (amo?.id) {
+      return {
+        isAdmin: false,
+        readOnly: true,
+        level: 'amodiataire',
+        amodiataireId: Number(amo.id),
+        region: cleanField(amo.region) ?? region,
+        departement: cleanField(amo.departement) ?? departement,
+        arrondissement: null,
+        commune: cleanField(amo.commune) ?? commune,
+        label: `Amodiataire : ${String(amo.name || 'Mon espace')}`,
+      };
+    }
+    return {
+      isAdmin: false,
+      readOnly: true,
+      level: 'none',
+      amodiataireId: null,
+      region: null,
+      departement: null,
+      arrondissement: null,
+      commune: null,
+      label: 'Amodiataire non rattaché',
+    };
+  }
 
   if (commune) {
     return {
@@ -1748,6 +1789,9 @@ export async function freezeCampaignToArchive(
   snapshot.isLiveCampaign = false;
   snapshot.source = campaignInput.sourceOverride?.trim() || 'Clôture campagne SCODI';
   await upsertArchiveRow(snapshot, 'merge', userId);
+  await snapshotAmodiataireCampaignArchive(year, campaignLabel).catch((err) => {
+    console.warn('[ARCHIVES] Snapshot amodiataires non bloquant échoué:', err?.message || err);
+  });
   return snapshot;
 }
 
@@ -2820,6 +2864,39 @@ router.delete('/chasse/shooting-plans/:id', isAuthenticated, isAdmin, async (req
   }
 });
 
+// GET /api/archives/chasse/amodiataires - Bilan et classement des Zones Amodiées par campagne (ou consolidé)
+// Cloisonné automatiquement par rôle : Admin/National (tout), Région/Secteur/Superviseur (leur zone), Amodiataire (ses zones uniquement)
+router.get('/chasse/amodiataires', isAuthenticated, async (req: Request, res: Response) => {
+  try {
+    const scope = await resolveUserArchiveScope(req, true);
+    const rawYear = req.query.year ? Number(req.query.year) : null;
+    const year = rawYear && Number.isInteger(rawYear) && rawYear >= 1990 && rawYear <= 2100 ? rawYear : null;
+    const payload = await computeAmodiataireCampaignAnalytics({
+      scope: {
+        isAdmin: scope.isAdmin,
+        level: scope.level,
+        region: scope.region,
+        departement: scope.departement,
+        arrondissement: scope.arrondissement,
+        commune: scope.commune,
+        amodiataireId: scope.amodiataireId ?? null,
+      },
+      year,
+    });
+    return res.json({
+      ...payload,
+      scope: {
+        level: scope.level,
+        label: scope.label,
+        readOnly: scope.readOnly,
+      },
+    });
+  } catch (error) {
+    console.error('Erreur GET /api/archives/chasse/amodiataires:', error);
+    return res.status(500).json({ message: 'Erreur lors du chargement du suivi des zones amodiées' });
+  }
+});
+
 // GET /api/archives/chasse/territorial - Dossiers de campagnes strictement filtrés sur la circonscription du compte connecté (Lecture seule)
 router.get('/chasse/territorial', isAuthenticated, async (req: Request, res: Response) => {
   try {
@@ -2939,6 +3016,7 @@ router.post('/chasse/unfreeze-live', isAuthenticated, isAdmin, async (req: Reque
     await db.execute(
       sql`DELETE FROM chasse_archives_historiques WHERE year = ${activeCampaign.year}` as any
     );
+    await deleteAmodiataireCampaignSnapshot(activeCampaign.year).catch(() => {});
     return res.json({
       success: true,
       year: activeCampaign.year,

@@ -18,6 +18,7 @@ import {
   type ArchiveRevenueLine,
   type RevenueBreakdownCampaign,
 } from "@/components/dashboard/RevenueHierarchyBreakdown";
+import AmodiatairesAnalyticsTab from "@/components/dashboard/AmodiatairesAnalyticsTab";
 import { useAuth } from "@/contexts/AuthContext";
 import { apiRequest } from "@/lib/api";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -111,7 +112,7 @@ interface OverviewTrendsResponse {
   };
 }
 
-type TrendAxis = "revenues" | "hunters" | "permits" | "prelevements" | "faleme" | "pression";
+type TrendAxis = "revenues" | "hunters" | "permits" | "prelevements" | "faleme" | "pression" | "amodiataires";
 type Granularity = "yearly" | "monthly";
 type YearSpan = "5" | "10" | "20" | "30" | "all" | "custom";
 type PrelevMode = "total" | "families";
@@ -574,6 +575,9 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
     if (axis === "faleme") {
       return "Suivi des plans de tir par zone : Quota annuel attribué vs Prélèvements exécutés";
     }
+    if (axis === "amodiataires") {
+      return "Évolution pluriannuelle et classement des zones amodiées (chasseurs accueillis, redevances directes et contribution totale)";
+    }
     return "Tableau croisé dynamique Régions × Espèces basé sur l'historique archivé DEFCCS et la campagne live";
   })();
 
@@ -671,6 +675,7 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
       ? [{ id: "faleme" as TrendAxis, label: "Plans de tir" }]
       : []),
     { id: "pression", label: "Suivi cynégétique" },
+    { id: "amodiataires", label: "Zones Amodiées" },
   ];
 
   useEffect(() => {
@@ -695,7 +700,7 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
                     ? "Évolution pluriannuelle de l'activité cynégétique"
                     : `Évolution mensuelle - Année ${data?.currentYear || new Date().getFullYear()}`}
                 </CardTitle>
-                {axis !== "pression" && variationInfo && (
+                {axis !== "pression" && axis !== "amodiataires" && variationInfo && (
                   <span
                     className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold border tabular-nums ${
                       variationInfo.pct >= 0
@@ -1048,7 +1053,9 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
         </CardHeader>
 
         <CardContent className="p-4 sm:p-5">
-          {axis === "pression" ? (
+          {axis === "amodiataires" ? (
+            <AmodiatairesAnalyticsTab regionScope={regionScope} />
+          ) : axis === "pression" ? (
             <PressureCrossAnalysisTab
               embedded
               rows={pressureTabRows}

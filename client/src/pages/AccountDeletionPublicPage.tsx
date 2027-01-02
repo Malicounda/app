@@ -61,7 +61,7 @@ export default function AccountDeletionPublicPage() {
             Suppression de compte - {branding.appName}
           </h1>
           <p className="text-xs sm:text-sm text-slate-600 max-w-xl">
-            Procédure officielle de demande de suppression de compte pour les Chasseurs et Guides de chasse (applications Web et Mobile APK).
+            Procédure officielle de demande de suppression de compte pour les Chasseurs, Guides de chasse et Amodiataires (applications Web et Mobile APK).
           </p>
         </div>
 
@@ -101,7 +101,7 @@ export default function AccountDeletionPublicPage() {
               <span>Soumettre une demande de suppression de compte</span>
             </CardTitle>
             <CardDescription className="text-xs">
-              Réservé aux comptes Chasseur et Guide de chasse. Votre mot de passe est requis pour vérifier votre identité.
+              Réservé aux comptes Chasseur, Guide de chasse et Amodiataire. Votre mot de passe est requis pour vérifier votre identité.
             </CardDescription>
           </CardHeader>
           <CardContent className="p-4 sm:p-6 pt-0">

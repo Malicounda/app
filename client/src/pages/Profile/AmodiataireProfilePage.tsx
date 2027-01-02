@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import DeleteMyAccountSection from "@/components/profile/DeleteMyAccountSection";
 
 interface AmodiataireMe {
   id: number;
@@ -341,6 +342,10 @@ export default function AmodiataireProfilePage() {
           )}
         </CardContent>
       </Card>
+
+      <div className="mt-5">
+        <DeleteMyAccountSection roleLabel="votre compte Amodiataire" />
+      </div>
     </div>
   );
 }
