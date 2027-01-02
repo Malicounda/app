@@ -26,6 +26,7 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { isPlaceholderHunterId, ToCompleteBadge } from "@/components/hunters/ToCompleteBadge";
 import { apiRequest, queryClient } from "@/lib/queryClient";
+import { checkDeviceClockIntegrity, getTrustedNowIsoDate } from "@/lib/trustedClock";
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { Hunter } from "@shared/schema";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -329,12 +330,21 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
     }
   }, [campaign]);
 
+  const clockIntegrity = useMemo(
+    () => (open ? checkDeviceClockIntegrity() : { ok: true, trustedNowMs: Date.now() }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [open, watchedIssueDate, campaign]
+  );
+
   const effectiveIssueIso = useMemo(() => {
+    const trustedToday = getTrustedNowIsoDate();
     if (watchedIssueDate && /^\d{4}-\d{2}-\d{2}/.test(watchedIssueDate)) {
-      return watchedIssueDate.slice(0, 10);
+      const chosen = watchedIssueDate.slice(0, 10);
+      // Ne jamais permettre à une horloge système reculée de vieillir artificiellement la date du jour
+      return !isEditing && chosen < trustedToday ? trustedToday : chosen;
     }
-    return format(new Date(), "yyyy-MM-dd");
-  }, [watchedIssueDate]);
+    return trustedToday;
+  }, [watchedIssueDate, isEditing]);
 
   const getCategoryPeriodStatus = (categoryKey: string) => {
     const keyNorm = String(categoryKey || "").trim().toLowerCase();
@@ -840,6 +850,12 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
                           })}
                         </SelectContent>
                       </Select>
+                      {!isEditing && !clockIntegrity.ok && (
+                        <div className="mt-1.5 text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 font-medium">
+                          {clockIntegrity.userMessage ||
+                            "Date et heure de votre appareil incorrectes. Activez la date et l'heure automatiques dans les paramètres de votre appareil avant de délivrer ce permis."}
+                        </div>
+                      )}
                       {!isEditing && selectedCategoryPeriodStatus.blocked && selectedCategoryPeriodStatus.period && (
                         <div className="mt-1.5 text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 font-medium">
                           {selectedCategoryPeriodStatus.state === "closed"
@@ -935,6 +951,7 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
                     disabled={
                       isSubmitting ||
                       watchedPrice <= 0 ||
+                      (!isEditing && !clockIntegrity.ok) ||
                       (!isEditing && selectedCategoryPeriodStatus.blocked) ||
                       !form.formState.isValid
                     }

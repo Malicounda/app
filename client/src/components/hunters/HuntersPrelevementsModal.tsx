@@ -143,6 +143,7 @@ export interface PrelevementRecord {
   lat?: number | null;
   lon?: number | null;
   huntingDate?: string | null;
+  createdAt?: string | null;
   region?: string | null;
   departement?: string | null;
   commune?: string | null;
@@ -1606,15 +1607,41 @@ export default function HuntersPrelevementsModal({
                                     <div>{formatDateFr(row.huntingDate)}</div>
                                     {(() => {
                                       const periodAlert = evaluateOutOfPeriod(row);
-                                      if (!periodAlert?.outOfPeriod) return null;
+                                      const lateSyncInfo = (() => {
+                                        if (!row.huntingDate || !row.createdAt) return null;
+                                        const hMs = Date.parse(row.huntingDate);
+                                        const cMs = Date.parse(row.createdAt);
+                                        if (!Number.isFinite(hMs) || !Number.isFinite(cMs)) return null;
+                                        const delayHours = Math.round((cMs - hMs) / (60 * 60 * 1000));
+                                        if (delayHours < 72) return null;
+                                        const delayDays = Math.max(3, Math.round(delayHours / 24));
+                                        return {
+                                          delayDays,
+                                          reason: `Prélèvement daté du ${formatDateFr(row.huntingDate)}, synchronisé sur le serveur le ${formatDateFr(row.createdAt)} (+${delayDays} j). Vérifiez la cohérence de l'horodatage.`,
+                                        };
+                                      })();
+                                      if (!periodAlert?.outOfPeriod && !lateSyncInfo) return null;
                                       return (
-                                        <span
-                                          className="mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9.5px] font-bold border bg-rose-50 text-rose-800 border-rose-300 whitespace-nowrap"
-                                          title={periodAlert.reason}
-                                        >
-                                          <AlertTriangle className="h-2.5 w-2.5 shrink-0 text-rose-600" />
-                                          <span>Hors période</span>
-                                        </span>
+                                        <div className="mt-1 flex flex-wrap items-center gap-1">
+                                          {periodAlert?.outOfPeriod && (
+                                            <span
+                                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9.5px] font-bold border bg-rose-50 text-rose-800 border-rose-300 whitespace-nowrap"
+                                              title={periodAlert.reason}
+                                            >
+                                              <AlertTriangle className="h-2.5 w-2.5 shrink-0 text-rose-600" />
+                                              <span>Hors période</span>
+                                            </span>
+                                          )}
+                                          {lateSyncInfo && (
+                                            <span
+                                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9.5px] font-semibold border bg-amber-50 text-amber-900 border-amber-300 whitespace-nowrap"
+                                              title={lateSyncInfo.reason}
+                                            >
+                                              <Hourglass className="h-2.5 w-2.5 shrink-0 text-amber-700" />
+                                              <span>Synchro tardive (+{lateSyncInfo.delayDays}j)</span>
+                                            </span>
+                                          )}
+                                        </div>
                                       );
                                     })()}
                                   </td>

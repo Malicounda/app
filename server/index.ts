@@ -171,7 +171,7 @@ const corsOptions: cors.CorsOptions = {
     'X-Partner-Session', 'x-partner-session',
     'X-Partner-Device', 'x-partner-device',
   ],
-  exposedHeaders: ['set-cookie', 'Authorization', 'ETag', 'X-Idempotency-Replayed', 'X-API-Version'],
+  exposedHeaders: ['set-cookie', 'Authorization', 'ETag', 'X-Idempotency-Replayed', 'X-API-Version', 'X-Server-Time', 'Date'],
   optionsSuccessStatus: 200, // Pour les navigateurs plus anciens
   maxAge: 600 // Durée de mise en cache des pré-vérifications CORS (en secondes)
 };
@@ -207,6 +207,12 @@ const corsSelector = (req: express.Request, res: express.Response, next: express
 
 // Appliquer CORS (passerelle partenaire dédiée vs CORS strict global)
 app.use(corsSelector);
+
+// Exposer l'horloge serveur de référence (X-Server-Time) sur toutes les réponses API pour l'anti-falsification d'horloge client
+app.use((_req, res, next) => {
+  res.setHeader('X-Server-Time', String(Date.now()));
+  next();
+});
 
 // Gérer les requêtes OPTIONS (prévol) avec la même séparation stricte
 app.options('*', corsSelector);

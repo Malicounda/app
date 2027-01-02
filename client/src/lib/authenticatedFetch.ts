@@ -1,6 +1,7 @@
 import { resolveApiUrl } from "@/utils/environment";
 import { reportApiFailure } from "./apkCrashReporter";
 import { inspectResponseUpdateHeader } from "./deviceSecurityClient";
+import { syncTrustedClockFromResponse } from "./trustedClock";
 
 export const authenticatedFetch = async (url: string, init?: RequestInit): Promise<Response> => {
   const fullUrl = resolveApiUrl(url || '');
@@ -22,6 +23,7 @@ export const authenticatedFetch = async (url: string, init?: RequestInit): Promi
   });
 
   inspectResponseUpdateHeader(response);
+  syncTrustedClockFromResponse(response);
 
   const urlStr = String(url || '');
   const isNonSessionAuthEndpoint =

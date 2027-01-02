@@ -146,6 +146,18 @@ export const createHuntingReport = async (req: Request, res: Response) => {
         ? req.body.gpsCapturedAt.trim()
         : null;
 
+    // Garde-fou serveur anti-horloge dans le futur (> +10 minutes)
+    if (gpsCapturedAt) {
+      const parsedCapMs = Date.parse(gpsCapturedAt);
+      if (Number.isFinite(parsedCapMs) && parsedCapMs > Date.now() + 10 * 60 * 1000) {
+        return res.status(400).json({
+          message:
+            "Date et heure de votre appareil incorrectes (horodatage dans le futur). Veuillez activer la date et l'heure automatiques dans les paramètres de votre appareil, puis réessayer.",
+          code: 'CLOCK_FUTURE_SKEW',
+        });
+      }
+    }
+
     // Location: valeur par défaut enrichie avec précision/indicateur approximatif si fournis
     const accuracyTag =
       gpsAccuracy != null && Number.isFinite(gpsAccuracy) ? ` (±${Math.round(gpsAccuracy)}m)` : '';

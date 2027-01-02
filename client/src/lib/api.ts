@@ -1,4 +1,5 @@
 import { resolveApiUrl } from '@/utils/environment';
+import { syncTrustedClockFromResponse } from './trustedClock';
 
 type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
 
@@ -130,6 +131,8 @@ export async function apiRequest<T>(
       credentials: 'include', // ← Permet d'envoyer les cookies/session à chaque requête
       body: body == null ? undefined : (isFormData || isBlob ? body : JSON.stringify(body)),
     });
+
+    syncTrustedClockFromResponse(response);
 
     // Tenter de parser en toute sécurité; peut être undefined (204 ou vide)
     const parsed = await safeParseResponse<T>(response);

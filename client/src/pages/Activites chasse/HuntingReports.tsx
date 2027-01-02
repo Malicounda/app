@@ -25,6 +25,7 @@ import { enqueueHarvestOptimistic } from '@/lib/carnetOutboxEnqueue';
 import type { CompressedPhotoResult } from '@/lib/imageCompression';
 import { setSharedLastGpsFix } from '@/lib/fastGps';
 import { hapticSaveLight, hapticScanError } from '@/lib/haptics';
+import { checkDeviceClockIntegrity } from '@/lib/trustedClock';
 import { isCapacitorNative } from '@/utils/environment';
 import { App as CapacitorApp } from '@capacitor/app';
 import { Preferences } from '@capacitor/preferences';
@@ -1417,6 +1418,20 @@ export default function HuntingReports() {
     const freshCoords = activeFix?.coords || null;
     if (!freshCoords) {
       toast({ title: 'GPS requis', description: 'Autorisez la géolocalisation', variant: 'destructive' });
+      return;
+    }
+
+    // Garde-fou anti-falsification d'horloge (recul date/heure téléphone ou écart GPS/serveur)
+    const clockCheck = checkDeviceClockIntegrity(activeFix?.capturedAt ?? null);
+    if (!clockCheck.ok) {
+      hapticScanError();
+      toast({
+        title: "Horodatage de l'appareil incorrect",
+        description:
+          clockCheck.userMessage ||
+          "Date et heure de votre appareil incorrectes. Veuillez activer la date et l'heure automatiques dans les paramètres de votre téléphone, puis réessayer.",
+        variant: 'destructive',
+      });
       return;
     }
     if (!formData.permitNumber) {
