@@ -572,7 +572,7 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
         : "Volume global des prélèvements de gibier avec moyenne historique et ratio par permis";
     }
     if (axis === "faleme") {
-      return "Suivi du plan de tir de la ZIC de la Falémé : Quota annuel attribué vs Prélèvements exécutés";
+      return "Suivi des plans de tir par zone : Quota annuel attribué vs Prélèvements exécutés";
     }
     return "Tableau croisé dynamique Régions × Espèces basé sur l'historique archivé DEFCCS et la campagne live";
   })();
@@ -658,12 +658,18 @@ export function NationalOverviewSection({ regionScope }: { regionScope?: string 
   );
   const tactical = data?.tactical;
 
+  const hasShootingPlanSeriesData = rawSeries.some(
+    (p) => p.falemeQuota !== null && p.falemeQuota !== undefined
+  );
+
   const availableAxes: Array<{ id: TrendAxis; label: string }> = [
     { id: "revenues", label: "Recettes (FCFA)" },
     { id: "hunters", label: "Chasseurs" },
     { id: "permits", label: "Permis délivrés" },
     { id: "prelevements", label: "Prélèvements" },
-    ...(granularity === "yearly" ? [{ id: "faleme" as TrendAxis, label: "Plan de tir Falémé" }] : []),
+    ...(granularity === "yearly" && (!regionScope || hasShootingPlanSeriesData)
+      ? [{ id: "faleme" as TrendAxis, label: "Plans de tir" }]
+      : []),
     { id: "pression", label: "Suivi cynégétique" },
   ];
 

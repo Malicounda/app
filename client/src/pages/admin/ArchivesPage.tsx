@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "@/contexts/AuthContext";
 import { apiRequest } from "@/lib/api";
@@ -35,6 +35,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   TrendingUp,
   Upload,
@@ -87,6 +88,57 @@ interface ChasseArchiveRecord {
   recettesFcfa: number | null;
   source?: string | null;
   notes?: string | null;
+}
+
+interface ShootingPlanSpeciesItem {
+  speciesId?: number | null;
+  speciesName: string;
+  groupe?: string | null;
+  quota: number;
+  executed: number;
+}
+
+interface ShootingPlanRecord {
+  id: number;
+  year: number;
+  campaignLabel: string;
+  zoneId: number | null;
+  zoneName: string;
+  zoneType: string;
+  region: string | null;
+  departement: string | null;
+  arrondissement: string | null;
+  commune: string | null;
+  quota: number;
+  executed: number;
+  tauxPct: number;
+  speciesBreakdown: ShootingPlanSpeciesItem[];
+  source: string;
+  notes: string | null;
+}
+
+interface ShootingPlansApiResponse {
+  hasPlans: boolean;
+  count: number;
+  zones: string[];
+  avgRatePct: number;
+  rows: ShootingPlanRecord[];
+  availableZones: Array<{
+    id: number;
+    name: string;
+    type: string;
+    region: string | null;
+    departement: string | null;
+    arrondissement: string | null;
+    commune: string | null;
+  }>;
+  arreteSpeciesQuotas: Array<{
+    speciesId: number;
+    speciesName: string;
+    groupe: string | null;
+    quota: number;
+    executedLive: number;
+  }>;
 }
 
 interface ArchivesApiResponse {
@@ -344,6 +396,20 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
   const [isParsingPressure, setIsParsingPressure] = useState(false);
   const [deletePressureYear, setDeletePressureYear] = useState<number | null>(null);
 
+  // Plans de tir dynamiques par Zone et Campagne (reliés aux quotas de l'arrêté Espèces Fauniques)
+  const [selectedShootingZone, setSelectedShootingZone] = useState<string>("all");
+  const [shootingModalOpen, setShootingModalOpen] = useState(false);
+  const [shootingDeleteTarget, setShootingDeleteTarget] = useState<ShootingPlanRecord | null>(null);
+  const [spYear, setSpYear] = useState<string>(String(new Date().getFullYear()));
+  const [spZoneId, setSpZoneId] = useState<string>("");
+  const [spZoneName, setSpZoneName] = useState<string>("");
+  const [spRegion, setSpRegion] = useState<string>("");
+  const [spDepartement, setSpDepartement] = useState<string>("");
+  const [spQuota, setSpQuota] = useState<string>("");
+  const [spExecuted, setSpExecuted] = useState<string>("0");
+  const [spNotes, setSpNotes] = useState<string>("");
+  const [spBreakdown, setSpBreakdown] = useState<ShootingPlanSpeciesItem[]>([]);
+
   const territorialQueryString = useMemo(() => {
     if (!embedded || user?.role !== "admin" || !scopeOverride) return "";
     const params = new URLSearchParams();
@@ -401,13 +467,146 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
     refetchOnMount: "always",
   });
 
+  const { data: shootingPlansData, isLoading: shootingPlansLoading } = useQuery<ShootingPlansApiResponse | null>({
+    queryKey: ["/api/archives/chasse/shooting-plans", territorialQueryString],
+    queryFn: async () => {
+      const resp = await apiRequest<ShootingPlansApiResponse>(
+        "GET",
+        `/api/archives/chasse/shooting-plans${territorialQueryString}`
+      );
+      if (!(resp as any)?.ok) return null;
+      return ((resp as any).data || null) as ShootingPlansApiResponse | null;
+    },
+    refetchOnMount: "always",
+  });
+
   const rows = data?.rows || [];
   const summary = data?.summary;
+  const allShootingPlans = shootingPlansData?.rows || [];
 
   const invalidateArchives = () => {
     queryClient.invalidateQueries({ queryKey: ["/api/archives/chasse"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/archives/chasse/territorial"] });
     queryClient.invalidateQueries({ queryKey: ["/api/archives/chasse/pressure"] });
+    queryClient.invalidateQueries({ queryKey: ["/api/archives/chasse/shooting-plans"] });
     queryClient.invalidateQueries({ queryKey: ["/api/stats/national/overview-trends"] });
+  };
+
+  const saveShootingPlanMutation = useMutation({
+    mutationFn: async (payload: {
+      year: number;
+      campaignLabel: string;
+      zoneId: number | null;
+      zoneName: string;
+      region: string | null;
+      departement: string | null;
+      quota: number;
+      executed: number;
+      speciesBreakdown: ShootingPlanSpeciesItem[];
+      notes: string | null;
+    }) => {
+      const resp = await apiRequest("POST", "/api/archives/chasse/shooting-plans", payload);
+      if (!(resp as any)?.ok) throw new Error((resp as any)?.message || "Erreur enregistrement plan de tir");
+      return (resp as any).data;
+    },
+    onSuccess: () => {
+      toast.success("Plan de tir enregistré.");
+      setShootingModalOpen(false);
+      invalidateArchives();
+    },
+    onError: (err: any) => toast.error(err?.message || "Impossible d'enregistrer ce plan de tir"),
+  });
+
+  const deleteShootingPlanMutation = useMutation({
+    mutationFn: async (id: number) => {
+      const resp = await apiRequest("DELETE", `/api/archives/chasse/shooting-plans/${id}`);
+      if (!(resp as any)?.ok) throw new Error((resp as any)?.message || "Erreur suppression plan de tir");
+      return (resp as any).data;
+    },
+    onSuccess: () => {
+      toast.success("Plan de tir supprimé.");
+      setShootingDeleteTarget(null);
+      invalidateArchives();
+    },
+    onError: (err: any) => toast.error(err?.message || "Impossible de supprimer ce plan de tir"),
+  });
+
+  const openShootingPlanModal = (existing?: ShootingPlanRecord) => {
+    if (existing) {
+      setSpYear(String(existing.year));
+      setSpZoneId(existing.zoneId ? String(existing.zoneId) : "");
+      setSpZoneName(existing.zoneName);
+      setSpRegion(existing.region || "");
+      setSpDepartement(existing.departement || "");
+      setSpQuota(String(existing.quota));
+      setSpExecuted(String(existing.executed));
+      setSpNotes(existing.notes || "");
+      setSpBreakdown(existing.speciesBreakdown || []);
+    } else {
+      const defaultYear =
+        isSingleFolderView && activeFolderRow ? activeFolderRow.year : new Date().getFullYear();
+      const firstZone = shootingPlansData?.availableZones?.[0];
+      setSpYear(String(defaultYear));
+      setSpZoneId(firstZone ? String(firstZone.id) : "");
+      setSpZoneName(firstZone ? firstZone.name : "");
+      setSpRegion(firstZone?.region || "");
+      setSpDepartement(firstZone?.departement || "");
+      setSpQuota("");
+      setSpExecuted("0");
+      setSpNotes("");
+      setSpBreakdown([]);
+    }
+    setShootingModalOpen(true);
+  };
+
+  const handleLoadQuotasFromArrete = () => {
+    const arreteList = shootingPlansData?.arreteSpeciesQuotas || [];
+    if (arreteList.length === 0) {
+      toast.error(
+        "Aucun quota renseigné dans Espèces Fauniques. Renseignez d'abord la colonne Quota des espèces cibles."
+      );
+      return;
+    }
+    const items: ShootingPlanSpeciesItem[] = arreteList.map((e) => ({
+      speciesId: e.speciesId,
+      speciesName: e.speciesName,
+      groupe: e.groupe,
+      quota: e.quota,
+      executed: e.executedLive,
+    }));
+    const totalQ = items.reduce((s, it) => s + it.quota, 0);
+    const totalEx = items.reduce((s, it) => s + it.executed, 0);
+    setSpBreakdown(items);
+    setSpQuota(String(totalQ));
+    setSpExecuted(String(totalEx));
+    toast.success(`${items.length} espèce(s) chargée(s) depuis les quotas de l'arrêté (Total : ${totalQ}).`);
+  };
+
+  const handleSubmitShootingPlan = () => {
+    const yearNum = parseInt(spYear, 10);
+    if (!Number.isInteger(yearNum) || yearNum < 1990 || yearNum > 2100) {
+      toast.error("Veuillez saisir une année valide.");
+      return;
+    }
+    const cleanZone = spZoneName.trim();
+    if (!cleanZone) {
+      toast.error("Veuillez sélectionner ou saisir le nom de la zone.");
+      return;
+    }
+    const quotaNum = Math.max(0, Math.round(Number(spQuota || 0)));
+    const execNum = Math.max(0, Math.round(Number(spExecuted || 0)));
+    saveShootingPlanMutation.mutate({
+      year: yearNum,
+      campaignLabel: `${yearNum - 1}-${yearNum}`,
+      zoneId: spZoneId ? Number(spZoneId) : null,
+      zoneName: cleanZone,
+      region: spRegion.trim() || null,
+      departement: spDepartement.trim() || null,
+      quota: quotaNum,
+      executed: execNum,
+      speciesBreakdown: spBreakdown,
+      notes: spNotes.trim() || null,
+    });
   };
 
   const addRevenueLineMutation = useMutation({
@@ -1066,6 +1265,23 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
     () => scopedRows.filter((r) => r.falemeQuota !== null || r.falemeExecute !== null),
     [scopedRows]
   );
+
+  const scopedShootingPlans = useMemo(() => {
+    const byFolder =
+      isSingleFolderView && activeFolderRow
+        ? allShootingPlans.filter((p) => p.year === activeFolderRow.year)
+        : allShootingPlans;
+    if (selectedShootingZone === "all") return byFolder;
+    return byFolder.filter((p) => p.zoneName === selectedShootingZone);
+  }, [allShootingPlans, isSingleFolderView, activeFolderRow, selectedShootingZone]);
+
+  const showShootingPlansTab = !isReadOnly || allShootingPlans.length > 0;
+
+  useEffect(() => {
+    if (!showShootingPlansTab && activeTab === "faleme") {
+      setActiveTab("hunters-permits");
+    }
+  }, [showShootingPlansTab, activeTab]);
   const recettesRows = useMemo(
     () => scopedRows.filter((r) => r.recettesFcfa !== null),
     [scopedRows]
@@ -1562,12 +1778,14 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
               >
                 Prélèvements par famille
               </TabsTrigger>
-              <TabsTrigger
-                value="faleme"
-                className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none px-3 py-1.5 rounded-lg"
-              >
-                Plan de tir Falémé
-              </TabsTrigger>
+              {showShootingPlansTab && (
+                <TabsTrigger
+                  value="faleme"
+                  className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none px-3 py-1.5 rounded-lg"
+                >
+                  Plans de tir
+                </TabsTrigger>
+              )}
               <TabsTrigger
                 value="recettes"
                 className="text-xs font-semibold text-slate-800 hover:text-slate-950 border border-transparent data-[state=active]:bg-emerald-100 data-[state=active]:text-emerald-950 data-[state=active]:border-emerald-300 data-[state=active]:shadow-none px-3 py-1.5 rounded-lg"
@@ -1795,62 +2013,153 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
           </Card>
         </TabsContent>
 
-        {/* Onglet 3 : Plan de tir ZIC de la Falémé (Tableau 15) */}
+        {/* Onglet 3 : Plans de tir par zone et campagne (relié aux quotas Espèces Fauniques et circonscription) */}
+        {showShootingPlansTab && (
         <TabsContent value="faleme" className="scodi-table-tab-panel">
           <Card className="scodi-table-card bg-white border border-slate-300 shadow-none rounded-xl">
-            <CardHeader className="shrink-0 py-3 px-4 border-b border-slate-200">
-              <CardTitle className="text-sm font-bold text-slate-950">
-                {isSingleFolderView
-                  ? `Plan de tir de la ZIC de la Falémé - Campagne ${activeFolderRow?.campaignLabel}`
-                  : "Exécution du plan de tir de la ZIC de la Falémé"}
-              </CardTitle>
+            <CardHeader className="shrink-0 py-3 px-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <CardTitle className="text-sm font-bold text-slate-950">
+                  {isSingleFolderView
+                    ? `Exécution des plans de tir - Campagne ${activeFolderRow?.campaignLabel}`
+                    : "Exécution des plans de tir par zone cynégétique"}
+                </CardTitle>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Quotas annuels fixés par arrêté (reliés à Espèces Fauniques) et filtrés par circonscription.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(shootingPlansData?.zones?.length ?? 0) > 1 && (
+                  <select
+                    value={selectedShootingZone}
+                    onChange={(e) => setSelectedShootingZone(e.target.value)}
+                    aria-label="Filtrer par zone de plan de tir"
+                    className="h-8 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-semibold text-slate-900"
+                  >
+                    <option value="all">Toutes les zones ({shootingPlansData?.zones?.length})</option>
+                    {shootingPlansData?.zones?.map((z) => (
+                      <option key={z} value={z}>
+                        {z}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {!isReadOnly && (
+                  <Button
+                    type="button"
+                    onClick={() => openShootingPlanModal()}
+                    className="bg-slate-950 hover:bg-slate-800 text-white text-xs font-semibold h-8 px-3 whitespace-nowrap"
+                  >
+                    <Plus className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+                    Nouveau plan de tir
+                  </Button>
+                )}
+              </div>
             </CardHeader>
             <CardContent className="p-0 flex-1 min-h-0 flex flex-col">
-              {isLoading ? (
+              {shootingPlansLoading ? (
                 <div className="py-10 text-center text-sm text-slate-700">Chargement...</div>
-              ) : falemeRows.length === 0 ? (
+              ) : scopedShootingPlans.length === 0 ? (
                 <EmptyArchiveState
                   readOnly={isReadOnly}
                   scopeLabel={scopeBadgeLabel}
                   campaignLabel={isSingleFolderView ? activeFolderRow?.campaignLabel : undefined}
-                  onEditFolder={!isReadOnly && isSingleFolderView && activeFolderRow ? () => openEditModal(activeFolderRow) : undefined}
-                  onImport={!isReadOnly ? () => fileInputRef.current?.click() : undefined}
+                  onCreate={!isReadOnly ? () => openShootingPlanModal() : undefined}
                 />
               ) : (
                 <div className="scodi-table-scroll">
                   <table className="w-full text-xs text-slate-950 border-collapse">
                     <thead className="sticky top-0 z-10 bg-slate-100 border-b border-slate-300">
                       <tr className="text-[11px] font-bold uppercase tracking-wide text-slate-800">
-                        <th className="py-2.5 px-4 text-left">Campagne</th>
-                        <th className="py-2.5 px-4 text-right">Quota attribué</th>
-                        <th className="py-2.5 px-4 text-right">Prélèvement exécuté</th>
-                        <th className="py-2.5 px-4 text-right">Taux d'exécution</th>
-                        {!isReadOnly && <th className="py-2.5 px-4 text-center w-24">Actions</th>}
+                        <th className="py-2.5 px-3 text-left">Campagne</th>
+                        <th className="py-2.5 px-3 text-left">Zone et Circonscription</th>
+                        <th className="py-2.5 px-3 text-right">Quota attribué</th>
+                        <th className="py-2.5 px-3 text-right">Prélèvement exécuté</th>
+                        <th className="py-2.5 px-3 text-right">Taux d&apos;exécution</th>
+                        <th className="py-2.5 px-3 text-left">Espèces cibles (Arrêté)</th>
+                        {!isReadOnly && <th className="py-2.5 px-3 text-center w-20">Actions</th>}
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200">
-                      {falemeRows.map((r) => (
-                        <tr key={r.year} className="hover:bg-slate-50">
-                          <td className="py-2 px-4 font-bold text-slate-950">{r.campaignLabel}</td>
-                          <td className="py-2 px-4 text-right tabular-nums">{fmtInt(r.falemeQuota)}</td>
-                          <td className="py-2 px-4 text-right tabular-nums font-bold">{fmtInt(r.falemeExecute)}</td>
-                          <td className="py-2 px-4 text-right tabular-nums font-bold">{fmtPct(r.falemeTauxPct)}</td>
+                      {scopedShootingPlans.map((p) => (
+                        <tr key={p.id} className="hover:bg-slate-50">
+                          <td className="py-2 px-3 font-bold text-slate-950 whitespace-nowrap">
+                            {p.campaignLabel}
+                          </td>
+                          <td className="py-2 px-3">
+                            <div className="font-bold text-slate-950">{p.zoneName}</div>
+                            {(p.region || p.departement) && (
+                              <div className="text-[11px] text-slate-500">
+                                {[p.region, p.departement].filter(Boolean).join(" - ")}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2 px-3 text-right tabular-nums">{fmtInt(p.quota)}</td>
+                          <td className="py-2 px-3 text-right tabular-nums font-bold">{fmtInt(p.executed)}</td>
+                          <td className="py-2 px-3 text-right tabular-nums font-bold">{fmtPct(p.tauxPct)}</td>
+                          <td className="py-2 px-3">
+                            {p.speciesBreakdown.length > 0 ? (
+                              <div className="flex flex-wrap gap-1">
+                                {p.speciesBreakdown.slice(0, 5).map((sp, i) => (
+                                  <span
+                                    key={`${p.id}-${sp.speciesName}-${i}`}
+                                    className="inline-flex items-center rounded-md bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 text-[10.5px] font-semibold text-emerald-950 whitespace-nowrap"
+                                  >
+                                    {sp.speciesName} {sp.executed}/{sp.quota}
+                                  </span>
+                                ))}
+                                {p.speciesBreakdown.length > 5 && (
+                                  <span className="text-[10.5px] text-slate-500">
+                                    +{p.speciesBreakdown.length - 5}
+                                  </span>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-slate-400">Global zone</span>
+                            )}
+                          </td>
                           {!isReadOnly && (
-                            <td className="py-2 px-4 text-center">
-                              <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
+                            <td className="py-2 px-3 text-center">
+                              <RowActions
+                                onEdit={() => openShootingPlanModal(p)}
+                                onDelete={() => setShootingDeleteTarget(p)}
+                              />
                             </td>
                           )}
                         </tr>
                       ))}
                     </tbody>
-                    {!isSingleFolderView && (
+                    {!isSingleFolderView && scopedShootingPlans.length > 1 && (
                       <tfoot className="sticky bottom-0 z-10 border-t-2 border-slate-300 font-bold text-slate-950">
                         <tr className="bg-emerald-50">
-                          <td className="py-2.5 px-4">MOYENNE ANNUELLE</td>
-                          <td className="py-2.5 px-4 text-right tabular-nums">{fmtInt(avgOf(falemeRows, (r) => r.falemeQuota))}</td>
-                          <td className="py-2.5 px-4 text-right tabular-nums">{fmtInt(avgOf(falemeRows, (r) => r.falemeExecute))}</td>
-                          <td className="py-2.5 px-4 text-right tabular-nums">{fmtPct(summary?.falemeTauxMean ?? null)}</td>
-                          {!isReadOnly && <td className="py-2.5 px-4" />}
+                          <td colSpan={2} className="py-2.5 px-3">
+                            MOYENNE ({scopedShootingPlans.length} plans)
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">
+                            {fmtInt(
+                              Math.round(
+                                scopedShootingPlans.reduce((s, r) => s + r.quota, 0) / scopedShootingPlans.length
+                              )
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">
+                            {fmtInt(
+                              Math.round(
+                                scopedShootingPlans.reduce((s, r) => s + r.executed, 0) / scopedShootingPlans.length
+                              )
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">
+                            {fmtPct(
+                              Math.round(
+                                (scopedShootingPlans.reduce((s, r) => s + r.tauxPct, 0) /
+                                  scopedShootingPlans.length) *
+                                  10
+                              ) / 10
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3" />
+                          {!isReadOnly && <td className="py-2.5 px-3" />}
                         </tr>
                       </tfoot>
                     )}
@@ -1860,6 +2169,7 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
             </CardContent>
           </Card>
         </TabsContent>
+        )}
 
         {/* Onglet 4 : Recettes encaissées (Tableaux 8, 11 et 16 DEFCCS + lignes dynamiques) */}
         <TabsContent value="recettes" className="scodi-table-tab-scroll space-y-4">
@@ -3055,6 +3365,252 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
               className="bg-slate-950 hover:bg-slate-800 text-white"
             >
               {addRevenueLineMutation.isPending ? "Enregistrement..." : "Ajouter la ligne"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale Création / Édition Plan de tir par zone (relié aux quotas Espèces Fauniques) */}
+      <Dialog open={shootingModalOpen} onOpenChange={setShootingModalOpen}>
+        <DialogContent className="w-[calc(100vw-1.5rem)] max-w-2xl max-h-[min(88dvh,calc(100dvh-2rem))] flex flex-col p-0 gap-0 overflow-hidden rounded-2xl bg-white text-slate-950">
+          <DialogHeader className="shrink-0 px-5 py-4 border-b border-slate-200 bg-slate-50/80 text-left">
+            <DialogTitle className="text-base font-bold text-slate-950">
+              Plan de tir par zone et campagne
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600">
+              Rattachez le plan de tir à une zone géographique et importez en 1 clic les quotas de l&apos;arrêté depuis Espèces Fauniques.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold text-slate-700">Année de fin de campagne</Label>
+                <Input
+                  type="number"
+                  value={spYear}
+                  onChange={(e) => setSpYear(e.target.value)}
+                  className="h-9 text-xs"
+                  min={1990}
+                  max={2100}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold text-slate-700">Zone (table Zones)</Label>
+                <select
+                  value={spZoneId}
+                  onChange={(e) => {
+                    const idStr = e.target.value;
+                    setSpZoneId(idStr);
+                    const found = shootingPlansData?.availableZones?.find((z) => String(z.id) === idStr);
+                    if (found) {
+                      setSpZoneName(found.name);
+                      setSpRegion(found.region || "");
+                      setSpDepartement(found.departement || "");
+                    }
+                  }}
+                  className="w-full h-9 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-900"
+                >
+                  <option value="">Saisie libre ou sélectionner une zone...</option>
+                  {shootingPlansData?.availableZones?.map((z) => (
+                    <option key={z.id} value={String(z.id)}>
+                      {z.name} {[z.region, z.departement].filter(Boolean).length ? `(${[z.region, z.departement].filter(Boolean).join(" - ")})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold text-slate-700">Nom de la zone *</Label>
+                <Input
+                  value={spZoneName}
+                  onChange={(e) => setSpZoneName(e.target.value)}
+                  placeholder="Ex. ZIC de la Falémé"
+                  className="h-9 text-xs"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <Label className="text-xs font-semibold text-slate-700">Région</Label>
+                  <Input
+                    value={spRegion}
+                    onChange={(e) => setSpRegion(e.target.value)}
+                    placeholder="Ex. Kédougou"
+                    className="h-9 text-xs"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs font-semibold text-slate-700">Département / Secteur</Label>
+                  <Input
+                    value={spDepartement}
+                    onChange={(e) => setSpDepartement(e.target.value)}
+                    placeholder="Ex. Saraya"
+                    className="h-9 text-xs"
+                  />
+                </div>
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold text-slate-700">Quota attribué total</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  value={spQuota}
+                  onChange={(e) => setSpQuota(e.target.value)}
+                  className="h-9 text-xs"
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs font-semibold text-slate-700">Prélèvement exécuté total</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  value={spExecuted}
+                  onChange={(e) => setSpExecuted(e.target.value)}
+                  className="h-9 text-xs"
+                />
+              </div>
+            </div>
+
+            {/* Liaison Arrêté annuel (Espèces Fauniques.quota) */}
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 p-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-bold text-emerald-950">
+                    Détail par espèce cible (Arrêté annuel)
+                  </p>
+                  <p className="text-[11px] text-emerald-800">
+                    {shootingPlansData?.arreteSpeciesQuotas?.length ?? 0} espèce(s) avec quota actif dans Espèces Fauniques.
+                  </p>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleLoadQuotasFromArrete}
+                  className="h-8 text-xs border-emerald-300 bg-white text-emerald-900 hover:bg-emerald-100 whitespace-nowrap"
+                >
+                  <Sparkles className="h-3.5 w-3.5 mr-1.5 shrink-0" />
+                  Charger depuis Espèces (Arrêté)
+                </Button>
+              </div>
+
+              {spBreakdown.length > 0 && (
+                <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                  {spBreakdown.map((item, idx) => (
+                    <div
+                      key={`${item.speciesName}-${idx}`}
+                      className="grid grid-cols-12 items-center gap-2 bg-white rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs"
+                    >
+                      <span className="col-span-5 font-semibold text-slate-900 truncate">
+                        {item.speciesName}
+                      </span>
+                      <div className="col-span-3 flex items-center gap-1">
+                        <span className="text-[10px] text-slate-500">Quota</span>
+                        <Input
+                          type="number"
+                          min={0}
+                          value={item.quota}
+                          onChange={(e) => {
+                            const nextVal = Math.max(0, Math.round(Number(e.target.value || 0)));
+                            const next = spBreakdown.map((it, i) =>
+                              i === idx ? { ...it, quota: nextVal } : it
+                            );
+                            setSpBreakdown(next);
+                            setSpQuota(String(next.reduce((s, it) => s + it.quota, 0)));
+                          }}
+                          className="h-7 px-1.5 text-xs"
+                        />
+                      </div>
+                      <div className="col-span-3 flex items-center gap-1">
+                        <span className="text-[10px] text-slate-500">Exéc.</span>
+                        <Input
+                          type="number"
+                          min={0}
+                          value={item.executed}
+                          onChange={(e) => {
+                            const nextVal = Math.max(0, Math.round(Number(e.target.value || 0)));
+                            const next = spBreakdown.map((it, i) =>
+                              i === idx ? { ...it, executed: nextVal } : it
+                            );
+                            setSpBreakdown(next);
+                            setSpExecuted(String(next.reduce((s, it) => s + it.executed, 0)));
+                          }}
+                          className="h-7 px-1.5 text-xs"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = spBreakdown.filter((_, i) => i !== idx);
+                          setSpBreakdown(next);
+                          if (next.length > 0) {
+                            setSpQuota(String(next.reduce((s, it) => s + it.quota, 0)));
+                            setSpExecuted(String(next.reduce((s, it) => s + it.executed, 0)));
+                          }
+                        }}
+                        className="col-span-1 p-1 text-slate-400 hover:text-rose-600 justify-self-end"
+                        title="Retirer cette espèce"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="space-y-1">
+              <Label className="text-xs font-semibold text-slate-700">Notes / Référence de l&apos;arrêté</Label>
+              <Input
+                value={spNotes}
+                onChange={(e) => setSpNotes(e.target.value)}
+                placeholder="Ex. Arrêté ministériel n°... portant ouverture de la chasse"
+                className="h-9 text-xs"
+              />
+            </div>
+          </div>
+          <div className="shrink-0 px-5 py-3 border-t border-slate-200 bg-slate-50/70 flex justify-end gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={() => setShootingModalOpen(false)}>
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={saveShootingPlanMutation.isPending}
+              onClick={handleSubmitShootingPlan}
+              className="bg-emerald-700 hover:bg-emerald-800 text-white whitespace-nowrap"
+            >
+              {saveShootingPlanMutation.isPending ? "Enregistrement..." : "Enregistrer le plan de tir"}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale confirmation suppression d'un plan de tir */}
+      <Dialog
+        open={Boolean(shootingDeleteTarget)}
+        onOpenChange={(o) => !o && setShootingDeleteTarget(null)}
+      >
+        <DialogContent className="w-[calc(100%-2rem)] max-w-sm bg-white text-slate-950">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-950">
+              Supprimer ce plan de tir ?
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-700">
+              Le plan de tir {shootingDeleteTarget?.zoneName} ({shootingDeleteTarget?.campaignLabel}) sera supprimé.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => setShootingDeleteTarget(null)}>
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deleteShootingPlanMutation.isPending}
+              onClick={() =>
+                shootingDeleteTarget && deleteShootingPlanMutation.mutate(shootingDeleteTarget.id)
+              }
+            >
+              {deleteShootingPlanMutation.isPending ? "Suppression..." : "Supprimer"}
             </Button>
           </DialogFooter>
         </DialogContent>

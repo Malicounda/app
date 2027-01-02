@@ -1,6 +1,7 @@
 import { Router, Request, Response } from 'express';
 import multer from 'multer';
 import { sql } from 'drizzle-orm';
+import { z } from 'zod';
 import { db } from '../db.js';
 import { isAuthenticated, isAdmin } from './middlewares/auth.middleware.js';
 import {
@@ -839,6 +840,48 @@ interface ArchiveScopeInfo {
   label: string;
 }
 
+function formatTerritorialDisplayName(raw: string): string {
+  const cleaned = String(raw || '').trim();
+  if (!cleaned) return '';
+  const accentedMap: Record<string, string> = {
+    thies: 'Thiès',
+    kedougou: 'Kédougou',
+    sedhiou: 'Sédhiou',
+    'saint-louis': 'Saint-Louis',
+    'saint louis': 'Saint-Louis',
+    dakar: 'Dakar',
+    diourbel: 'Diourbel',
+    fatick: 'Fatick',
+    kaffrine: 'Kaffrine',
+    kaolack: 'Kaolack',
+    kolda: 'Kolda',
+    louga: 'Louga',
+    matam: 'Matam',
+    tambacounda: 'Tambacounda',
+    ziguinchor: 'Ziguinchor',
+    saraya: 'Saraya',
+    salemata: 'Salémata',
+    'mbour': 'Mbour',
+    tivaouane: 'Tivaouane',
+    'nioro-du-rip': 'Nioro du Rip',
+  };
+  const key = cleaned
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+  if (accentedMap[key]) return accentedMap[key];
+  return cleaned
+    .split(/([\s'-]+)/)
+    .map((part) => {
+      if (!part || /^[\s'-]+$/.test(part)) return part;
+      const lower = part.toLowerCase();
+      if (['de', 'du', 'des', 'la', 'le', 'les', 'd'].includes(lower)) return lower;
+      return lower.charAt(0).toUpperCase() + lower.slice(1);
+    })
+    .join('');
+}
+
 function normTerritorialKey(raw: unknown): string {
   return String(raw || '')
     .trim()
@@ -891,6 +934,7 @@ async function resolveUserArchiveScope(req: Request, allowAdminQueryOverride = f
       const qArr = cleanField(req.query.arrondissement);
       const qCom = cleanField(req.query.commune);
       if (qCom) {
+        const pretty = formatTerritorialDisplayName(qCom);
         return {
           isAdmin: true,
           readOnly: true,
@@ -899,10 +943,11 @@ async function resolveUserArchiveScope(req: Request, allowAdminQueryOverride = f
           departement: qDept,
           arrondissement: qArr,
           commune: qCom,
-          label: `Commune de ${qCom}`,
+          label: `Commune de ${pretty}`,
         };
       }
       if (qArr) {
+        const pretty = formatTerritorialDisplayName(qArr);
         return {
           isAdmin: true,
           readOnly: true,
@@ -911,10 +956,11 @@ async function resolveUserArchiveScope(req: Request, allowAdminQueryOverride = f
           departement: qDept,
           arrondissement: qArr,
           commune: null,
-          label: `Arrondissement de ${qArr}`,
+          label: `Arrondissement de ${pretty}`,
         };
       }
       if (qDept) {
+        const pretty = formatTerritorialDisplayName(qDept);
         return {
           isAdmin: true,
           readOnly: true,
@@ -923,10 +969,11 @@ async function resolveUserArchiveScope(req: Request, allowAdminQueryOverride = f
           departement: qDept,
           arrondissement: null,
           commune: null,
-          label: `Département de ${qDept}`,
+          label: `Département de ${pretty}`,
         };
       }
       if (qRegion) {
+        const pretty = formatTerritorialDisplayName(qRegion);
         return {
           isAdmin: true,
           readOnly: true,
@@ -935,7 +982,7 @@ async function resolveUserArchiveScope(req: Request, allowAdminQueryOverride = f
           departement: null,
           arrondissement: null,
           commune: null,
-          label: `Région de ${qRegion}`,
+          label: `Région de ${pretty}`,
         };
       }
     }
@@ -965,7 +1012,7 @@ async function resolveUserArchiveScope(req: Request, allowAdminQueryOverride = f
       departement,
       arrondissement,
       commune,
-      label: `Commune de ${commune}`,
+      label: `Commune de ${formatTerritorialDisplayName(commune)}`,
     };
   }
   if (arrondissement) {
@@ -977,7 +1024,7 @@ async function resolveUserArchiveScope(req: Request, allowAdminQueryOverride = f
       departement,
       arrondissement,
       commune: null,
-      label: `Arrondissement de ${arrondissement}`,
+      label: `Arrondissement de ${formatTerritorialDisplayName(arrondissement)}`,
     };
   }
   if (departement) {
@@ -989,7 +1036,7 @@ async function resolveUserArchiveScope(req: Request, allowAdminQueryOverride = f
       departement,
       arrondissement: null,
       commune: null,
-      label: `Secteur / Département de ${departement}`,
+      label: `Secteur / Département de ${formatTerritorialDisplayName(departement)}`,
     };
   }
   if (region) {
@@ -1001,7 +1048,7 @@ async function resolveUserArchiveScope(req: Request, allowAdminQueryOverride = f
       departement: null,
       arrondissement: null,
       commune: null,
-      label: `Région de ${region}`,
+      label: `Région de ${formatTerritorialDisplayName(region)}`,
     };
   }
 
@@ -1448,7 +1495,7 @@ async function listTerritorialChasseArchives(scope: ArchiveScopeInfo): Promise<C
     rec.prelevTotal = addVal(rec.prelevTotal, qty);
   }
 
-  // Compléter pour les comptes de niveau régional avec les prélèvements régionaux archivés (Tableau 3) de SA région uniquement
+    // Compléter pour les comptes de niveau régional avec les prélèvements régionaux archivés (Tableau 3) de SA région uniquement
   if (scope.level === 'region' && scope.region) {
     for (const pr of pressureRows) {
       if (!matchesTerritorialValue(pr.region, scope.region)) continue;
@@ -1469,8 +1516,473 @@ async function listTerritorialChasseArchives(scope: ArchiveScopeInfo): Promise<C
     }
   }
 
+  // Compléter avec les plans de tir (chasse_plans_de_tir) appartenant STRICTEMENT à cette circonscription
+  try {
+    const scopePlans = await listShootingPlansForScope(scope);
+    for (const sp of scopePlans) {
+      const rec = ensureBucket(sp.year, sp.campaignLabel);
+      rec.falemeQuota = addVal(rec.falemeQuota, sp.quota);
+      rec.falemeExecute = addVal(rec.falemeExecute, sp.executed);
+      rec.falemeTauxPct =
+        rec.falemeQuota && rec.falemeQuota > 0
+          ? Math.round(((rec.falemeExecute ?? 0) / rec.falemeQuota) * 1000) / 10
+          : 0;
+    }
+  } catch {
+    // non bloquant
+  }
+
   return Array.from(byYear.values()).sort((a, b) => a.year - b.year);
 }
+
+// ============ PLANS DE TIR DYNAMIQUES PAR ZONE ET CAMPAGNE (RELIE AUX QUOTAS ESPECES) ============
+
+export interface ShootingPlanSpeciesItem {
+  speciesId?: number | null;
+  speciesName: string;
+  groupe?: string | null;
+  quota: number;
+  executed: number;
+}
+
+export interface ShootingPlanRecord {
+  id: number;
+  year: number;
+  campaignLabel: string;
+  zoneId: number | null;
+  zoneName: string;
+  zoneType: string;
+  region: string | null;
+  departement: string | null;
+  arrondissement: string | null;
+  commune: string | null;
+  quota: number;
+  executed: number;
+  tauxPct: number;
+  speciesBreakdown: ShootingPlanSpeciesItem[];
+  source: string;
+  notes: string | null;
+  updatedAt?: string | null;
+}
+
+let shootingPlansTableReady = false;
+
+async function ensureShootingPlansTable(): Promise<void> {
+  if (shootingPlansTableReady) return;
+  await db.execute(
+    sql`
+    CREATE TABLE IF NOT EXISTS chasse_plans_de_tir (
+      id SERIAL PRIMARY KEY,
+      year INTEGER NOT NULL,
+      campaign_label TEXT NOT NULL,
+      zone_id INTEGER,
+      zone_name TEXT NOT NULL,
+      zone_type TEXT NOT NULL DEFAULT 'zic',
+      region TEXT,
+      departement TEXT,
+      arrondissement TEXT,
+      commune TEXT,
+      quota INTEGER NOT NULL DEFAULT 0,
+      executed INTEGER NOT NULL DEFAULT 0,
+      taux_pct NUMERIC(6,2),
+      species_breakdown JSONB DEFAULT '[]'::jsonb,
+      source TEXT DEFAULT 'DEFCCS',
+      notes TEXT,
+      updated_by INTEGER,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (year, zone_name)
+    )
+  ` as any
+  );
+
+  // Migration douce et idempotente : si chasse_plans_de_tir est vide mais chasse_archives_historiques
+  // possède déjà les données historiques Falémé, on les rattache à la zone ZIC de la Falémé (Kédougou / Saraya).
+  const cntRes = extractRows(
+    await db
+      .execute(sql`SELECT COUNT(*)::int AS cnt FROM chasse_plans_de_tir` as any)
+      .catch(() => [{ cnt: 0 }])
+  );
+  if (Number(cntRes[0]?.cnt || 0) === 0) {
+    await ensureChasseArchivesTable();
+    const falemeHistory = extractRows(
+      await db
+        .execute(
+          sql`
+          SELECT year, campaign_label, faleme_quota, faleme_execute, faleme_taux_pct, source, notes
+          FROM chasse_archives_historiques
+          WHERE faleme_quota IS NOT NULL OR faleme_execute IS NOT NULL
+          ORDER BY year ASC
+        ` as any
+        )
+        .catch(() => [])
+    );
+    if (falemeHistory.length > 0) {
+      const matchedZoneRows = extractRows(
+        await db
+          .execute(
+            sql`
+            SELECT id, name, type, region, departement, arrondissement, commune
+            FROM zones
+            WHERE LOWER(name) LIKE '%falem%'
+            LIMIT 1
+          ` as any
+          )
+          .catch(() => [])
+      );
+      const z = matchedZoneRows[0] || null;
+      const zoneId = z?.id ? Number(z.id) : null;
+      const zoneName = z?.name ? String(z.name) : 'ZIC de la Falémé';
+      const zoneType = z?.type ? String(z.type) : 'zic';
+      const region = z?.region ? String(z.region) : 'Kédougou';
+      const departement = z?.departement ? String(z.departement) : 'Saraya';
+      const arrondissement = z?.arrondissement ? String(z.arrondissement) : null;
+      const commune = z?.commune ? String(z.commune) : null;
+
+      for (const row of falemeHistory) {
+        const y = Number(row.year);
+        const quota = Math.max(0, Math.round(Number(row.faleme_quota ?? 0)));
+        const executed = Math.max(0, Math.round(Number(row.faleme_execute ?? 0)));
+        const taux =
+          row.faleme_taux_pct !== null && row.faleme_taux_pct !== undefined
+            ? Number(row.faleme_taux_pct)
+            : quota > 0
+              ? Math.round((executed / quota) * 1000) / 10
+              : 0;
+        await db
+          .execute(
+            sql`
+            INSERT INTO chasse_plans_de_tir (
+              year, campaign_label, zone_id, zone_name, zone_type,
+              region, departement, arrondissement, commune,
+              quota, executed, taux_pct, species_breakdown, source, notes
+            ) VALUES (
+              ${y}, ${String(row.campaign_label || `${y - 1}-${y}`)}, ${zoneId}, ${zoneName}, ${zoneType},
+              ${region}, ${departement}, ${arrondissement}, ${commune},
+              ${quota}, ${executed}, ${taux}, '[]'::jsonb, ${String(row.source || 'DEFCCS')}, ${row.notes || null}
+            )
+            ON CONFLICT (year, zone_name) DO NOTHING
+          ` as any
+          )
+          .catch(() => {});
+      }
+    }
+  }
+  shootingPlansTableReady = true;
+}
+
+function mapShootingPlanRow(r: any): ShootingPlanRecord {
+  let breakdown: ShootingPlanSpeciesItem[] = [];
+  try {
+    const raw = typeof r.species_breakdown === 'string' ? JSON.parse(r.species_breakdown) : r.species_breakdown;
+    if (Array.isArray(raw)) {
+      breakdown = raw
+        .filter((item) => item && typeof item.speciesName === 'string' && item.speciesName.trim())
+        .map((item) => ({
+          speciesId: item.speciesId !== undefined && item.speciesId !== null ? Number(item.speciesId) : null,
+          speciesName: String(item.speciesName).trim(),
+          groupe: item.groupe ? String(item.groupe).trim() : null,
+          quota: Math.max(0, Math.round(Number(item.quota || 0))),
+          executed: Math.max(0, Math.round(Number(item.executed || 0))),
+        }));
+    }
+  } catch {
+    breakdown = [];
+  }
+  const quota = Math.max(0, Math.round(Number(r.quota || 0)));
+  const executed = Math.max(0, Math.round(Number(r.executed || 0)));
+  const tauxPct =
+    r.taux_pct !== null && r.taux_pct !== undefined
+      ? Number(r.taux_pct)
+      : quota > 0
+        ? Math.round((executed / quota) * 1000) / 10
+        : 0;
+  return {
+    id: Number(r.id),
+    year: Number(r.year),
+    campaignLabel: String(r.campaign_label || `${Number(r.year) - 1}-${Number(r.year)}`),
+    zoneId: r.zone_id !== null && r.zone_id !== undefined ? Number(r.zone_id) : null,
+    zoneName: String(r.zone_name || ''),
+    zoneType: String(r.zone_type || 'zic'),
+    region: r.region ? formatTerritorialDisplayName(String(r.region)) : null,
+    departement: r.departement ? formatTerritorialDisplayName(String(r.departement)) : null,
+    arrondissement: r.arrondissement ? formatTerritorialDisplayName(String(r.arrondissement)) : null,
+    commune: r.commune ? formatTerritorialDisplayName(String(r.commune)) : null,
+    quota,
+    executed,
+    tauxPct,
+    speciesBreakdown: breakdown,
+    source: String(r.source || 'DEFCCS'),
+    notes: r.notes ? String(r.notes) : null,
+    updatedAt: r.updated_at ? new Date(r.updated_at).toISOString() : null,
+  };
+}
+
+async function listShootingPlansForScope(scope: ArchiveScopeInfo): Promise<ShootingPlanRecord[]> {
+  await ensureShootingPlansTable();
+  const rows = extractRows(
+    await db
+      .execute(sql`SELECT * FROM chasse_plans_de_tir ORDER BY year ASC, zone_name ASC` as any)
+      .catch(() => [])
+  ).map(mapShootingPlanRow);
+
+  if (scope.isAdmin || scope.level === 'national') return rows;
+  if (scope.level === 'none') return [];
+
+  return rows.filter((p) => {
+    if (scope.commune) {
+      return (
+        matchesTerritorialValue(p.commune, scope.commune) &&
+        (!scope.region || !p.region || matchesTerritorialValue(p.region, scope.region))
+      );
+    }
+    if (scope.arrondissement) {
+      return (
+        matchesTerritorialValue(p.arrondissement, scope.arrondissement) &&
+        (!scope.region || !p.region || matchesTerritorialValue(p.region, scope.region))
+      );
+    }
+    if (scope.departement) {
+      return (
+        matchesTerritorialValue(p.departement, scope.departement) &&
+        (!scope.region || !p.region || matchesTerritorialValue(p.region, scope.region))
+      );
+    }
+    if (scope.region) {
+      return matchesTerritorialValue(p.region, scope.region);
+    }
+    return false;
+  });
+}
+
+const shootingPlanCreateSchema = z.object({
+  year: z.coerce.number().int().min(1990).max(2100),
+  campaignLabel: z.string().trim().min(4).max(32).optional(),
+  zoneId: z.coerce.number().int().positive().nullable().optional(),
+  zoneName: z.string().trim().min(2).max(140),
+  zoneType: z.string().trim().max(40).optional(),
+  region: z.string().trim().max(100).nullable().optional(),
+  departement: z.string().trim().max(100).nullable().optional(),
+  arrondissement: z.string().trim().max(100).nullable().optional(),
+  commune: z.string().trim().max(100).nullable().optional(),
+  quota: z.coerce.number().int().min(0).max(1_000_000),
+  executed: z.coerce.number().int().min(0).max(1_000_000).default(0),
+  speciesBreakdown: z
+    .array(
+      z.object({
+        speciesId: z.coerce.number().int().positive().nullable().optional(),
+        speciesName: z.string().trim().min(1).max(120),
+        groupe: z.string().trim().max(60).nullable().optional(),
+        quota: z.coerce.number().int().min(0).max(100_000),
+        executed: z.coerce.number().int().min(0).max(100_000).default(0),
+      })
+    )
+    .max(60)
+    .optional(),
+  source: z.string().trim().max(120).optional(),
+  notes: z.string().trim().max(600).nullable().optional(),
+});
+
+// GET /api/archives/chasse/shooting-plans - Plans de tir par zone (filtré par circonscription pour non-Admin)
+router.get('/chasse/shooting-plans', isAuthenticated, async (req: Request, res: Response) => {
+  try {
+    const scope = await resolveUserArchiveScope(req, true);
+    const [plans, availableZones, arreteSpecies] = await Promise.all([
+      listShootingPlansForScope(scope),
+      scope.isAdmin
+        ? db
+            .execute(
+              sql`
+              SELECT id, name, type, region, departement, arrondissement, commune
+              FROM zones
+              WHERE COALESCE(status, 'active') <> 'deleted'
+              ORDER BY CASE WHEN LOWER(type) = 'zic' THEN 0 ELSE 1 END, name ASC
+            ` as any
+            )
+            .then(extractRows)
+            .catch(() => [])
+        : Promise.resolve([]),
+      scope.isAdmin
+        ? db
+            .execute(
+              sql`
+              SELECT e.id, e.nom, e.groupe, e.quota,
+                COALESCE((
+                  SELECT SUM(GREATEST(COALESCE(ha.quantity, 1), 1))::int
+                  FROM hunting_activities ha
+                  WHERE LOWER(TRIM(ha.species_name)) = LOWER(TRIM(e.nom))
+                    AND EXTRACT(YEAR FROM ha.created_at) = EXTRACT(YEAR FROM CURRENT_DATE)
+                ), 0) AS executed_live
+              FROM especes e
+              WHERE e.quota IS NOT NULL AND e.quota > 0
+              ORDER BY e.nom ASC
+            ` as any
+            )
+            .then(extractRows)
+            .catch(() => [])
+        : Promise.resolve([]),
+    ]);
+
+    const zoneNames = Array.from(new Set(plans.map((p) => p.zoneName))).sort((a, b) => a.localeCompare(b, 'fr'));
+    const avgRate =
+      plans.length > 0
+        ? Math.round((plans.reduce((s, p) => s + p.tauxPct, 0) / plans.length) * 10) / 10
+        : 0;
+
+    return res.json({
+      hasPlans: plans.length > 0,
+      count: plans.length,
+      zones: zoneNames,
+      avgRatePct: avgRate,
+      rows: plans,
+      scope: {
+        level: scope.level,
+        label: scope.label,
+        readOnly: scope.readOnly,
+      },
+      availableZones: availableZones.map((z: any) => ({
+        id: Number(z.id),
+        name: String(z.name || ''),
+        type: String(z.type || 'zic'),
+        region: z.region ? formatTerritorialDisplayName(String(z.region)) : null,
+        departement: z.departement ? formatTerritorialDisplayName(String(z.departement)) : null,
+        arrondissement: z.arrondissement ? formatTerritorialDisplayName(String(z.arrondissement)) : null,
+        commune: z.commune ? formatTerritorialDisplayName(String(z.commune)) : null,
+      })),
+      arreteSpeciesQuotas: arreteSpecies.map((e: any) => ({
+        speciesId: Number(e.id),
+        speciesName: String(e.nom || ''),
+        groupe: e.groupe ? String(e.groupe) : null,
+        quota: Math.max(0, Math.round(Number(e.quota || 0))),
+        executedLive: Math.max(0, Math.round(Number(e.executed_live || 0))),
+      })),
+    });
+  } catch (error) {
+    console.error('Erreur GET /api/archives/chasse/shooting-plans:', error);
+    return res.status(500).json({ message: 'Erreur lors du chargement des plans de tir' });
+  }
+});
+
+// POST /api/archives/chasse/shooting-plans - Créer ou mettre à jour un plan de tir par zone et campagne (Admin uniquement)
+router.post('/chasse/shooting-plans', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
+  try {
+    await ensureShootingPlansTable();
+    const parsed = shootingPlanCreateSchema.safeParse(req.body || {});
+    if (!parsed.success) {
+      return res.status(400).json({
+        message: parsed.error.issues[0]?.message || 'Données du plan de tir invalides',
+      });
+    }
+    const d = parsed.data;
+    const userId = (req as any)?.user?.id ?? null;
+
+    let zoneName = d.zoneName;
+    let zoneType = d.zoneType || 'zic';
+    let region = d.region ? formatTerritorialDisplayName(d.region) : null;
+    let departement = d.departement ? formatTerritorialDisplayName(d.departement) : null;
+    let arrondissement = d.arrondissement ? formatTerritorialDisplayName(d.arrondissement) : null;
+    let commune = d.commune ? formatTerritorialDisplayName(d.commune) : null;
+    let zoneId = d.zoneId ?? null;
+
+    if (zoneId) {
+      const zRows = extractRows(
+        await db
+          .execute(
+            sql`SELECT id, name, type, region, departement, arrondissement, commune FROM zones WHERE id = ${zoneId} LIMIT 1` as any
+          )
+          .catch(() => [])
+      );
+      if (zRows[0]) {
+        zoneName = String(zRows[0].name || zoneName);
+        zoneType = String(zRows[0].type || zoneType);
+        region = zRows[0].region ? formatTerritorialDisplayName(String(zRows[0].region)) : region;
+        departement = zRows[0].departement
+          ? formatTerritorialDisplayName(String(zRows[0].departement))
+          : departement;
+        arrondissement = zRows[0].arrondissement
+          ? formatTerritorialDisplayName(String(zRows[0].arrondissement))
+          : arrondissement;
+        commune = zRows[0].commune ? formatTerritorialDisplayName(String(zRows[0].commune)) : commune;
+      }
+    }
+
+    const breakdown = (d.speciesBreakdown || []).map((item) => ({
+      speciesId: item.speciesId ?? null,
+      speciesName: item.speciesName,
+      groupe: item.groupe ?? null,
+      quota: item.quota,
+      executed: item.executed,
+    }));
+
+    const finalQuota =
+      breakdown.length > 0 && d.quota === 0
+        ? breakdown.reduce((s, it) => s + it.quota, 0)
+        : d.quota;
+    const finalExecuted =
+      breakdown.length > 0 && d.executed === 0
+        ? breakdown.reduce((s, it) => s + it.executed, 0)
+        : d.executed;
+    const tauxPct = finalQuota > 0 ? Math.round((finalExecuted / finalQuota) * 1000) / 10 : 0;
+    const campaignLabel = d.campaignLabel || `${d.year - 1}-${d.year}`;
+
+    const savedRows = extractRows(
+      await db.execute(
+        sql`
+        INSERT INTO chasse_plans_de_tir (
+          year, campaign_label, zone_id, zone_name, zone_type,
+          region, departement, arrondissement, commune,
+          quota, executed, taux_pct, species_breakdown, source, notes, updated_by, updated_at
+        ) VALUES (
+          ${d.year}, ${campaignLabel}, ${zoneId}, ${zoneName}, ${zoneType},
+          ${region}, ${departement}, ${arrondissement}, ${commune},
+          ${finalQuota}, ${finalExecuted}, ${tauxPct}, ${JSON.stringify(breakdown)}::jsonb,
+          ${d.source || 'Arrêté annuel / DEFCCS'}, ${d.notes || null}, ${userId}, NOW()
+        )
+        ON CONFLICT (year, zone_name) DO UPDATE SET
+          campaign_label = EXCLUDED.campaign_label,
+          zone_id = COALESCE(EXCLUDED.zone_id, chasse_plans_de_tir.zone_id),
+          zone_type = EXCLUDED.zone_type,
+          region = COALESCE(EXCLUDED.region, chasse_plans_de_tir.region),
+          departement = COALESCE(EXCLUDED.departement, chasse_plans_de_tir.departement),
+          arrondissement = COALESCE(EXCLUDED.arrondissement, chasse_plans_de_tir.arrondissement),
+          commune = COALESCE(EXCLUDED.commune, chasse_plans_de_tir.commune),
+          quota = EXCLUDED.quota,
+          executed = EXCLUDED.executed,
+          taux_pct = EXCLUDED.taux_pct,
+          species_breakdown = EXCLUDED.species_breakdown,
+          source = EXCLUDED.source,
+          notes = EXCLUDED.notes,
+          updated_by = EXCLUDED.updated_by,
+          updated_at = NOW()
+        RETURNING *
+      ` as any
+      )
+    );
+
+    return res.json({
+      success: true,
+      row: savedRows[0] ? mapShootingPlanRow(savedRows[0]) : null,
+    });
+  } catch (error) {
+    console.error('Erreur POST /api/archives/chasse/shooting-plans:', error);
+    return res.status(500).json({ message: "Erreur lors de l'enregistrement du plan de tir" });
+  }
+});
+
+// DELETE /api/archives/chasse/shooting-plans/:id - Supprimer un plan de tir (Admin uniquement)
+router.delete('/chasse/shooting-plans/:id', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
+  try {
+    await ensureShootingPlansTable();
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ message: 'Identifiant invalide' });
+    }
+    await db.execute(sql`DELETE FROM chasse_plans_de_tir WHERE id = ${id}` as any);
+    return res.json({ success: true, deletedId: id });
+  } catch (error) {
+    console.error('Erreur DELETE /api/archives/chasse/shooting-plans/:id:', error);
+    return res.status(500).json({ message: 'Erreur lors de la suppression du plan de tir' });
+  }
+});
 
 // GET /api/archives/chasse/territorial - Dossiers de campagnes strictement filtrés sur la circonscription du compte connecté (Lecture seule)
 router.get('/chasse/territorial', isAuthenticated, async (req: Request, res: Response) => {
