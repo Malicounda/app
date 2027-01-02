@@ -1672,16 +1672,19 @@ router.get('/national/overview-trends', isAuthenticated, async (req, res) => {
           p.category_id,
           p.type AS permit_type,
           COALESCE(pc.genre, '') AS pc_genre,
-          COALESCE(pc.name, '') AS pc_name,
+          COALESCE(pc.label_fr, '') AS pc_name,
           COALESCE(h.category, '') AS hunter_category,
           COALESCE(p.issue_date::timestamp, p.created_at) AS issued_at,
-          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), ''), 'national') AS region
+          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.created_by_region_snapshot), ''), NULLIF(TRIM(h.region), ''), 'national') AS region
         FROM permits p
         LEFT JOIN permit_categories pc ON pc.key = p.category_id
         LEFT JOIN hunters h ON h.id = p.hunter_id
         LEFT JOIN users u ON u.id = p.created_by
         WHERE LOWER(COALESCE(p.status, 'active')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
-      ` as any).then(extractRows).catch(() => []),
+      ` as any).then(extractRows).catch((err: any) => {
+        console.warn('[STATS] Erreur SQL permits:', err?.message || err);
+        return [];
+      }),
 
       db.execute(sql`
         SELECT

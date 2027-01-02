@@ -305,8 +305,8 @@ export const login = async (req: Request, res: Response) => {
                 if (delRow?.deletion_requested_at && !delRow?.is_suspended) {
                     return res.status(403).json({
                         message: delRow.reactivation_requested_at
-                            ? "Votre compte est désactivé suite à votre demande de suppression. Votre demande de réactivation est déjà en cours d'examen par le Super-Administrateur."
-                            : "Votre compte est actuellement désactivé suite à votre demande de suppression et est en attente de clôture en fin de campagne.",
+                            ? "Votre compte est désactivé suite à votre demande de suppression. Votre demande de réactivation est déjà en cours d'examen par le support technique."
+                            : "Votre compte est désactivé suite à votre demande de suppression, en attente de clôture en fin de campagne.",
                         code: "ACCOUNT_DELETION_PENDING",
                         deletionRequestedAt: delRow.deletion_requested_at,
                         reactivationRequestedAt: delRow.reactivation_requested_at || null,
@@ -3083,7 +3083,7 @@ export const publicAccountDeletionController = async (req: Request, res: Respons
              FROM users
              WHERE LOWER(username) = LOWER($1)
                 OR LOWER(email) = LOWER($1)
-                OR phone = $1
+                OR (phone IS NOT NULL AND REGEXP_REPLACE(phone, '\\s+', '', 'g') = REGEXP_REPLACE($1, '\\s+', '', 'g'))
              LIMIT 1`,
             [cleanId]
         );

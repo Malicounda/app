@@ -1315,10 +1315,10 @@ async function computeLiveCampaignArchiveRecord(
           COALESCE(p.price, 0) AS price,
           COALESCE(p.type, '') AS permit_type,
           COALESCE(pc.genre, '') AS pc_genre,
-          COALESCE(pc.name, '') AS pc_name,
+          COALESCE(pc.label_fr, '') AS pc_name,
           COALESCE(h.category, '') AS hunter_category,
-          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), '')) AS region,
-          COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(h.departement), '')) AS departement,
+          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.created_by_region_snapshot), ''), NULLIF(TRIM(h.region), '')) AS region,
+          COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(h.created_by_departement_snapshot), ''), NULLIF(TRIM(h.departement), '')) AS departement,
           u.arrondissement,
           u.commune
         FROM permits p
@@ -1326,12 +1326,24 @@ async function computeLiveCampaignArchiveRecord(
         LEFT JOIN hunters h ON h.id = p.hunter_id
         LEFT JOIN users u ON u.id = p.created_by
         WHERE LOWER(COALESCE(p.status, 'active')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
-          AND COALESCE(p.issue_date::timestamp, p.created_at) >= ${startDate}::date
-          AND COALESCE(p.issue_date::timestamp, p.created_at) < (${endDate}::date + INTERVAL '1 day')
+          AND (
+            (
+              COALESCE(p.issue_date::timestamp, p.created_at) >= ${startDate}::date
+              AND COALESCE(p.issue_date::timestamp, p.created_at) < (${endDate}::date + INTERVAL '1 day')
+            )
+            OR (
+              p.expiry_date IS NOT NULL
+              AND p.expiry_date > ${startDate}::date
+              AND p.expiry_date <= ${endDate}::date
+            )
+          )
       ` as any
       )
       .then(extractRows)
-      .catch(() => []),
+      .catch((err: any) => {
+        console.warn('[ARCHIVES-LIVE] Erreur SQL permits:', err?.message || err);
+        return [];
+      }),
 
     db
       .execute(
@@ -1788,11 +1800,11 @@ async function listTerritorialChasseArchives(scope: ArchiveScopeInfo): Promise<C
           COALESCE(p.price, 0) AS price,
           COALESCE(p.type, '') AS permit_type,
           COALESCE(pc.genre, '') AS pc_genre,
-          COALESCE(pc.name, '') AS pc_name,
+          COALESCE(pc.label_fr, '') AS pc_name,
           COALESCE(h.category, '') AS hunter_category,
           COALESCE(p.issue_date::timestamp, p.created_at) AS issued_at,
-          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), '')) AS region,
-          COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(h.departement), '')) AS departement,
+          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.created_by_region_snapshot), ''), NULLIF(TRIM(h.region), '')) AS region,
+          COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(h.created_by_departement_snapshot), ''), NULLIF(TRIM(h.departement), '')) AS departement,
           u.arrondissement,
           u.commune
         FROM permits p
@@ -1804,7 +1816,10 @@ async function listTerritorialChasseArchives(scope: ArchiveScopeInfo): Promise<C
       ` as any
       )
       .then(extractRows)
-      .catch(() => []),
+      .catch((err: any) => {
+        console.warn('[ARCHIVES-TERRITORIAL] Erreur SQL permits:', err?.message || err);
+        return [];
+      }),
 
     db
       .execute(

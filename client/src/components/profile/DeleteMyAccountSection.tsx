@@ -6,7 +6,6 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
@@ -36,7 +35,7 @@ export default function DeleteMyAccountSection({ roleLabel = "votre compte" }: D
   const handleConfirm = async () => {
     setErrorMsg(null);
     if (!currentPassword.trim()) {
-      setErrorMsg("Veuillez saisir votre mot de passe actuel pour confirmer.");
+      setErrorMsg("Veuillez saisir votre mot de passe actuel.");
       return;
     }
     setSubmitting(true);
@@ -65,7 +64,7 @@ export default function DeleteMyAccountSection({ roleLabel = "votre compte" }: D
         window.location.href = "/login";
       }
     } catch (err: any) {
-      setErrorMsg(err?.message || "Impossible de traiter votre demande de suppression.");
+      setErrorMsg(err?.message || "Impossible de traiter votre demande.");
     } finally {
       setSubmitting(false);
     }
@@ -74,18 +73,18 @@ export default function DeleteMyAccountSection({ roleLabel = "votre compte" }: D
   return (
     <>
       <Card className="border-red-200/80 shadow-xs bg-red-50/20">
-        <CardHeader className="p-4 sm:p-5 pb-3">
-          <CardTitle className="text-base flex items-center gap-2 text-red-900">
+        <CardHeader className="p-4 sm:p-5 pb-2.5 text-left">
+          <CardTitle className="text-sm sm:text-base flex items-center gap-2 text-red-900">
             <ShieldAlert className="h-4 w-4 text-red-600 shrink-0" />
             <span>Suppression du compte</span>
           </CardTitle>
           <CardDescription className="text-xs text-slate-600 leading-relaxed">
-            Vous pouvez demander la suppression de {roleLabel}. Votre compte sera immédiatement désactivé ; les permis, taxes et prélèvements synchronisés restent conservés jusqu&apos;à la fin de la campagne avant clôture définitive par l&apos;administration.
+            Demandez la suppression de {roleLabel}. Votre compte est immédiatement désactivé ; les permis, taxes et prélèvements synchronisés sont conservés jusqu&apos;à la fin de la campagne.
           </CardDescription>
         </CardHeader>
         <CardContent className="p-4 sm:p-5 pt-0 flex flex-wrap items-center justify-between gap-3">
-          <p className="text-[11px] text-slate-500 min-w-0 flex-1">
-            En cas d&apos;absence totale d&apos;activité réglementaire (0 permis, 0 taxe, 0 prélèvement), la suppression et la libération de vos identifiants sont immédiates.
+          <p className="text-[11px] text-slate-500 min-w-0 flex-1 text-left">
+            Sans activité enregistrée, la suppression est immédiate.
           </p>
           <Button
             type="button"
@@ -114,30 +113,30 @@ export default function DeleteMyAccountSection({ roleLabel = "votre compte" }: D
           }
         }}
       >
-        <DialogContent className="w-[calc(100vw-2rem)] max-w-md rounded-2xl p-5">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-base text-red-900">
-              <AlertTriangle className="h-5 w-5 text-red-600 shrink-0" />
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-md max-h-[min(82dvh,calc(100dvh-2rem))] flex flex-col p-0 gap-0 overflow-hidden rounded-2xl">
+          <DialogHeader className="shrink-0 px-4 pt-4 pb-3 border-b border-slate-200 bg-slate-50/80 text-left pr-10 space-y-1">
+            <DialogTitle className="flex items-center gap-2 text-sm sm:text-base text-red-900 text-left">
+              <AlertTriangle className="h-4 w-4 text-red-600 shrink-0" />
               <span>{msgMeta.title}</span>
             </DialogTitle>
-            <DialogDescription className="text-xs text-slate-600 pt-1 leading-relaxed">
+            <DialogDescription className="text-xs text-slate-600 leading-snug text-left">
               {msgMeta.body}
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-3 py-1">
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-3 text-left overscroll-contain">
             {errorMsg && (
               <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
                 {errorMsg}
               </div>
             )}
 
-            <div className="rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-900 leading-relaxed">
-              Si vous changez d&apos;avis avant la clôture de la campagne, vous pourrez solliciter la réactivation auprès du Super-Administrateur depuis l&apos;écran de connexion.
+            <div className="rounded-lg border border-amber-200 bg-amber-50/80 px-3 py-2 text-[11px] text-amber-900 leading-snug">
+              Avant la clôture de la campagne, vous pourrez demander une réactivation auprès du support technique depuis l&apos;écran de connexion.
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="delete-account-password" className="text-xs font-medium">
+            <div className="space-y-1">
+              <Label htmlFor="delete-account-password" className="text-xs font-medium text-slate-800">
                 Mot de passe actuel (obligatoire)
               </Label>
               <div className="relative">
@@ -147,9 +146,9 @@ export default function DeleteMyAccountSection({ roleLabel = "votre compte" }: D
                   autoComplete="current-password"
                   value={currentPassword}
                   onChange={(e) => setCurrentPassword(e.target.value)}
-                  placeholder="Saisissez votre mot de passe actuel"
+                  placeholder="Saisissez votre mot de passe"
                   disabled={submitting}
-                  className="pr-10"
+                  className="h-9 text-sm pr-10"
                 />
                 <button
                   type="button"
@@ -162,8 +161,8 @@ export default function DeleteMyAccountSection({ roleLabel = "votre compte" }: D
               </div>
             </div>
 
-            <div className="space-y-1.5">
-              <Label htmlFor="delete-account-reason" className="text-xs font-medium">
+            <div className="space-y-1">
+              <Label htmlFor="delete-account-reason" className="text-xs font-medium text-slate-800">
                 Motif (facultatif)
               </Label>
               <textarea
@@ -172,34 +171,36 @@ export default function DeleteMyAccountSection({ roleLabel = "votre compte" }: D
                 maxLength={500}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
-                placeholder="Ex. Arrêt temporaire ou définitif de l'activité"
+                placeholder="Ex. Arrêt d'activité"
                 disabled={submitting}
-                className="w-full rounded-md border border-input bg-background px-3 py-1.5 text-xs ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="w-full rounded-md border border-input bg-background px-3 py-1.5 text-xs ring-offset-background placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring resize-none"
               />
             </div>
           </div>
 
-          <DialogFooter className="gap-2 sm:gap-2 pt-2">
+          <div className="shrink-0 px-4 py-3 border-t border-slate-200 bg-slate-50/80 flex flex-row items-center justify-end gap-2">
             <Button
               type="button"
               variant="outline"
+              size="sm"
               disabled={submitting}
               onClick={() => setOpen(false)}
-              className="whitespace-nowrap"
+              className="whitespace-nowrap shrink-0"
             >
               Annuler
             </Button>
             <Button
               type="button"
               variant="destructive"
+              size="sm"
               disabled={submitting || !currentPassword.trim()}
               onClick={handleConfirm}
-              className="whitespace-nowrap"
+              className="whitespace-nowrap shrink-0"
             >
-              {submitting && <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />}
-              Confirmer la suppression
+              {submitting && <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />}
+              Confirmer
             </Button>
-          </DialogFooter>
+          </div>
         </DialogContent>
       </Dialog>
     </>

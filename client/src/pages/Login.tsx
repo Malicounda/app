@@ -14,7 +14,6 @@ import {
     Dialog,
     DialogContent,
     DialogDescription,
-    DialogFooter,
     DialogHeader,
     DialogTitle,
 } from "@/components/ui/dialog";
@@ -38,7 +37,7 @@ import { getHomePage } from "@/utils/navigation";
 import "../styles/login.css";
 
 const loginSchema = z.object({
-  identifier: z.string().min(1, "Le nom d'utilisateur ou matricule est requis"),
+  identifier: z.string().min(1, "L'identifiant est requis"),
   password: z.string().optional(),
 });
 
@@ -245,7 +244,7 @@ export default function Login() {
         },
       });
       setReactivationSentMsg(
-        res?.message || "Votre demande de réactivation a bien été transmise au Super-Administrateur."
+        res?.message || "Votre demande de réactivation a bien été transmise au support technique."
       );
       setDeletionPendingDialog((prev) =>
         prev ? { ...prev, reactivationRequestedAt: new Date().toISOString() } : null
@@ -285,7 +284,7 @@ export default function Login() {
           render={({ field }) => (
             <FormItem>
               <label className="text-xs font-semibold text-slate-700 block mb-1">
-                Identifiant ou Matricule
+                Identifiant
               </label>
               <FormControl>
                 <div className="relative">
@@ -293,7 +292,7 @@ export default function Login() {
                     <User className="h-4 w-4 text-slate-400" style={loginTheme.primary ? { color: loginTheme.primary } : {}} />
                   </div>
                   <Input
-                    placeholder="Nom d'utilisateur"
+                    placeholder="Nom d'utilisateur / Numéro de téléphone"
                     autoComplete="username"
                     {...field}
                     disabled={isLoading}
@@ -544,7 +543,7 @@ export default function Login() {
         </div>
       </div>
 
-      {/* Modale compte désactivé suite à demande de suppression -> demande de réactivation au SuperAdmin */}
+      {/* Modale compte désactivé suite à demande de suppression */}
       <Dialog
         open={Boolean(deletionPendingDialog)}
         onOpenChange={(open) => {
@@ -554,18 +553,18 @@ export default function Login() {
           }
         }}
       >
-        <DialogContent className="w-[calc(100vw-2rem)] max-w-md rounded-2xl p-5">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-base text-slate-900">
-              <AlertTriangle className="h-5 w-5 text-amber-600 shrink-0" />
-              <span>Compte désactivé (suppression en attente)</span>
+        <DialogContent className="w-[calc(100vw-2rem)] max-w-md max-h-[min(82dvh,calc(100dvh-2rem))] flex flex-col p-0 gap-0 overflow-hidden rounded-2xl">
+          <DialogHeader className="shrink-0 px-4 pt-4 pb-3 border-b border-slate-200 bg-slate-50/80 text-left pr-10 space-y-1">
+            <DialogTitle className="flex items-center gap-2 text-sm sm:text-base text-slate-900 text-left">
+              <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+              <span>Compte désactivé</span>
             </DialogTitle>
-            <DialogDescription className="text-xs text-slate-600 pt-1 leading-relaxed">
+            <DialogDescription className="text-xs text-slate-600 leading-snug text-left">
               {deletionPendingDialog?.message}
             </DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-3 text-xs text-slate-700">
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-2.5 text-xs text-slate-700 text-left overscroll-contain">
             {deletionPendingDialog?.deletionRequestedAt && (
               <div className="rounded-lg bg-slate-50 border border-slate-200 px-3 py-2">
                 Demande enregistrée le :{" "}
@@ -582,43 +581,45 @@ export default function Login() {
               </div>
             ) : deletionPendingDialog?.reactivationRequestedAt ? (
               <div className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2.5 text-amber-900">
-                Une demande de réactivation est déjà en cours d&apos;examen par le Super-Administrateur.
+                Une demande de réactivation est déjà en cours d&apos;examen par le support technique.
               </div>
             ) : (
-              <p className="text-slate-600 leading-relaxed">
-                Si vous avez changé d&apos;avis avant la clôture définitive de la campagne, vous pouvez demander la réactivation de votre compte auprès du Super-Administrateur.
+              <p className="text-slate-600 leading-snug">
+                Si vous avez changé d&apos;avis avant la clôture de la campagne, vous pouvez demander la réactivation auprès du support technique.
               </p>
             )}
           </div>
 
-          <DialogFooter className="gap-2 sm:gap-2 pt-2">
+          <div className="shrink-0 px-4 py-3 border-t border-slate-200 bg-slate-50/80 flex flex-row items-center justify-end gap-2">
             <Button
               type="button"
               variant="outline"
+              size="sm"
               onClick={() => {
                 setDeletionPendingDialog(null);
                 setReactivationSentMsg(null);
               }}
-              className="whitespace-nowrap"
+              className="whitespace-nowrap shrink-0"
             >
               Fermer
             </Button>
             {!reactivationSentMsg && !deletionPendingDialog?.reactivationRequestedAt && (
               <Button
                 type="button"
+                size="sm"
                 disabled={requestingReactivation}
                 onClick={handleRequestReactivation}
-                className="bg-[#0b5d3f] hover:bg-[#094a32] text-white whitespace-nowrap"
+                className="bg-[#0b5d3f] hover:bg-[#094a32] text-white whitespace-nowrap shrink-0"
               >
                 {requestingReactivation ? (
-                  <Loader2 className="h-4 w-4 mr-1.5 animate-spin" />
+                  <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
                 ) : (
-                  <RotateCcw className="h-4 w-4 mr-1.5" />
+                  <RotateCcw className="h-3.5 w-3.5 mr-1.5" />
                 )}
-                Demander la réactivation
+                Réactiver
               </Button>
             )}
-          </DialogFooter>
+          </div>
         </DialogContent>
       </Dialog>
     </div>

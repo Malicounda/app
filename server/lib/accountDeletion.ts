@@ -432,7 +432,7 @@ export async function submitAccountReactivationRequest(params: {
      FROM users
      WHERE LOWER(username) = LOWER($1)
         OR LOWER(email) = LOWER($1)
-        OR phone = $1
+        OR (phone IS NOT NULL AND REGEXP_REPLACE(phone, '\\s+', '', 'g') = REGEXP_REPLACE($1, '\\s+', '', 'g'))
      LIMIT 1`,
     [cleanId]
   );
@@ -496,8 +496,8 @@ export async function submitAccountReactivationRequest(params: {
     userId: Number(row.id),
     alreadyRequested,
     message: alreadyRequested
-      ? 'Votre demande de réactivation a déjà été transmise au Super-Administrateur. Vous serez informé dès sa validation.'
-      : 'Votre demande de réactivation a bien été transmise au Super-Administrateur (suivi Changement Profil).',
+      ? 'Votre demande de réactivation a déjà été transmise au support technique. Vous serez informé dès son traitement.'
+      : 'Votre demande de réactivation a bien été transmise au support technique.',
   };
 }
 

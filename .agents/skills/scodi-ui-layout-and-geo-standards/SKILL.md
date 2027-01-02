@@ -102,7 +102,20 @@ SCODI est conçu pour fonctionner sur tout découpage administratif (Sénégal o
 
 ---
 
-## 4. Contrôles de non-régression avant commit
+## 4. Discrétion absolue des messages utilisateurs et publics (zéro fuite de rôles internes)
+
+1. **Ne jamais mentionner de rôles techniques internes ni de menus d'administration** dans tout texte, modale, toast, e-mail, page publique ou réponse API destiné aux utilisateurs finaux (Chasseurs, Guides, Agents, Amodiataires, Superviseurs ou visiteurs non authentifiés) :
+   - **Termes strictement interdits côté utilisateur** : `SuperAdmin`, `Super-Administrateur`, `super-admin`, `Admin système`, noms de pages internes (`Changement Profil`, `Suivi Chasseurs`, `Database Explorer`, etc.), noms de tables/colonnes ou détails techniques serveur.
+   - **Formulation obligatoire** : utiliser systématiquement **`le support technique`** (ou **`le service compétent`** / **`l'administration`** lorsqu'un cadre réglementaire est évoqué).
+2. **Modales mobiles compactes, alignées à gauche et strictement dans le conteneur** :
+   - Sur toutes les modales centrées (notamment sur APK mobile), toujours appliquer le gabarit 3 zones (`w-[calc(100vw-2rem)] max-w-md max-h-[min(82dvh,calc(100dvh-2rem))] flex flex-col p-0 gap-0 overflow-hidden rounded-2xl`) avec :
+     - En-tête fixe `text-left pr-10` (ne jamais centrer de longs paragraphes ni toucher le bouton fermer rouge) ;
+     - Corps `flex-1 min-h-0 overflow-y-auto px-4 py-3 text-left overscroll-contain` avec des textes courts et lisibles ;
+     - Pied fixe `shrink-0 px-4 py-3 border-t flex flex-row justify-end gap-2` afin qu'aucun champ ni bouton ne soit jamais écrasé ou coupé hors écran.
+
+---
+
+## 5. Contrôles de non-régression avant commit
 
 Avant tout commit touchant des tableaux, modales ou divisions géographiques, vérifier dans PowerShell :
 
@@ -113,6 +126,9 @@ Get-ChildItem -Path "client/src" -Recurse -Filter "*.tsx" | Select-String -Patte
 # 2. Aucun pgEnum region réintroduit dans shared/schema.ts
 Select-String -Path "shared/schema.ts" -Pattern "pgEnum\(['""]region['""]"
 
-# 3. Validation complète (toujours lettre de lecteur C:\ en majuscule sur Windows pour Vitest)
+# 3. Aucune mention de SuperAdmin / Super-Administrateur dans les écrans publics ou profils Chasseur/Guide
+Select-String -Path "client/src/pages/Login.tsx","client/src/pages/AccountDeletionPublicPage.tsx","client/src/components/profile/DeleteMyAccountSection.tsx" -Pattern "Super-Administrateur|SuperAdmin"
+
+# 4. Validation complète (toujours lettre de lecteur C:\ en majuscule sur Windows pour Vitest)
 node .agents/skills/scodi-cicd-deploy/scripts/preflight.mjs --repo "C:\Users\HP\Desktop\Scodi" --full
 ```
