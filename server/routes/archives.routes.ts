@@ -1351,8 +1351,8 @@ async function computeLiveCampaignArchiveRecord(
         SELECT
           t.id,
           COALESCE(t.amount, 0) AS amount,
-          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), '')) AS region,
-          COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(h.departement), '')) AS departement,
+          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(t.external_hunter_region), ''), NULLIF(TRIM(h.created_by_region_snapshot), ''), NULLIF(TRIM(h.region), '')) AS region,
+          COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(h.created_by_departement_snapshot), ''), NULLIF(TRIM(h.departement), '')) AS departement,
           u.arrondissement,
           u.commune
         FROM taxes t
@@ -1363,7 +1363,10 @@ async function computeLiveCampaignArchiveRecord(
       ` as any
       )
       .then(extractRows)
-      .catch(() => []),
+      .catch((err: any) => {
+        console.warn('[ARCHIVES-LIVE] Erreur SQL taxes:', err?.message || err);
+        return [];
+      }),
 
     db
       .execute(
@@ -1383,7 +1386,10 @@ async function computeLiveCampaignArchiveRecord(
       ` as any
       )
       .then(extractRows)
-      .catch(() => []),
+      .catch((err: any) => {
+        console.warn('[ARCHIVES-LIVE] Erreur SQL hunting_activities:', err?.message || err);
+        return [];
+      }),
 
     db
       .execute(
@@ -1404,7 +1410,10 @@ async function computeLiveCampaignArchiveRecord(
       ` as any
       )
       .then(extractRows)
-      .catch(() => []),
+      .catch((err: any) => {
+        console.warn('[ARCHIVES-LIVE] Erreur SQL infractions:', err?.message || err);
+        return [];
+      }),
 
     db
       .execute(
@@ -1413,19 +1422,28 @@ async function computeLiveCampaignArchiveRecord(
           al.id,
           COALESCE(al.amount, 0) AS amount,
           COALESCE(NULLIF(TRIM(a.region), ''), NULLIF(TRIM(u.region), '')) AS region,
-          u.departement,
+          COALESCE(NULLIF(TRIM(a.departement), ''), NULLIF(TRIM(u.departement), '')) AS departement,
           u.arrondissement,
-          u.commune
+          COALESCE(NULLIF(TRIM(a.commune), ''), NULLIF(TRIM(u.commune), '')) AS commune
         FROM amodiataire_licences al
         INNER JOIN amodiataires a ON a.id = al.amodiataire_id
         LEFT JOIN users u ON u.id = a.created_by
         WHERE LOWER(COALESCE(al.status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
-          AND COALESCE(al.licence_date::timestamp, al.confirmed_at, al.created_at) >= ${startDate}::date
-          AND COALESCE(al.licence_date::timestamp, al.confirmed_at, al.created_at) < (${endDate}::date + INTERVAL '1 day')
+          AND (
+            al.campagne_id = ${campaign.id}
+            OR TRIM(COALESCE(al.campagne_label, '')) = ${campaign.campaignLabel}
+            OR (
+              COALESCE(al.licence_date::timestamp, al.confirmed_at, al.created_at) >= ${startDate}::date
+              AND COALESCE(al.licence_date::timestamp, al.confirmed_at, al.created_at) < (${endDate}::date + INTERVAL '1 day')
+            )
+          )
       ` as any
       )
       .then(extractRows)
-      .catch(() => []),
+      .catch((err: any) => {
+        console.warn('[ARCHIVES-LIVE] Erreur SQL amodiataire_licences:', err?.message || err);
+        return [];
+      }),
 
     db
       .execute(
@@ -1434,19 +1452,28 @@ async function computeLiveCampaignArchiveRecord(
           zap.id,
           COALESCE(zap.amount, 0) AS amount,
           COALESCE(NULLIF(TRIM(a.region), ''), NULLIF(TRIM(u.region), '')) AS region,
-          u.departement,
+          COALESCE(NULLIF(TRIM(a.departement), ''), NULLIF(TRIM(u.departement), '')) AS departement,
           u.arrondissement,
-          u.commune
+          COALESCE(NULLIF(TRIM(a.commune), ''), NULLIF(TRIM(u.commune), '')) AS commune
         FROM zone_amodiation_payments zap
         INNER JOIN amodiataires a ON a.id = zap.amodiataire_id
         LEFT JOIN users u ON u.id = a.created_by
         WHERE LOWER(COALESCE(zap.status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
-          AND COALESCE(zap.paid_at::timestamp, zap.confirmed_at, zap.created_at) >= ${startDate}::date
-          AND COALESCE(zap.paid_at::timestamp, zap.confirmed_at, zap.created_at) < (${endDate}::date + INTERVAL '1 day')
+          AND (
+            zap.campagne_id = ${campaign.id}
+            OR TRIM(COALESCE(zap.campagne_label, '')) = ${campaign.campaignLabel}
+            OR (
+              COALESCE(zap.paid_at::timestamp, zap.confirmed_at, zap.created_at) >= ${startDate}::date
+              AND COALESCE(zap.paid_at::timestamp, zap.confirmed_at, zap.created_at) < (${endDate}::date + INTERVAL '1 day')
+            )
+          )
       ` as any
       )
       .then(extractRows)
-      .catch(() => []),
+      .catch((err: any) => {
+        console.warn('[ARCHIVES-LIVE] Erreur SQL zone_amodiation_payments:', err?.message || err);
+        return [];
+      }),
 
     listShootingPlansForScope(scope).catch(() => []),
   ]);
@@ -1763,6 +1790,7 @@ async function listTerritorialChasseArchives(scope: ArchiveScopeInfo): Promise<C
   };
 
   const [
+    campaignRows,
     hunterRows,
     permitRows,
     taxRows,
@@ -1772,6 +1800,18 @@ async function listTerritorialChasseArchives(scope: ArchiveScopeInfo): Promise<C
     amodPayRows,
     pressureRows,
   ] = await Promise.all([
+    db
+      .execute(
+        sql`
+        SELECT id, year, start_date, end_date, is_active
+        FROM hunting_campaigns
+        WHERE start_date IS NOT NULL AND end_date IS NOT NULL
+        ORDER BY is_active DESC, start_date DESC, id DESC
+      ` as any
+      )
+      .then(extractRows)
+      .catch(() => []),
+
     db
       .execute(
         sql`
@@ -1803,6 +1843,7 @@ async function listTerritorialChasseArchives(scope: ArchiveScopeInfo): Promise<C
           COALESCE(pc.label_fr, '') AS pc_name,
           COALESCE(h.category, '') AS hunter_category,
           COALESCE(p.issue_date::timestamp, p.created_at) AS issued_at,
+          p.expiry_date AS expiry_date,
           COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.created_by_region_snapshot), ''), NULLIF(TRIM(h.region), '')) AS region,
           COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(h.created_by_departement_snapshot), ''), NULLIF(TRIM(h.departement), '')) AS departement,
           u.arrondissement,
@@ -1828,8 +1869,8 @@ async function listTerritorialChasseArchives(scope: ArchiveScopeInfo): Promise<C
           t.id,
           COALESCE(t.amount, 0) AS amount,
           COALESCE(t.issue_date::timestamp, t.created_at) AS issued_at,
-          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), '')) AS region,
-          COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(h.departement), '')) AS departement,
+          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(t.external_hunter_region), ''), NULLIF(TRIM(h.created_by_region_snapshot), ''), NULLIF(TRIM(h.region), '')) AS region,
+          COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(h.created_by_departement_snapshot), ''), NULLIF(TRIM(h.departement), '')) AS departement,
           u.arrondissement,
           u.commune
         FROM taxes t
@@ -1839,7 +1880,10 @@ async function listTerritorialChasseArchives(scope: ArchiveScopeInfo): Promise<C
       ` as any
       )
       .then(extractRows)
-      .catch(() => []),
+      .catch((err: any) => {
+        console.warn('[ARCHIVES-TERRITORIAL] Erreur SQL taxes:', err?.message || err);
+        return [];
+      }),
 
     db
       .execute(
@@ -1888,11 +1932,12 @@ async function listTerritorialChasseArchives(scope: ArchiveScopeInfo): Promise<C
         SELECT
           al.id,
           COALESCE(al.amount, 0) AS amount,
+          al.campagne_label AS campagne_label,
           COALESCE(al.licence_date::timestamp, al.confirmed_at, al.created_at) AS paid_at,
           COALESCE(NULLIF(TRIM(a.region), ''), NULLIF(TRIM(u.region), '')) AS region,
-          u.departement,
+          COALESCE(NULLIF(TRIM(a.departement), ''), NULLIF(TRIM(u.departement), '')) AS departement,
           u.arrondissement,
-          u.commune
+          COALESCE(NULLIF(TRIM(a.commune), ''), NULLIF(TRIM(u.commune), '')) AS commune
         FROM amodiataire_licences al
         INNER JOIN amodiataires a ON a.id = al.amodiataire_id
         LEFT JOIN users u ON u.id = a.created_by
@@ -1901,7 +1946,10 @@ async function listTerritorialChasseArchives(scope: ArchiveScopeInfo): Promise<C
       ` as any
       )
       .then(extractRows)
-      .catch(() => []),
+      .catch((err: any) => {
+        console.warn('[ARCHIVES-TERRITORIAL] Erreur SQL amodiataire_licences:', err?.message || err);
+        return [];
+      }),
 
     db
       .execute(
@@ -1909,11 +1957,12 @@ async function listTerritorialChasseArchives(scope: ArchiveScopeInfo): Promise<C
         SELECT
           zap.id,
           COALESCE(zap.amount, 0) AS amount,
+          zap.campagne_label AS campagne_label,
           COALESCE(zap.paid_at::timestamp, zap.confirmed_at, zap.created_at) AS paid_at,
           COALESCE(NULLIF(TRIM(a.region), ''), NULLIF(TRIM(u.region), '')) AS region,
-          u.departement,
+          COALESCE(NULLIF(TRIM(a.departement), ''), NULLIF(TRIM(u.departement), '')) AS departement,
           u.arrondissement,
-          u.commune
+          COALESCE(NULLIF(TRIM(a.commune), ''), NULLIF(TRIM(u.commune), '')) AS commune
         FROM zone_amodiation_payments zap
         INNER JOIN amodiataires a ON a.id = zap.amodiataire_id
         LEFT JOIN users u ON u.id = a.created_by
@@ -1922,7 +1971,10 @@ async function listTerritorialChasseArchives(scope: ArchiveScopeInfo): Promise<C
       ` as any
       )
       .then(extractRows)
-      .catch(() => []),
+      .catch((err: any) => {
+        console.warn('[ARCHIVES-TERRITORIAL] Erreur SQL zone_amodiation_payments:', err?.message || err);
+        return [];
+      }),
 
     scope.level === 'region' && scope.region
       ? db
@@ -1984,11 +2036,73 @@ async function listTerritorialChasseArchives(scope: ArchiveScopeInfo): Promise<C
 
   const addVal = (cur: number | null | undefined, delta: number): number => (cur ?? 0) + delta;
 
-  const yearFromDate = (raw: unknown): number | null => {
+  // Résoudre l'année de campagne (N-1)-(N) exacte à partir des campagnes paramétrées
+  // (`hunting_campaigns`), avec repli sur le calendrier cynégétique (Oct-Déc -> campagne N+1)
+  // afin qu'un enregistrement de fin d'année (ex. 31/12/2026 pour la campagne 2026-2027)
+  // ne fuite JAMAIS dans la campagne archivée précédente (2025-2026).
+  const parsedCampaignWindows = (campaignRows || [])
+    .map((c: any) => {
+      const s = c.start_date ? String(c.start_date).slice(0, 10) : '';
+      const e = c.end_date ? String(c.end_date).slice(0, 10) : '';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || !/^\d{4}-\d{2}-\d{2}$/.test(e)) return null;
+      const parsed = parseCampaignYearAndLabel(c.year, s, e);
+      return {
+        year: parsed.year,
+        startDate: s,
+        endDate: e,
+        isActive: Boolean(c.is_active),
+      };
+    })
+    .filter(Boolean) as Array<{ year: number; startDate: string; endDate: string; isActive: boolean }>;
+
+  const toIsoDateOnly = (raw: unknown): string | null => {
     if (!raw) return null;
+    if (typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}/.test(raw.trim())) {
+      return raw.trim().slice(0, 10);
+    }
     const d = new Date(raw as any);
-    const y = d.getFullYear();
-    return Number.isInteger(y) && y >= 1990 && y <= 2100 ? y : null;
+    if (Number.isNaN(d.getTime())) return null;
+    return d.toISOString().slice(0, 10);
+  };
+
+  const yearFromDate = (
+    raw: unknown,
+    expiryRaw?: unknown,
+    campaignLabelRaw?: unknown
+  ): number | null => {
+    // 0. Étiquette de campagne explicite (ex. "2026-2027" sur licences/paiements amodiataires)
+    if (typeof campaignLabelRaw === 'string' && campaignLabelRaw.trim()) {
+      const m = campaignLabelRaw.match(/\d{4}/g);
+      if (m && m.length >= 2) {
+        const y2 = Number(m[1]);
+        if (Number.isInteger(y2) && y2 >= 1990 && y2 <= 2100) return y2;
+      } else if (m && m.length === 1) {
+        const y1 = Number(m[0]);
+        if (Number.isInteger(y1) && y1 >= 1990 && y1 <= 2100) return y1;
+      }
+    }
+
+    const iso = toIsoDateOnly(raw);
+    const expIso = toIsoDateOnly(expiryRaw);
+
+    // 1. Priorité absolue : plage exacte d'une campagne paramétrée (active ou historique)
+    if (iso) {
+      const match = parsedCampaignWindows.find((c) => iso >= c.startDate && iso <= c.endDate);
+      if (match) return match.year;
+    }
+    if (expIso) {
+      const matchByExpiry = parsedCampaignWindows.find(
+        (c) => expIso > c.startDate && expIso <= c.endDate
+      );
+      if (matchByExpiry) return matchByExpiry.year;
+    }
+
+    // 2. Repli calendrier cynégétique (campagne ouverte en fin d'année N -> année de fin N+1)
+    if (!iso) return null;
+    const y = Number(iso.slice(0, 4));
+    const m = Number(iso.slice(5, 7));
+    if (!Number.isInteger(y) || y < 1990 || y > 2100) return null;
+    return m >= 10 ? y + 1 : y;
   };
 
   for (const h of hunterRows) {
@@ -2007,7 +2121,7 @@ async function listTerritorialChasseArchives(scope: ArchiveScopeInfo): Promise<C
 
   for (const p of permitRows) {
     if (!matchesScope(p)) continue;
-    const y = yearFromDate(p.issued_at);
+    const y = yearFromDate(p.issued_at, p.expiry_date);
     if (!y) continue;
     const rec = ensureBucket(y);
     const hCat = normTerritorialKey(p.hunter_category || p.pc_name);
@@ -2059,7 +2173,7 @@ async function listTerritorialChasseArchives(scope: ArchiveScopeInfo): Promise<C
 
   for (const al of licenceRows) {
     if (!matchesScope(al)) continue;
-    const y = yearFromDate(al.paid_at);
+    const y = yearFromDate(al.paid_at, undefined, al.campagne_label);
     if (!y) continue;
     const amount = Math.round(Number(al.amount || 0));
     if (amount <= 0) continue;
@@ -2071,7 +2185,7 @@ async function listTerritorialChasseArchives(scope: ArchiveScopeInfo): Promise<C
 
   for (const zp of amodPayRows) {
     if (!matchesScope(zp)) continue;
-    const y = yearFromDate(zp.paid_at);
+    const y = yearFromDate(zp.paid_at, undefined, zp.campagne_label);
     if (!y) continue;
     const amount = Math.round(Number(zp.amount || 0));
     if (amount <= 0) continue;
@@ -2461,23 +2575,46 @@ router.get('/chasse/shooting-plans', isAuthenticated, async (req: Request, res: 
             )
         : Promise.resolve([]),
       scope.isAdmin
-        ? db
-            .execute(
-              sql`
-              SELECT e.id, e.nom, e.groupe, e.quota,
-                COALESCE((
-                  SELECT SUM(GREATEST(COALESCE(ha.quantity, 1), 1))::int
-                  FROM hunting_activities ha
-                  WHERE LOWER(TRIM(ha.species_name)) = LOWER(TRIM(e.nom))
-                    AND EXTRACT(YEAR FROM ha.created_at) = EXTRACT(YEAR FROM CURRENT_DATE)
-                ), 0) AS executed_live
-              FROM especes e
-              WHERE e.quota IS NOT NULL AND e.quota > 0
-              ORDER BY e.nom ASC
-            ` as any
-            )
-            .then(extractRows)
-            .catch(() => [])
+        ? (async () => {
+            const activeCamp = await getActiveHuntingCampaignInfo().catch(() => null);
+            if (activeCamp?.startDate && activeCamp?.endDate) {
+              return db
+                .execute(
+                  sql`
+                  SELECT e.id, e.nom, e.groupe, e.quota,
+                    COALESCE((
+                      SELECT SUM(GREATEST(COALESCE(ha.quantity, 1), 1))::int
+                      FROM hunting_activities ha
+                      WHERE LOWER(TRIM(ha.species_name)) = LOWER(TRIM(e.nom))
+                        AND ha.created_at >= ${activeCamp.startDate}::date
+                        AND ha.created_at < (${activeCamp.endDate}::date + INTERVAL '1 day')
+                    ), 0) AS executed_live
+                  FROM especes e
+                  WHERE e.quota IS NOT NULL AND e.quota > 0
+                  ORDER BY e.nom ASC
+                ` as any
+                )
+                .then(extractRows)
+                .catch(() => []);
+            }
+            return db
+              .execute(
+                sql`
+                SELECT e.id, e.nom, e.groupe, e.quota,
+                  COALESCE((
+                    SELECT SUM(GREATEST(COALESCE(ha.quantity, 1), 1))::int
+                    FROM hunting_activities ha
+                    WHERE LOWER(TRIM(ha.species_name)) = LOWER(TRIM(e.nom))
+                      AND EXTRACT(YEAR FROM ha.created_at) = EXTRACT(YEAR FROM CURRENT_DATE)
+                  ), 0) AS executed_live
+                FROM especes e
+                WHERE e.quota IS NOT NULL AND e.quota > 0
+                ORDER BY e.nom ASC
+              ` as any
+              )
+              .then(extractRows)
+              .catch(() => []);
+          })()
         : Promise.resolve([]),
     ]);
 
@@ -3163,7 +3300,7 @@ router.get('/chasse/pressure', isAuthenticated, async (req: Request, res: Respon
         ? normStr(rawRegion)
         : '';
 
-    const [archivedRes, liveRes] = await Promise.all([
+    const [archivedRes, liveRes, pressureCampaigns] = await Promise.all([
       db.execute(sql`
         SELECT year, campaign_label, region, species_name, category, quantity, source
         FROM chasse_archives_pression_regionale
@@ -3172,22 +3309,55 @@ router.get('/chasse/pressure', isAuthenticated, async (req: Request, res: Respon
       ` as any).then(extractRows).catch(() => []),
       db.execute(sql`
         SELECT
-          EXTRACT(YEAR FROM ha.created_at)::int AS year,
+          ha.created_at AS created_at,
           COALESCE(NULLIF(TRIM(ha.region), ''), NULLIF(TRIM(hu.region), ''), 'DEFCCS') AS region,
           COALESCE(NULLIF(TRIM(ha.departement), ''), NULLIF(TRIM(hu.departement), '')) AS departement,
           ha.arrondissement,
           ha.commune,
           COALESCE(NULLIF(TRIM(ha.species_name), ''), 'Non précisée') AS species_name,
           COALESCE(NULLIF(TRIM(es.groupe), ''), NULLIF(TRIM(p.type), ''), 'petite_chasse') AS category,
-          SUM(GREATEST(COALESCE(ha.quantity, 1), 1))::int AS quantity
+          GREATEST(COALESCE(ha.quantity, 1), 1)::int AS quantity
         FROM hunting_activities ha
         LEFT JOIN hunters hu ON hu.id = ha.hunter_id
         LEFT JOIN permits p ON p.id = ha.permit_id
         LEFT JOIN especes es ON LOWER(TRIM(es.nom)) = LOWER(TRIM(ha.species_name))
         WHERE ha.created_at IS NOT NULL
-        GROUP BY 1, 2, 3, 4, 5, 6, 7
+      ` as any).then(extractRows).catch((err: any) => {
+        console.warn('[ARCHIVES-PRESSION] Erreur SQL hunting_activities:', err?.message || err);
+        return [];
+      }),
+      db.execute(sql`
+        SELECT year, start_date, end_date, is_active
+        FROM hunting_campaigns
+        WHERE start_date IS NOT NULL AND end_date IS NOT NULL
+        ORDER BY is_active DESC, start_date DESC, id DESC
       ` as any).then(extractRows).catch(() => []),
     ]);
+
+    const pressureCampaignWindows = (pressureCampaigns || [])
+      .map((c: any) => {
+        const s = c.start_date ? String(c.start_date).slice(0, 10) : '';
+        const e = c.end_date ? String(c.end_date).slice(0, 10) : '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || !/^\d{4}-\d{2}-\d{2}$/.test(e)) return null;
+        const parsed = parseCampaignYearAndLabel(c.year, s, e);
+        return { year: parsed.year, campaignLabel: parsed.campaignLabel, startDate: s, endDate: e };
+      })
+      .filter(Boolean) as Array<{ year: number; campaignLabel: string; startDate: string; endDate: string }>;
+
+    const resolvePressureCampaignYear = (raw: unknown): { year: number; label: string } => {
+      const d = raw ? new Date(raw as any) : null;
+      const iso = d && !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : '';
+      if (iso) {
+        const matched = pressureCampaignWindows.find((c) => iso >= c.startDate && iso <= c.endDate);
+        if (matched) return { year: matched.year, label: `${matched.campaignLabel} (Live)` };
+        const y = Number(iso.slice(0, 4));
+        const m = Number(iso.slice(5, 7));
+        const cy = m >= 10 ? y + 1 : y;
+        return { year: cy, label: `${cy - 1}-${cy} (Live)` };
+      }
+      const cy = new Date().getFullYear();
+      return { year: cy, label: `${cy - 1}-${cy} (Live)` };
+    };
 
     const normCat = (c: string): 'petite_chasse' | 'gibier_eau' | 'grande_chasse' => {
       const n = normStr(c);
@@ -3227,17 +3397,41 @@ router.get('/chasse/pressure', isAuthenticated, async (req: Request, res: Respon
               source: 'archive' as const,
             }));
 
-    const liveRows = liveRes
-      .filter((r) => matchesReg(r.region) && matchesLiveSubScope(r) && Number(r.quantity || 0) > 0)
-      .map((r) => ({
-        year: Number(r.year) || new Date().getFullYear(),
-        campaignLabel: `Campagne live (${Number(r.year) || new Date().getFullYear()})`,
-        region: String(r.region || 'DEFCCS').toUpperCase(),
-        speciesName: String(r.species_name || 'Non précisée'),
-        category: normCat(r.category),
-        quantity: Number(r.quantity || 0),
-        source: 'live' as const,
-      }));
+    const liveGrouped = new Map<
+      string,
+      {
+        year: number;
+        campaignLabel: string;
+        region: string;
+        speciesName: string;
+        category: 'petite_chasse' | 'gibier_eau' | 'grande_chasse';
+        quantity: number;
+        source: 'live';
+      }
+    >();
+    for (const r of liveRes) {
+      if (!matchesReg(r.region) || !matchesLiveSubScope(r) || Number(r.quantity || 0) <= 0) continue;
+      const camp = resolvePressureCampaignYear(r.created_at);
+      const regUpper = String(r.region || 'DEFCCS').toUpperCase();
+      const spName = String(r.species_name || 'Non précisée');
+      const cat = normCat(r.category);
+      const k = `${camp.year}|${regUpper}|${spName.toLowerCase()}|${cat}`;
+      const prev = liveGrouped.get(k);
+      if (prev) {
+        prev.quantity += Number(r.quantity || 0);
+      } else {
+        liveGrouped.set(k, {
+          year: camp.year,
+          campaignLabel: camp.label,
+          region: regUpper,
+          speciesName: spName,
+          category: cat,
+          quantity: Number(r.quantity || 0),
+          source: 'live',
+        });
+      }
+    }
+    const liveRows = Array.from(liveGrouped.values());
 
     const yearMetaMap = new Map<number, { year: number; campaignLabel: string; total: number; regionsCount: number; speciesCount: number }>();
     const regSets = new Map<number, Set<string>>();

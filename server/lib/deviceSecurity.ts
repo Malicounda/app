@@ -198,6 +198,23 @@ export async function getUserTokenVersion(userId: number): Promise<number> {
   return version;
 }
 
+export async function syncUserTokenVersionCache(userId: number, version: number): Promise<void> {
+  const uid = Number(userId);
+  const safeVersion = Math.max(1, Number(version || 1));
+  if (!Number.isInteger(uid) || uid <= 0) return;
+
+  tokenVersionMemCache.set(uid, { version: safeVersion, expiresAt: Date.now() + TOKEN_VERSION_TTL_MS });
+
+  const redis = getRedisClient();
+  if (redis) {
+    try {
+      await redis.call('SET', `${REDIS_TOKEN_VERSION_PREFIX}${uid}`, String(safeVersion), 'EX', '3600');
+    } catch {
+      // ignore
+    }
+  }
+}
+
 export async function bumpUserTokenVersion(userId: number): Promise<number> {
   const uid = Number(userId);
   await ensureDeviceSecurityTables();
@@ -210,16 +227,7 @@ export async function bumpUserTokenVersion(userId: number): Promise<number> {
     [uid]
   );
   const nextVersion = Math.max(1, Number(res.rows[0]?.token_version || 1));
-  tokenVersionMemCache.delete(uid);
-
-  const redis = getRedisClient();
-  if (redis) {
-    try {
-      await redis.call('SET', `${REDIS_TOKEN_VERSION_PREFIX}${uid}`, String(nextVersion), 'EX', '3600');
-    } catch {
-      // ignore
-    }
-  }
+  await syncUserTokenVersionCache(uid, nextVersion);
   return nextVersion;
 }
 
@@ -514,7 +522,7 @@ export async function evaluateLoginDeviceSecurity(params: {
       errorMessage:
         effectiveDeviceType === 'ANDROID_EMULATOR'
           ? "L'exécution sur émulateur Android n'est pas autorisée pour ce compte."
-          : "Ce type de terminal n'est pas autorisé pour votre compte. Contactez le Super-Administrateur.",
+          : "Ce type de terminal n'est pas autorisé pour votre compte. Contactez le support technique.",
       allowScreenshots,
       tokenVersion,
       updateRecommended,
@@ -543,7 +551,7 @@ export async function evaluateLoginDeviceSecurity(params: {
         httpStatus: 403,
         errorCode: 'APP_NOT_ALLOWED',
         errorMessage:
-          "L'accès depuis cette application n'est pas autorisé pour votre compte. Contactez le Super-Administrateur.",
+          "L'accès depuis cette application n'est pas autorisé pour votre compte. Contactez le support technique.",
         allowScreenshots,
         tokenVersion,
         updateRecommended,
@@ -607,7 +615,7 @@ export async function evaluateLoginDeviceSecurity(params: {
         httpStatus: 403,
         errorCode: 'DEVICE_BINDING_MISMATCH',
         errorMessage:
-          "Ce compte est lié à un autre appareil autorisé. Demandez au Super-Administrateur de délier l'ancien terminal.",
+          "Ce compte est lié à un autre appareil autorisé. Demandez au support technique de délier l'ancien terminal.",
         allowScreenshots,
         tokenVersion,
         updateRecommended,
@@ -649,6 +657,10 @@ export async function evaluateLoginDeviceSecurity(params: {
   } catch (err) {
     console.warn('[DEVICE-SECURITY] Erreur mise à jour last_device_info:', err);
   }
+
+  // Toujours resynchroniser le cache mémoire et Redis sur la version exacte lue en base
+  // afin qu'aucune valeur Redis obsolète ne puisse rejeter immédiatement le JWT nouvellement émis.
+  await syncUserTokenVersionCache(params.userId, tokenVersion);
 
   return {
     allowed: true,

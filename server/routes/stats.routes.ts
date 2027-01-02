@@ -1645,6 +1645,7 @@ router.get('/national/overview-trends', isAuthenticated, async (req, res) => {
     };
 
     const [
+      campaignRows,
       hunterRows,
       permitRows,
       taxRows,
@@ -1654,6 +1655,13 @@ router.get('/national/overview-trends', isAuthenticated, async (req, res) => {
       licenceRows,
       amodiationPayRows,
     ] = await Promise.all([
+      db.execute(sql`
+        SELECT id, year, start_date, end_date, is_active
+        FROM hunting_campaigns
+        WHERE start_date IS NOT NULL AND end_date IS NOT NULL
+        ORDER BY is_active DESC, start_date DESC, id DESC
+      ` as any).then(extractRows).catch(() => []),
+
       db.execute(sql`
         SELECT
           h.id,
@@ -1675,6 +1683,7 @@ router.get('/national/overview-trends', isAuthenticated, async (req, res) => {
           COALESCE(pc.label_fr, '') AS pc_name,
           COALESCE(h.category, '') AS hunter_category,
           COALESCE(p.issue_date::timestamp, p.created_at) AS issued_at,
+          p.expiry_date AS expiry_date,
           COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.created_by_region_snapshot), ''), NULLIF(TRIM(h.region), ''), 'national') AS region
         FROM permits p
         LEFT JOIN permit_categories pc ON pc.key = p.category_id
@@ -1691,11 +1700,14 @@ router.get('/national/overview-trends', isAuthenticated, async (req, res) => {
           t.id,
           COALESCE(t.amount, 0) AS amount,
           COALESCE(t.issue_date::timestamp, t.created_at) AS issued_at,
-          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), ''), 'national') AS region
+          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(t.external_hunter_region), ''), NULLIF(TRIM(h.created_by_region_snapshot), ''), NULLIF(TRIM(h.region), ''), 'national') AS region
         FROM taxes t
         LEFT JOIN users u ON u.id = t.created_by
         LEFT JOIN hunters h ON h.id = t.hunter_id
-      ` as any).then(extractRows).catch(() => []),
+      ` as any).then(extractRows).catch((err: any) => {
+        console.warn('[STATS] Erreur SQL taxes:', err?.message || err);
+        return [];
+      }),
 
       db.execute(sql`
         SELECT
@@ -1733,25 +1745,33 @@ router.get('/national/overview-trends', isAuthenticated, async (req, res) => {
         SELECT
           al.id,
           COALESCE(al.amount, 0) AS amount,
+          al.campagne_label AS campagne_label,
           COALESCE(al.licence_date::timestamp, al.confirmed_at, al.created_at) AS paid_at,
           COALESCE(NULLIF(TRIM(a.region), ''), NULLIF(TRIM(u.region), ''), 'national') AS region
         FROM amodiataire_licences al
         INNER JOIN amodiataires a ON a.id = al.amodiataire_id
         LEFT JOIN users u ON u.id = a.created_by
         WHERE LOWER(COALESCE(al.status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
-      ` as any).then(extractRows).catch(() => []),
+      ` as any).then(extractRows).catch((err: any) => {
+        console.warn('[STATS] Erreur SQL amodiataire_licences:', err?.message || err);
+        return [];
+      }),
 
       db.execute(sql`
         SELECT
           zap.id,
           COALESCE(zap.amount, 0) AS amount,
+          zap.campagne_label AS campagne_label,
           COALESCE(zap.paid_at::timestamp, zap.confirmed_at, zap.created_at) AS paid_at,
           COALESCE(NULLIF(TRIM(a.region), ''), NULLIF(TRIM(u.region), ''), 'national') AS region
         FROM zone_amodiation_payments zap
         INNER JOIN amodiataires a ON a.id = zap.amodiataire_id
         LEFT JOIN users u ON u.id = a.created_by
         WHERE LOWER(COALESCE(zap.status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
-      ` as any).then(extractRows).catch(() => []),
+      ` as any).then(extractRows).catch((err: any) => {
+        console.warn('[STATS] Erreur SQL zone_amodiation_payments:', err?.message || err);
+        return [];
+      }),
     ]);
 
     type TrendBucket = {
@@ -1863,15 +1883,62 @@ router.get('/national/overview-trends', isAuthenticated, async (req, res) => {
       monthlyMap.set(mk, makeBucket(mk, label, currentYear));
     }
 
-    const touchBuckets = (rawDate: any, fn: (b: TrendBucket) => void) => {
+    const parsedStatsCampaigns = (campaignRows || [])
+      .map((c: any) => {
+        const s = c.start_date ? String(c.start_date).slice(0, 10) : '';
+        const e = c.end_date ? String(c.end_date).slice(0, 10) : '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || !/^\d{4}-\d{2}-\d{2}$/.test(e)) return null;
+        const m = String(c.year || '').match(/\d{4}/g);
+        const endYear = m && m.length >= 2 ? Number(m[1]) : Number(e.slice(0, 4));
+        if (!Number.isInteger(endYear) || endYear < 1990 || endYear > 2100) return null;
+        return { year: endYear, startDate: s, endDate: e };
+      })
+      .filter(Boolean) as Array<{ year: number; startDate: string; endDate: string }>;
+
+    const resolveStatsCampaignYear = (
+      d: Date,
+      opts?: { expiryDate?: any; campaignLabel?: any }
+    ): number => {
+      if (typeof opts?.campaignLabel === 'string' && opts.campaignLabel.trim()) {
+        const m = opts.campaignLabel.match(/\d{4}/g);
+        if (m && m.length >= 2) {
+          const y2 = Number(m[1]);
+          if (Number.isInteger(y2) && y2 >= 2015 && y2 <= currentYear + 2) return y2;
+        }
+      }
+      const iso = d.toISOString().slice(0, 10);
+      const match = parsedStatsCampaigns.find((c) => iso >= c.startDate && iso <= c.endDate);
+      if (match) return match.year;
+      if (opts?.expiryDate) {
+        const expD = new Date(opts.expiryDate);
+        if (!Number.isNaN(expD.getTime())) {
+          const expIso = expD.toISOString().slice(0, 10);
+          const matchExp = parsedStatsCampaigns.find(
+            (c) => expIso > c.startDate && expIso <= c.endDate
+          );
+          if (matchExp) return matchExp.year;
+        }
+      }
+      const y = d.getFullYear();
+      const month1 = d.getMonth() + 1;
+      return month1 >= 10 ? y + 1 : y;
+    };
+
+    const touchBuckets = (
+      rawDate: any,
+      fn: (b: TrendBucket) => void,
+      opts?: { expiryDate?: any; campaignLabel?: any }
+    ) => {
       if (!rawDate) return;
       const d = new Date(rawDate);
       if (Number.isNaN(d.getTime())) return;
-      const y = d.getFullYear();
-      if (y < 2015 || y > currentYear + 2) return;
-      fn(getYearBucket(y));
-      if (y === currentYear) {
-        const mk = `${y}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const campaignY = resolveStatsCampaignYear(d, opts);
+      if (campaignY >= 2015 && campaignY <= currentYear + 2) {
+        fn(getYearBucket(campaignY));
+      }
+      const calY = d.getFullYear();
+      if (calY === currentYear) {
+        const mk = `${calY}-${String(d.getMonth() + 1).padStart(2, '0')}`;
         const mb = monthlyMap.get(mk);
         if (mb) fn(mb);
       }
@@ -1931,21 +1998,25 @@ router.get('/national/overview-trends', isAuthenticated, async (req, res) => {
 
       addRegionRevenue(p.region, price);
 
-      touchBuckets(p.issued_at, (b) => {
-        b.permitsCount = (b.permitsCount ?? 0) + 1;
-        if (isTouriste) b.permitsTouriste = (b.permitsTouriste ?? 0) + 1;
-        else if (isCoutumier) b.permitsCoutumier = (b.permitsCoutumier ?? 0) + 1;
-        else b.permitsResident = (b.permitsResident ?? 0) + 1;
-        b.permitRevenue = (b.permitRevenue ?? 0) + price;
-        if (isGibierEau) {
-          b.permitGibierEauRevenue = (b.permitGibierEauRevenue ?? 0) + price;
-        } else if (isGrandeChasse) {
-          b.permitGrandeChasseRevenue = (b.permitGrandeChasseRevenue ?? 0) + price;
-        } else {
-          b.permitPetiteChasseRevenue = (b.permitPetiteChasseRevenue ?? 0) + price;
-        }
-        b.totalRevenue = (b.totalRevenue ?? 0) + price;
-      });
+      touchBuckets(
+        p.issued_at,
+        (b) => {
+          b.permitsCount = (b.permitsCount ?? 0) + 1;
+          if (isTouriste) b.permitsTouriste = (b.permitsTouriste ?? 0) + 1;
+          else if (isCoutumier) b.permitsCoutumier = (b.permitsCoutumier ?? 0) + 1;
+          else b.permitsResident = (b.permitsResident ?? 0) + 1;
+          b.permitRevenue = (b.permitRevenue ?? 0) + price;
+          if (isGibierEau) {
+            b.permitGibierEauRevenue = (b.permitGibierEauRevenue ?? 0) + price;
+          } else if (isGrandeChasse) {
+            b.permitGrandeChasseRevenue = (b.permitGrandeChasseRevenue ?? 0) + price;
+          } else {
+            b.permitPetiteChasseRevenue = (b.permitPetiteChasseRevenue ?? 0) + price;
+          }
+          b.totalRevenue = (b.totalRevenue ?? 0) + price;
+        },
+        { expiryDate: p.expiry_date }
+      );
     }
 
     let taxRevenueTotal = 0;
@@ -1967,22 +2038,30 @@ router.get('/national/overview-trends', isAuthenticated, async (req, res) => {
       const amt = Number(l.amount || 0);
       amodiationRevenueTotal += amt;
       addRegionRevenue(l.region, amt);
-      touchBuckets(l.paid_at, (b) => {
-        b.licenceAmodiationRevenue = (b.licenceAmodiationRevenue ?? 0) + amt;
-        b.amodiationRevenue = (b.amodiationRevenue ?? 0) + amt;
-        b.totalRevenue = (b.totalRevenue ?? 0) + amt;
-      });
+      touchBuckets(
+        l.paid_at,
+        (b) => {
+          b.licenceAmodiationRevenue = (b.licenceAmodiationRevenue ?? 0) + amt;
+          b.amodiationRevenue = (b.amodiationRevenue ?? 0) + amt;
+          b.totalRevenue = (b.totalRevenue ?? 0) + amt;
+        },
+        { campaignLabel: l.campagne_label }
+      );
     }
     for (const ap of amodiationPayRows) {
       if (!matchesReg(ap.region)) continue;
       const amt = Number(ap.amount || 0);
       amodiationRevenueTotal += amt;
       addRegionRevenue(ap.region, amt);
-      touchBuckets(ap.paid_at, (b) => {
-        b.taxeAmodiationRevenue = (b.taxeAmodiationRevenue ?? 0) + amt;
-        b.amodiationRevenue = (b.amodiationRevenue ?? 0) + amt;
-        b.totalRevenue = (b.totalRevenue ?? 0) + amt;
-      });
+      touchBuckets(
+        ap.paid_at,
+        (b) => {
+          b.taxeAmodiationRevenue = (b.taxeAmodiationRevenue ?? 0) + amt;
+          b.amodiationRevenue = (b.amodiationRevenue ?? 0) + amt;
+          b.totalRevenue = (b.totalRevenue ?? 0) + amt;
+        },
+        { campaignLabel: ap.campagne_label }
+      );
     }
 
     let infractionRevenueTotal = 0;
@@ -2529,14 +2608,17 @@ router.get('/national/by-region', isAuthenticated, async (req, res) => {
 
       db.execute(sql`
         SELECT
-          LOWER(TRIM(COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), ''), 'national'))) AS region,
+          LOWER(TRIM(COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(t.external_hunter_region), ''), NULLIF(TRIM(h.created_by_region_snapshot), ''), NULLIF(TRIM(h.region), ''), 'national'))) AS region,
           COUNT(*)::int AS count,
           COALESCE(SUM((t.amount)::numeric), 0) AS total
         FROM taxes t
         LEFT JOIN users u ON u.id = t.created_by
         LEFT JOIN hunters h ON h.id = t.hunter_id
         GROUP BY 1
-      ` as any).then(extractRows).catch(() => []),
+      ` as any).then(extractRows).catch((err: any) => {
+        console.warn('[STATS-REGIONS] Erreur SQL taxes:', err?.message || err);
+        return [];
+      }),
 
       db.execute(sql`
         SELECT

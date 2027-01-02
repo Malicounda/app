@@ -7,6 +7,7 @@ function isBcryptHash(value: string): boolean {
 }
 import { revokeUserActiveSession } from './singleSession.js';
 import { disconnectReplacedUserSockets } from './socketAuth.js';
+import { bumpUserTokenVersion } from './deviceSecurity.js';
 import { storage } from '../storage.js';
 
 let ensureSchemaPromise: Promise<void> | null = null;
@@ -158,12 +159,10 @@ async function revokeUserAccessEverywhere(
   message = 'Votre compte a été désactivé suite à votre demande de suppression.'
 ): Promise<void> {
   try {
-    await pg.query(
-      `UPDATE users SET token_version = COALESCE(token_version, 1) + 1 WHERE id = $1`,
-      [userId]
-    );
+    // Utiliser bumpUserTokenVersion pour synchroniser PostgreSQL + cache mémoire + Redis (scodi:user_tv:<id>)
+    await bumpUserTokenVersion(userId);
   } catch {
-    // ignore if column unavailable
+    // ignore if unavailable
   }
 
   try {
@@ -246,8 +245,7 @@ export async function anonymizeAndCloseAccount(params: {
        deletion_requested_at = COALESCE(deletion_requested_at, NOW()),
        deletion_reason = COALESCE($6, deletion_reason),
        reactivation_requested_at = NULL,
-       anonymized_at = NOW(),
-       token_version = COALESCE(token_version, 1) + 1
+       anonymized_at = NOW()
      WHERE id = $1`,
     [targetUserId, anonUsername, anonEmail, lockedPassword, `Supprimé #${targetUserId}`, cleanReason]
   );
@@ -373,8 +371,7 @@ export async function requestAccountDeletion(params: {
        active = false,
        deletion_requested_at = NOW(),
        deletion_reason = $2,
-       reactivation_requested_at = NULL,
-       token_version = COALESCE(token_version, 1) + 1
+       reactivation_requested_at = NULL
      WHERE id = $1`,
     [targetUserId, cleanReason]
   );
@@ -548,6 +545,13 @@ export async function reactivateDeletedAccountBySuperAdmin(params: {
   await pg
     .query(`UPDATE hunting_guides SET is_active = true WHERE user_id = $1`, [targetUserId])
     .catch(() => {});
+
+  // Resynchroniser token_version (PostgreSQL + Redis + cache local) pour garantir une reconnexion sans 401 TOKEN_OUTDATED
+  try {
+    await bumpUserTokenVersion(targetUserId);
+  } catch {
+    // ignore
+  }
 
   await storage
     .createHistory({
