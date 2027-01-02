@@ -1,8 +1,11 @@
+import crypto from 'crypto';
 import { Router, Request, Response } from 'express';
 import multer from 'multer';
 import { sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { db } from '../db.js';
+import { comparePassword } from '../lib/passwordHash.js';
+import { storage } from '../storage.js';
 import { isAuthenticated, isAdmin } from './middlewares/auth.middleware.js';
 import {
   parseArchiveSpreadsheet,
@@ -73,6 +76,20 @@ export interface ChasseArchiveRecord {
   source: string;
   notes: string | null;
   updatedAt?: string | null;
+  isLiveCampaign?: boolean;
+  canUnfreezeLive?: boolean;
+  campaignStartDate?: string | null;
+  campaignEndDate?: string | null;
+}
+
+export interface ActiveCampaignMeta {
+  id: number;
+  year: number;
+  campaignLabel: string;
+  startDate: string;
+  endDate: string;
+  isActive: boolean;
+  notes: string | null;
 }
 
 /**
@@ -1088,7 +1105,11 @@ function classifySpeciesFamily(name: string): 'canards' | 'columbides' | 'franco
   return 'other';
 }
 
-function buildArchivesApiPayload(rows: ChasseArchiveRecord[], scope: ArchiveScopeInfo) {
+function buildArchivesApiPayload(
+  rows: ChasseArchiveRecord[],
+  scope: ArchiveScopeInfo,
+  activeCampaign: ActiveCampaignMeta | null = null
+) {
   const sorted = [...rows].sort((a, b) => a.year - b.year);
   const recettesVals = sorted.map((r) => r.recettesFcfa).filter((v): v is number => v !== null);
   const huntersVals = sorted.map((r) => r.huntersTotal).filter((v): v is number => v !== null);
@@ -1096,11 +1117,26 @@ function buildArchivesApiPayload(rows: ChasseArchiveRecord[], scope: ArchiveScop
   const prelevVals = sorted.map((r) => r.prelevTotal).filter((v): v is number => v !== null);
   const falemeTauxVals = sorted.map((r) => r.falemeTauxPct).filter((v): v is number => v !== null);
 
+  const todayIso = new Date().toISOString().slice(0, 10);
+
   return {
     hasData: sorted.length > 0,
     count: sorted.length,
     yearRange: sorted.length > 0 ? { min: sorted[0].year, max: sorted[sorted.length - 1].year } : null,
     rows: sorted,
+    activeCampaign: activeCampaign
+      ? {
+          id: activeCampaign.id,
+          year: activeCampaign.year,
+          campaignLabel: activeCampaign.campaignLabel,
+          startDate: activeCampaign.startDate,
+          endDate: activeCampaign.endDate,
+          isActive: activeCampaign.isActive,
+          isEndedByDate: todayIso > activeCampaign.endDate,
+          isLiveInArchives: sorted.some((r) => r.year === activeCampaign.year && Boolean(r.isLiveCampaign)),
+          canUnfreeze: sorted.some((r) => r.year === activeCampaign.year && Boolean(r.canUnfreezeLive)),
+        }
+      : null,
     scope: {
       level: scope.level,
       label: scope.label,
@@ -1121,6 +1157,559 @@ function buildArchivesApiPayload(rows: ChasseArchiveRecord[], scope: ArchiveScop
           : 0,
     },
   };
+}
+
+function matchesArchiveScope(
+  rec: {
+    region?: unknown;
+    departement?: unknown;
+    arrondissement?: unknown;
+    commune?: unknown;
+  },
+  scope: ArchiveScopeInfo
+): boolean {
+  if (scope.level === 'national' || scope.isAdmin) return true;
+  if (scope.commune) {
+    return (
+      matchesTerritorialValue(rec.commune, scope.commune) &&
+      (!scope.region || !rec.region || matchesTerritorialValue(rec.region, scope.region))
+    );
+  }
+  if (scope.arrondissement) {
+    return (
+      matchesTerritorialValue(rec.arrondissement, scope.arrondissement) &&
+      (!scope.region || !rec.region || matchesTerritorialValue(rec.region, scope.region))
+    );
+  }
+  if (scope.departement) {
+    return (
+      matchesTerritorialValue(rec.departement, scope.departement) &&
+      (!scope.region || !rec.region || matchesTerritorialValue(rec.region, scope.region))
+    );
+  }
+  if (scope.region) {
+    return matchesTerritorialValue(rec.region, scope.region);
+  }
+  return false;
+}
+
+function parseCampaignYearAndLabel(
+  rawYear: unknown,
+  startDate: string,
+  endDate: string
+): { year: number; campaignLabel: string } {
+  const txt = String(rawYear || '').trim();
+  const matches = txt.match(/\d{4}/g);
+  if (matches && matches.length >= 2) {
+    const y1 = Number(matches[0]);
+    const y2 = Number(matches[1]);
+    if (Number.isInteger(y1) && Number.isInteger(y2) && y2 >= 1990 && y2 <= 2100) {
+      return { year: y2, campaignLabel: `${y1}-${y2}` };
+    }
+  }
+  if (matches && matches.length === 1) {
+    const y = Number(matches[0]);
+    if (Number.isInteger(y) && y >= 1990 && y <= 2100) {
+      const sY = new Date(startDate).getFullYear();
+      const eY = new Date(endDate).getFullYear();
+      if (Number.isInteger(sY) && Number.isInteger(eY) && eY > sY) {
+        return { year: eY, campaignLabel: `${sY}-${eY}` };
+      }
+      return { year: y, campaignLabel: `${y - 1}-${y}` };
+    }
+  }
+  const parsedEnd = new Date(endDate);
+  const parsedStart = new Date(startDate);
+  const endY = !Number.isNaN(parsedEnd.getTime()) ? parsedEnd.getFullYear() : new Date().getFullYear();
+  const startY =
+    !Number.isNaN(parsedStart.getTime()) && parsedStart.getFullYear() < endY
+      ? parsedStart.getFullYear()
+      : endY - 1;
+  return { year: endY, campaignLabel: `${startY}-${endY}` };
+}
+
+function formatDateIsoOnly(raw: unknown): string {
+  if (raw instanceof Date && !Number.isNaN(raw.getTime())) {
+    return raw.toISOString().slice(0, 10);
+  }
+  const str = String(raw || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) return str.slice(0, 10);
+  const d = new Date(str);
+  return !Number.isNaN(d.getTime()) ? d.toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10);
+}
+
+async function getActiveHuntingCampaignInfo(): Promise<ActiveCampaignMeta | null> {
+  try {
+    const rows = extractRows(
+      await db.execute(
+        sql`
+        SELECT id, start_date, end_date, year, is_active, notes
+        FROM hunting_campaigns
+        WHERE is_active = true
+        ORDER BY updated_at DESC NULLS LAST, id DESC
+        LIMIT 1
+      ` as any
+      )
+    );
+    const row = rows[0];
+    if (!row) return null;
+    const startDate = formatDateIsoOnly(row.start_date);
+    const endDate = formatDateIsoOnly(row.end_date);
+    const { year, campaignLabel } = parseCampaignYearAndLabel(row.year, startDate, endDate);
+    return {
+      id: Number(row.id),
+      year,
+      campaignLabel,
+      startDate,
+      endDate,
+      isActive: Boolean(row.is_active),
+      notes: row.notes ? String(row.notes) : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function computeLiveCampaignArchiveRecord(
+  campaign: ActiveCampaignMeta,
+  scope: ArchiveScopeInfo
+): Promise<ChasseArchiveRecord> {
+  const startDate = campaign.startDate;
+  const endDate = campaign.endDate;
+
+  const [
+    hunterRows,
+    permitRows,
+    taxRows,
+    activityRows,
+    infractionRows,
+    licenceRows,
+    amodPayRows,
+    scopePlans,
+  ] = await Promise.all([
+    db
+      .execute(
+        sql`
+        SELECT
+          h.id,
+          COALESCE(h.category, '') AS category,
+          COALESCE(NULLIF(TRIM(h.created_by_region_snapshot), ''), NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), '')) AS region,
+          COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(h.departement), '')) AS departement,
+          u.arrondissement,
+          u.commune
+        FROM hunters h
+        LEFT JOIN users u ON u.id = h.created_by_user_id
+        WHERE COALESCE(h.is_active, true) = true
+          AND h.created_at >= ${startDate}::date
+          AND h.created_at < (${endDate}::date + INTERVAL '1 day')
+      ` as any
+      )
+      .then(extractRows)
+      .catch(() => []),
+
+    db
+      .execute(
+        sql`
+        SELECT
+          p.id,
+          COALESCE(p.price, 0) AS price,
+          COALESCE(p.type, '') AS permit_type,
+          COALESCE(pc.genre, '') AS pc_genre,
+          COALESCE(pc.name, '') AS pc_name,
+          COALESCE(h.category, '') AS hunter_category,
+          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), '')) AS region,
+          COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(h.departement), '')) AS departement,
+          u.arrondissement,
+          u.commune
+        FROM permits p
+        LEFT JOIN permit_categories pc ON pc.key = p.category_id
+        LEFT JOIN hunters h ON h.id = p.hunter_id
+        LEFT JOIN users u ON u.id = p.created_by
+        WHERE LOWER(COALESCE(p.status, 'active')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
+          AND COALESCE(p.issue_date::timestamp, p.created_at) >= ${startDate}::date
+          AND COALESCE(p.issue_date::timestamp, p.created_at) < (${endDate}::date + INTERVAL '1 day')
+      ` as any
+      )
+      .then(extractRows)
+      .catch(() => []),
+
+    db
+      .execute(
+        sql`
+        SELECT
+          t.id,
+          COALESCE(t.amount, 0) AS amount,
+          COALESCE(NULLIF(TRIM(u.region), ''), NULLIF(TRIM(h.region), '')) AS region,
+          COALESCE(NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(h.departement), '')) AS departement,
+          u.arrondissement,
+          u.commune
+        FROM taxes t
+        LEFT JOIN users u ON u.id = t.created_by
+        LEFT JOIN hunters h ON h.id = t.hunter_id
+        WHERE COALESCE(t.issue_date::timestamp, t.created_at) >= ${startDate}::date
+          AND COALESCE(t.issue_date::timestamp, t.created_at) < (${endDate}::date + INTERVAL '1 day')
+      ` as any
+      )
+      .then(extractRows)
+      .catch(() => []),
+
+    db
+      .execute(
+        sql`
+        SELECT
+          ha.id,
+          GREATEST(COALESCE(ha.quantity, 1), 1) AS quantity,
+          COALESCE(NULLIF(TRIM(ha.species_name), ''), 'Non précisée') AS species_name,
+          COALESCE(NULLIF(TRIM(ha.region), ''), NULLIF(TRIM(hu.region), '')) AS region,
+          COALESCE(NULLIF(TRIM(ha.departement), ''), NULLIF(TRIM(hu.departement), '')) AS departement,
+          ha.arrondissement,
+          ha.commune
+        FROM hunting_activities ha
+        LEFT JOIN hunters hu ON hu.id = ha.hunter_id
+        WHERE ha.created_at >= ${startDate}::date
+          AND ha.created_at < (${endDate}::date + INTERVAL '1 day')
+      ` as any
+      )
+      .then(extractRows)
+      .catch(() => []),
+
+    db
+      .execute(
+        sql`
+        SELECT
+          inf.id,
+          COALESCE(inf.montant_chiffre, 0) AS amount,
+          COALESCE(NULLIF(TRIM(l.region), ''), NULLIF(TRIM(u.region), ''), NULLIF(TRIM(ag.region), '')) AS region,
+          COALESCE(NULLIF(TRIM(l.departement), ''), NULLIF(TRIM(u.departement), ''), NULLIF(TRIM(ag.departement), '')) AS departement,
+          COALESCE(l.arrondissement, u.arrondissement, ag.arrondissement) AS arrondissement,
+          COALESCE(l.commune, u.commune, ag.commune) AS commune
+        FROM infractions inf
+        LEFT JOIN lieux l ON l.id = inf.lieu_id
+        LEFT JOIN users u ON u.id = inf.created_by
+        LEFT JOIN users ag ON ag.id = inf.agent_id
+        WHERE COALESCE(inf.date_infraction::timestamp, inf.created_at) >= ${startDate}::date
+          AND COALESCE(inf.date_infraction::timestamp, inf.created_at) < (${endDate}::date + INTERVAL '1 day')
+      ` as any
+      )
+      .then(extractRows)
+      .catch(() => []),
+
+    db
+      .execute(
+        sql`
+        SELECT
+          al.id,
+          COALESCE(al.amount, 0) AS amount,
+          COALESCE(NULLIF(TRIM(a.region), ''), NULLIF(TRIM(u.region), '')) AS region,
+          u.departement,
+          u.arrondissement,
+          u.commune
+        FROM amodiataire_licences al
+        INNER JOIN amodiataires a ON a.id = al.amodiataire_id
+        LEFT JOIN users u ON u.id = a.created_by
+        WHERE LOWER(COALESCE(al.status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
+          AND COALESCE(al.licence_date::timestamp, al.confirmed_at, al.created_at) >= ${startDate}::date
+          AND COALESCE(al.licence_date::timestamp, al.confirmed_at, al.created_at) < (${endDate}::date + INTERVAL '1 day')
+      ` as any
+      )
+      .then(extractRows)
+      .catch(() => []),
+
+    db
+      .execute(
+        sql`
+        SELECT
+          zap.id,
+          COALESCE(zap.amount, 0) AS amount,
+          COALESCE(NULLIF(TRIM(a.region), ''), NULLIF(TRIM(u.region), '')) AS region,
+          u.departement,
+          u.arrondissement,
+          u.commune
+        FROM zone_amodiation_payments zap
+        INNER JOIN amodiataires a ON a.id = zap.amodiataire_id
+        LEFT JOIN users u ON u.id = a.created_by
+        WHERE LOWER(COALESCE(zap.status, 'confirmed')) NOT IN ('cancelled', 'annule', 'annulé', 'rejected', 'rejete', 'rejeté')
+          AND COALESCE(zap.paid_at::timestamp, zap.confirmed_at, zap.created_at) >= ${startDate}::date
+          AND COALESCE(zap.paid_at::timestamp, zap.confirmed_at, zap.created_at) < (${endDate}::date + INTERVAL '1 day')
+      ` as any
+      )
+      .then(extractRows)
+      .catch(() => []),
+
+    listShootingPlansForScope(scope).catch(() => []),
+  ]);
+
+  let huntersTouristes = 0;
+  let huntersResidentsCoutumiers = 0;
+  for (const h of hunterRows) {
+    if (!matchesArchiveScope(h, scope)) continue;
+    const cat = normTerritorialKey(h.category);
+    if (cat.includes('tourist')) huntersTouristes += 1;
+    else huntersResidentsCoutumiers += 1;
+  }
+  const huntersTotal = huntersTouristes + huntersResidentsCoutumiers;
+
+  let permitsTouristes = 0;
+  let permitsResidents = 0;
+  let permitsCoutumiers = 0;
+  let recettesPermisPetiteChasseFcfa = 0;
+  let recettesPermisGibierEauFcfa = 0;
+  let recettesPermisGrandeChasseFcfa = 0;
+
+  for (const p of permitRows) {
+    if (!matchesArchiveScope(p, scope)) continue;
+    const hCat = normTerritorialKey(p.hunter_category || p.pc_name);
+    if (hCat.includes('tourist')) permitsTouristes += 1;
+    else if (hCat.includes('coutum')) permitsCoutumiers += 1;
+    else permitsResidents += 1;
+
+    const price = Math.round(Number(p.price || 0));
+    if (price > 0) {
+      const pType = normTerritorialKey(`${p.permit_type} ${p.pc_genre} ${p.pc_name}`);
+      if (pType.includes('eau') || pType.includes('water')) recettesPermisGibierEauFcfa += price;
+      else if (pType.includes('grande')) recettesPermisGrandeChasseFcfa += price;
+      else recettesPermisPetiteChasseFcfa += price;
+    }
+  }
+  const permitsTotal = permitsTouristes + permitsResidents + permitsCoutumiers;
+  const recettesPermisFcfa =
+    recettesPermisPetiteChasseFcfa + recettesPermisGibierEauFcfa + recettesPermisGrandeChasseFcfa;
+
+  let recettesTaxesAbattageFcfa = 0;
+  for (const t of taxRows) {
+    if (!matchesArchiveScope(t, scope)) continue;
+    const amount = Math.round(Number(t.amount || 0));
+    if (amount > 0) recettesTaxesAbattageFcfa += amount;
+  }
+
+  let recettesContentieuxFcfa = 0;
+  for (const inf of infractionRows) {
+    if (!matchesArchiveScope(inf, scope)) continue;
+    const amount = Math.round(Number(inf.amount || 0));
+    if (amount > 0) recettesContentieuxFcfa += amount;
+  }
+
+  let recettesLicenceAmodiationFcfa = 0;
+  for (const al of licenceRows) {
+    if (!matchesArchiveScope(al, scope)) continue;
+    const amount = Math.round(Number(al.amount || 0));
+    if (amount > 0) recettesLicenceAmodiationFcfa += amount;
+  }
+
+  let recettesTaxeAmodiationFcfa = 0;
+  for (const zp of amodPayRows) {
+    if (!matchesArchiveScope(zp, scope)) continue;
+    const amount = Math.round(Number(zp.amount || 0));
+    if (amount > 0) recettesTaxeAmodiationFcfa += amount;
+  }
+  const recettesAmodiationFcfa = recettesLicenceAmodiationFcfa + recettesTaxeAmodiationFcfa;
+  const recettesFcfa =
+    recettesPermisFcfa + recettesTaxesAbattageFcfa + recettesAmodiationFcfa + recettesContentieuxFcfa;
+
+  let prelevCanards = 0;
+  let prelevColumbides = 0;
+  let prelevFrancolins = 0;
+  let prelevGangas = 0;
+  let prelevPhacocheres = 0;
+  let prelevPintades = 0;
+  let prelevTotal = 0;
+
+  for (const ha of activityRows) {
+    if (!matchesArchiveScope(ha, scope)) continue;
+    const qty = Math.max(1, Math.round(Number(ha.quantity || 1)));
+    const fam = classifySpeciesFamily(ha.species_name);
+    if (fam === 'canards') prelevCanards += qty;
+    else if (fam === 'columbides') prelevColumbides += qty;
+    else if (fam === 'francolins') prelevFrancolins += qty;
+    else if (fam === 'gangas') prelevGangas += qty;
+    else if (fam === 'phacocheres') prelevPhacocheres += qty;
+    else if (fam === 'pintades') prelevPintades += qty;
+    prelevTotal += qty;
+  }
+
+  const yearPlans = scopePlans.filter((sp) => sp.year === campaign.year);
+  const falemeQuota = yearPlans.length > 0 ? yearPlans.reduce((s, sp) => s + sp.quota, 0) : null;
+  const falemeExecute = yearPlans.length > 0 ? yearPlans.reduce((s, sp) => s + sp.executed, 0) : null;
+  const falemeTauxPct =
+    falemeQuota !== null && falemeQuota > 0
+      ? Math.round(((falemeExecute ?? 0) / falemeQuota) * 1000) / 10
+      : null;
+
+  return {
+    year: campaign.year,
+    campaignLabel: campaign.campaignLabel,
+    huntersTouristes,
+    huntersResidentsCoutumiers,
+    huntersTotal,
+    permitsTouristes,
+    permitsResidents,
+    permitsCoutumiers,
+    permitsTotal,
+    prelevCanards,
+    prelevColumbides,
+    prelevFrancolins,
+    prelevGangas,
+    prelevPhacocheres,
+    prelevPintades,
+    prelevTotal,
+    falemeQuota,
+    falemeExecute,
+    falemeTauxPct,
+    recettesPermisFcfa,
+    recettesPermisPetiteChasseFcfa,
+    recettesPermisGibierEauFcfa,
+    recettesPermisGrandeChasseFcfa,
+    recettesTaxesAbattageFcfa,
+    recettesAmodiationFcfa,
+    recettesLicenceAmodiationFcfa,
+    recettesTaxeAmodiationFcfa,
+    recettesAutresRedevancesFcfa: 0,
+    recettesContentieuxFcfa,
+    recettesLignes: [],
+    recettesFcfa,
+    source: scope.isAdmin ? 'Campagne active (Live)' : `Campagne active (${scope.label})`,
+    notes: campaign.notes || null,
+    isLiveCampaign: true,
+    campaignStartDate: campaign.startDate,
+    campaignEndDate: campaign.endDate,
+  };
+}
+
+function isDefccsProtectedSource(source: unknown): boolean {
+  return String(source || '').trim().toUpperCase().startsWith('DEFCCS');
+}
+
+async function verifyRequestAdminPassword(req: Request, rawPassword: unknown): Promise<boolean> {
+  const pwd = typeof rawPassword === 'string' ? rawPassword : '';
+  if (!pwd || pwd.length > 256) return false;
+
+  const sessionUser = (((req as any).session?.user || (req as any).user) ?? null) as any;
+  const userId = Number(sessionUser?.id);
+  if (!Number.isInteger(userId) || userId <= 0) return false;
+
+  const user = await storage.getUser(userId);
+  if (!user || !user.password) return false;
+
+  const stored = String(user.password);
+  const isBcryptHash = /^\$2[aby]\$/.test(stored) && stored.length >= 59 && stored.length <= 64;
+  if (isBcryptHash) {
+    return comparePassword(pwd, stored);
+  }
+  const a = Buffer.from(pwd, 'utf8');
+  const b = Buffer.from(stored, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+async function mergeActiveCampaignIntoArchives(
+  rows: ChasseArchiveRecord[],
+  scope: ArchiveScopeInfo
+): Promise<{ rows: ChasseArchiveRecord[]; activeCampaign: ActiveCampaignMeta | null }> {
+  const activeCampaign = await getActiveHuntingCampaignInfo();
+  if (!activeCampaign) {
+    return { rows, activeCampaign: null };
+  }
+
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const isEndedByDate = todayIso > activeCampaign.endDate;
+  const existingIdx = rows.findIndex((r) => r.year === activeCampaign.year);
+
+  if (scope.isAdmin || scope.level === 'national') {
+    if (existingIdx === -1) {
+      // Si la date de fin paramétrée de la campagne est dépassée, figeage automatique du bilan final (Admin uniquement)
+      if (isEndedByDate && scope.isAdmin) {
+        try {
+          const autoSnapshot = await freezeCampaignToArchive(
+            {
+              year: activeCampaign.campaignLabel,
+              startDate: activeCampaign.startDate,
+              endDate: activeCampaign.endDate,
+              notes: activeCampaign.notes,
+              sourceOverride: 'Clôture automatique fin de campagne',
+            },
+            null
+          );
+          return { rows: [...rows, autoSnapshot], activeCampaign };
+        } catch {
+          // repli non bloquant vers l'affichage live
+        }
+      }
+      const liveRec = await computeLiveCampaignArchiveRecord(activeCampaign, scope);
+      if (isEndedByDate) {
+        liveRec.isLiveCampaign = false;
+      }
+      return { rows: [...rows, liveRec], activeCampaign };
+    }
+
+    // Une ligne archivée existe déjà pour cette année : si elle provient d'un figeage SCODI
+    // et que la campagne est toujours dans sa période active, autoriser le défigeage (Admin uniquement)
+    const existing = rows[existingIdx];
+    if (scope.isAdmin && !isEndedByDate && !isDefccsProtectedSource(existing.source)) {
+      const updated = [...rows];
+      updated[existingIdx] = {
+        ...existing,
+        canUnfreezeLive: true,
+        campaignStartDate: activeCampaign.startDate,
+        campaignEndDate: activeCampaign.endDate,
+      };
+      return { rows: updated, activeCampaign };
+    }
+    return { rows, activeCampaign };
+  }
+
+  // Pour les comptes territoriaux (Agents Régional/Secteur et Superviseurs en lecture seule) :
+  // le dossier de la campagne active est toujours créé et alimenté dynamiquement en lecture seule
+  const liveRec = await computeLiveCampaignArchiveRecord(activeCampaign, scope);
+  if (isEndedByDate) {
+    liveRec.isLiveCampaign = false;
+    liveRec.source = `Fin de campagne (${scope.label})`;
+  }
+  if (existingIdx === -1) {
+    return { rows: [...rows, liveRec], activeCampaign };
+  }
+  const merged = [...rows];
+  merged[existingIdx] = liveRec;
+  return { rows: merged, activeCampaign };
+}
+
+export async function freezeCampaignToArchive(
+  campaignInput: {
+    year: string | number;
+    startDate: string;
+    endDate: string;
+    notes?: string | null;
+    sourceOverride?: string;
+  },
+  userId: number | null
+): Promise<ChasseArchiveRecord> {
+  await ensureChasseArchivesTable();
+  const startDate = formatDateIsoOnly(campaignInput.startDate);
+  const endDate = formatDateIsoOnly(campaignInput.endDate);
+  const { year, campaignLabel } = parseCampaignYearAndLabel(campaignInput.year, startDate, endDate);
+  const meta: ActiveCampaignMeta = {
+    id: 0,
+    year,
+    campaignLabel,
+    startDate,
+    endDate,
+    isActive: false,
+    notes: campaignInput.notes ?? null,
+  };
+  const nationalScope: ArchiveScopeInfo = {
+    isAdmin: true,
+    readOnly: false,
+    level: 'national',
+    region: null,
+    departement: null,
+    arrondissement: null,
+    commune: null,
+    label: 'National',
+  };
+  const snapshot = await computeLiveCampaignArchiveRecord(meta, nationalScope);
+  snapshot.isLiveCampaign = false;
+  snapshot.source = campaignInput.sourceOverride?.trim() || 'Clôture campagne SCODI';
+  await upsertArchiveRow(snapshot, 'merge', userId);
+  return snapshot;
 }
 
 async function listTerritorialChasseArchives(scope: ArchiveScopeInfo): Promise<ChasseArchiveRecord[]> {
@@ -1563,6 +2152,20 @@ export interface ShootingPlanRecord {
   source: string;
   notes: string | null;
   updatedAt?: string | null;
+  isLiveCampaign?: boolean;
+  canUnfreezeLive?: boolean;
+  campaignStartDate?: string | null;
+  campaignEndDate?: string | null;
+}
+
+export interface ActiveCampaignMeta {
+  id: number;
+  year: number;
+  campaignLabel: string;
+  startDate: string;
+  endDate: string;
+  isActive: boolean;
+  notes: string | null;
 }
 
 let shootingPlansTableReady = false;
@@ -1792,14 +2395,55 @@ router.get('/chasse/shooting-plans', isAuthenticated, async (req: Request, res: 
         ? db
             .execute(
               sql`
-              SELECT id, name, type, region, departement, arrondissement, commune
-              FROM zones
-              WHERE COALESCE(status, 'active') <> 'deleted'
-              ORDER BY CASE WHEN LOWER(type) = 'zic' THEN 0 ELSE 1 END, name ASC
+              SELECT
+                z.id,
+                z.name,
+                z.type,
+                COALESCE(NULLIF(TRIM(z.region), ''), r_geo.nom) AS region,
+                COALESCE(NULLIF(TRIM(z.departement), ''), d_geo.nom) AS departement,
+                z.arrondissement,
+                z.commune
+              FROM zones z
+              LEFT JOIN LATERAL (
+                SELECT r.nom
+                FROM regions r
+                WHERE z.geometry IS NOT NULL
+                  AND r.geom IS NOT NULL
+                  AND ST_Intersects(
+                    r.geom,
+                    ST_Transform(ST_PointOnSurface(ST_MakeValid(z.geometry)), ST_SRID(r.geom))
+                  )
+                LIMIT 1
+              ) r_geo ON (z.region IS NULL OR TRIM(z.region) = '')
+              LEFT JOIN LATERAL (
+                SELECT d.nom
+                FROM departements d
+                WHERE z.geometry IS NOT NULL
+                  AND d.geom IS NOT NULL
+                  AND ST_Intersects(
+                    d.geom,
+                    ST_Transform(ST_PointOnSurface(ST_MakeValid(z.geometry)), ST_SRID(d.geom))
+                  )
+                LIMIT 1
+              ) d_geo ON (z.departement IS NULL OR TRIM(z.departement) = '')
+              WHERE COALESCE(z.status, 'active') <> 'deleted'
+              ORDER BY CASE WHEN LOWER(z.type) = 'zic' THEN 0 ELSE 1 END, z.name ASC
             ` as any
             )
             .then(extractRows)
-            .catch(() => [])
+            .catch(() =>
+              db
+                .execute(
+                  sql`
+                  SELECT id, name, type, region, departement, arrondissement, commune
+                  FROM zones
+                  WHERE COALESCE(status, 'active') <> 'deleted'
+                  ORDER BY CASE WHEN LOWER(type) = 'zic' THEN 0 ELSE 1 END, name ASC
+                ` as any
+                )
+                .then(extractRows)
+                .catch(() => [])
+            )
         : Promise.resolve([]),
       scope.isAdmin
         ? db
@@ -1887,9 +2531,49 @@ router.post('/chasse/shooting-plans', isAuthenticated, isAdmin, async (req: Requ
       const zRows = extractRows(
         await db
           .execute(
-            sql`SELECT id, name, type, region, departement, arrondissement, commune FROM zones WHERE id = ${zoneId} LIMIT 1` as any
+            sql`
+            SELECT
+              z.id,
+              z.name,
+              z.type,
+              COALESCE(NULLIF(TRIM(z.region), ''), r_geo.nom) AS region,
+              COALESCE(NULLIF(TRIM(z.departement), ''), d_geo.nom) AS departement,
+              z.arrondissement,
+              z.commune
+            FROM zones z
+            LEFT JOIN LATERAL (
+              SELECT r.nom
+              FROM regions r
+              WHERE z.geometry IS NOT NULL
+                AND r.geom IS NOT NULL
+                AND ST_Intersects(
+                  r.geom,
+                  ST_Transform(ST_PointOnSurface(ST_MakeValid(z.geometry)), ST_SRID(r.geom))
+                )
+              LIMIT 1
+            ) r_geo ON (z.region IS NULL OR TRIM(z.region) = '')
+            LEFT JOIN LATERAL (
+              SELECT d.nom
+              FROM departements d
+              WHERE z.geometry IS NOT NULL
+                AND d.geom IS NOT NULL
+                AND ST_Intersects(
+                  d.geom,
+                  ST_Transform(ST_PointOnSurface(ST_MakeValid(z.geometry)), ST_SRID(d.geom))
+                )
+              LIMIT 1
+            ) d_geo ON (z.departement IS NULL OR TRIM(z.departement) = '')
+            WHERE z.id = ${zoneId}
+            LIMIT 1
+          ` as any
           )
-          .catch(() => [])
+          .catch(() =>
+            db
+              .execute(
+                sql`SELECT id, name, type, region, departement, arrondissement, commune FROM zones WHERE id = ${zoneId} LIMIT 1` as any
+              )
+              .catch(() => [])
+          )
       );
       if (zRows[0]) {
         zoneName = String(zRows[0].name || zoneName);
@@ -1988,20 +2672,140 @@ router.delete('/chasse/shooting-plans/:id', isAuthenticated, isAdmin, async (req
 router.get('/chasse/territorial', isAuthenticated, async (req: Request, res: Response) => {
   try {
     const scope = await resolveUserArchiveScope(req, true);
-    const rows = await listTerritorialChasseArchives(scope);
-    return res.json(buildArchivesApiPayload(rows, { ...scope, readOnly: true }));
+    const baseRows = await listTerritorialChasseArchives(scope);
+    const { rows, activeCampaign } = await mergeActiveCampaignIntoArchives(baseRows, { ...scope, readOnly: true });
+    return res.json(buildArchivesApiPayload(rows, { ...scope, readOnly: true }, activeCampaign));
   } catch (error) {
     console.error('Erreur GET /api/archives/chasse/territorial:', error);
     return res.status(500).json({ message: 'Erreur lors du chargement des archives territoriales' });
   }
 });
 
-// GET /api/archives/chasse - Lire toutes les archives historiques cynégétiques (Admin national, sinon circonscription stricte)
+const freezeLiveBodySchema = z.object({
+  reason: z.string().trim().max(500).optional(),
+  adminPassword: z.string().min(1, "Le code / mot de passe Administrateur est requis pour confirmer.").max(256),
+});
+
+const unfreezeLiveBodySchema = z.object({
+  adminPassword: z.string().min(1, "Le code / mot de passe Administrateur est requis pour confirmer.").max(256),
+});
+
+// POST /api/archives/chasse/freeze-live - Figer le bilan de la campagne active en archive permanente (Admin uniquement + code)
+router.post('/chasse/freeze-live', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
+  try {
+    const parsedBody = freezeLiveBodySchema.safeParse(req.body || {});
+    if (!parsedBody.success) {
+      return res.status(400).json({
+        message: parsedBody.error.issues[0]?.message || 'Données de confirmation invalides.',
+      });
+    }
+    const verified = await verifyRequestAdminPassword(req, parsedBody.data.adminPassword);
+    if (!verified) {
+      return res.status(403).json({ message: 'Code / mot de passe Administrateur incorrect.' });
+    }
+    const activeCampaign = await getActiveHuntingCampaignInfo();
+    if (!activeCampaign) {
+      return res.status(404).json({ message: 'Aucune campagne active en cours à archiver.' });
+    }
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const isEarlyFreeze = todayIso < activeCampaign.endDate;
+    const cleanReason = (parsedBody.data.reason || '').trim();
+    if (isEarlyFreeze && cleanReason.length < 3) {
+      return res.status(400).json({
+        message: `Un motif ou une observation est obligatoire pour figer la campagne avant sa date de fin prévue (${activeCampaign.endDate}).`,
+      });
+    }
+
+    const userId = (req as any)?.user?.id ?? null;
+    const finalNotes = cleanReason || activeCampaign.notes || null;
+    const snapshot = await freezeCampaignToArchive(
+      {
+        year: activeCampaign.campaignLabel,
+        startDate: activeCampaign.startDate,
+        endDate: activeCampaign.endDate,
+        notes: finalNotes,
+        sourceOverride: isEarlyFreeze ? 'Figeage anticipé (SCODI)' : 'Clôture campagne SCODI',
+      },
+      userId
+    );
+    return res.json({
+      success: true,
+      archived: snapshot,
+      earlyFreeze: isEarlyFreeze,
+      message: isEarlyFreeze
+        ? `Campagne ${snapshot.campaignLabel} figée par anticipation (motif enregistré).`
+        : `Campagne ${snapshot.campaignLabel} figée dans les archives historiques.`,
+    });
+  } catch (error) {
+    console.error('Erreur POST /api/archives/chasse/freeze-live:', error);
+    return res.status(500).json({ message: "Erreur lors de l'archivage de la campagne en cours" });
+  }
+});
+
+// POST /api/archives/chasse/unfreeze-live - Défiger une campagne active figée par erreur ou anticipativement (Admin uniquement + code)
+router.post('/chasse/unfreeze-live', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
+  try {
+    await ensureChasseArchivesTable();
+    const parsedBody = unfreezeLiveBodySchema.safeParse(req.body || {});
+    if (!parsedBody.success) {
+      return res.status(400).json({
+        message: parsedBody.error.issues[0]?.message || 'Le code / mot de passe Administrateur est requis.',
+      });
+    }
+    const verified = await verifyRequestAdminPassword(req, parsedBody.data.adminPassword);
+    if (!verified) {
+      return res.status(403).json({ message: 'Code / mot de passe Administrateur incorrect.' });
+    }
+    const activeCampaign = await getActiveHuntingCampaignInfo();
+    if (!activeCampaign) {
+      return res.status(404).json({ message: 'Aucune campagne active en cours à défiger.' });
+    }
+    const todayIso = new Date().toISOString().slice(0, 10);
+    if (todayIso > activeCampaign.endDate) {
+      return res.status(400).json({
+        message: `La date de fin de la campagne (${activeCampaign.endDate}) est dépassée. Prolongez la date de fin dans Paramètres -> Campagne pour reprendre le mode Live.`,
+      });
+    }
+    const existingRows = extractRows(
+      await db.execute(
+        sql`SELECT year, source FROM chasse_archives_historiques WHERE year = ${activeCampaign.year} LIMIT 1` as any
+      )
+    );
+    if (!existingRows[0]) {
+      return res.json({
+        success: true,
+        year: activeCampaign.year,
+        campaignLabel: activeCampaign.campaignLabel,
+        message: `La campagne ${activeCampaign.campaignLabel} est déjà en mode En cours (Live).`,
+      });
+    }
+    if (isDefccsProtectedSource(existingRows[0].source)) {
+      return res.status(403).json({
+        message: 'Une archive historique officielle DEFCCS ne peut pas être défigée en mode Live.',
+      });
+    }
+    await db.execute(
+      sql`DELETE FROM chasse_archives_historiques WHERE year = ${activeCampaign.year}` as any
+    );
+    return res.json({
+      success: true,
+      year: activeCampaign.year,
+      campaignLabel: activeCampaign.campaignLabel,
+      message: `Campagne ${activeCampaign.campaignLabel} défigée : le dossier reprend son alimentation en direct (Live).`,
+    });
+  } catch (error) {
+    console.error('Erreur POST /api/archives/chasse/unfreeze-live:', error);
+    return res.status(500).json({ message: 'Erreur lors du défigeage de la campagne' });
+  }
+});
+
+// GET /api/archives/chasse - Lire toutes les archives historiques cynégétiques + dossier live de la campagne active
 router.get('/chasse', isAuthenticated, async (req: Request, res: Response) => {
   try {
     const scope = await resolveUserArchiveScope(req, false);
-    const rows = scope.isAdmin ? await listChasseArchives() : await listTerritorialChasseArchives(scope);
-    return res.json(buildArchivesApiPayload(rows, scope));
+    const baseRows = scope.isAdmin ? await listChasseArchives() : await listTerritorialChasseArchives(scope);
+    const { rows, activeCampaign } = await mergeActiveCampaignIntoArchives(baseRows, scope);
+    return res.json(buildArchivesApiPayload(rows, scope, activeCampaign));
   } catch (error) {
     console.error('Erreur GET /api/archives/chasse:', error);
     return res.status(500).json({ message: 'Erreur lors du chargement des archives cynégétiques' });
@@ -2727,7 +3531,7 @@ router.delete('/chasse/:year/revenue-lines/:lineId', isAuthenticated, isAdmin, a
   }
 });
 
-// PUT /api/archives/chasse/:year - Créer ou mettre à jour une campagne archivée
+// PUT /api/archives/chasse/:year - Créer ou mettre à jour une campagne archivée (code Admin obligatoire en modification)
 router.put('/chasse/:year', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
   try {
     await ensureChasseArchivesTable();
@@ -2736,16 +3540,34 @@ router.put('/chasse/:year', isAuthenticated, isAdmin, async (req: Request, res: 
     if (!normalized) {
       return res.status(400).json({ message: 'Année invalide (attendue entre 1990 et 2100).' });
     }
+    // Vérifier si le dossier existe déjà : toute modification d'un dossier archivé existant exige le code Admin
+    const existingRes = extractRows(
+      await db.execute(
+        sql`SELECT year FROM chasse_archives_historiques WHERE year = ${yearParam} LIMIT 1` as any
+      )
+    );
+    if (existingRes.length > 0) {
+      const rawPwd = req.body?.adminPassword ?? req.headers['x-admin-password'];
+      if (!rawPwd || typeof rawPwd !== 'string' || !rawPwd.trim()) {
+        return res.status(400).json({
+          message: "Le code / mot de passe Administrateur est requis pour modifier un dossier archivé.",
+        });
+      }
+      const verified = await verifyRequestAdminPassword(req, rawPwd);
+      if (!verified) {
+        return res.status(403).json({ message: 'Code / mot de passe Administrateur incorrect.' });
+      }
+    }
     const userId = Number((req.user as any)?.id) || null;
     await upsertArchiveRow(normalized, 'replace', userId);
     return res.json({ success: true, row: normalized });
   } catch (error) {
     console.error('Erreur PUT /api/archives/chasse/:year:', error);
-    return res.status(500).json({ message: 'Erreur lors de l\'enregistrement de la campagne archivée' });
+    return res.status(500).json({ message: "Erreur lors de l'enregistrement de la campagne archivée" });
   }
 });
 
-// DELETE /api/archives/chasse/:year - Supprimer une campagne archivée
+// DELETE /api/archives/chasse/:year - Supprimer une campagne archivée (code Admin obligatoire)
 router.delete('/chasse/:year', isAuthenticated, isAdmin, async (req: Request, res: Response) => {
   try {
     await ensureChasseArchivesTable();
@@ -2753,11 +3575,21 @@ router.delete('/chasse/:year', isAuthenticated, isAdmin, async (req: Request, re
     if (!Number.isInteger(yearParam)) {
       return res.status(400).json({ message: 'Année invalide.' });
     }
+    const rawPwd = req.body?.adminPassword ?? req.headers['x-admin-password'];
+    if (!rawPwd || typeof rawPwd !== 'string' || !rawPwd.trim()) {
+      return res.status(400).json({
+        message: "Le code / mot de passe Administrateur est requis pour supprimer un dossier archivé.",
+      });
+    }
+    const verified = await verifyRequestAdminPassword(req, rawPwd);
+    if (!verified) {
+      return res.status(403).json({ message: 'Code / mot de passe Administrateur incorrect.' });
+    }
     await db.execute(sql`DELETE FROM chasse_archives_historiques WHERE year = ${yearParam}` as any);
     return res.json({ success: true, deletedYear: yearParam });
   } catch (error) {
     console.error('Erreur DELETE /api/archives/chasse/:year:', error);
-    return res.status(500).json({ message: 'Erreur lors de la suppression de l\'archive' });
+    return res.status(500).json({ message: "Erreur lors de la suppression de l'archive" });
   }
 });
 

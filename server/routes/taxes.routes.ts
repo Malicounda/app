@@ -33,6 +33,85 @@ async function generateUniqueTaxNumber() {
   throw new Error('Impossible de générer un numéro de taxe unique après 100 tentatives');
 }
 
+const normalizeSpeciesQuotaKey = (raw: unknown): string =>
+  String(raw || '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ');
+
+async function checkSpeciesTaxQuotaViolation(params: {
+  animalType: string;
+  requestedQuantity: number;
+  excludeTaxId?: number;
+}): Promise<{ message: string; quota: number; used: number; remaining: number } | null> {
+  const targetKey = normalizeSpeciesQuotaKey(params.animalType);
+  if (!targetKey) return null;
+  const reqQty = Math.max(1, Math.round(Number(params.requestedQuantity || 1)));
+
+  const speciesRes: any = await db.execute(sql`
+    SELECT id, nom, quota, taxable
+    FROM especes
+    WHERE quota IS NOT NULL AND quota > 0
+  ` as any);
+  const speciesRows: any[] = Array.isArray(speciesRes) ? speciesRes : (speciesRes?.rows || []);
+  const matched = speciesRows.find((sp) => normalizeSpeciesQuotaKey(sp.nom) === targetKey);
+  if (!matched) return null;
+
+  const quota = Math.round(Number(matched.quota || 0));
+  if (quota <= 0) return null;
+
+  const campRes: any = await db.execute(sql`
+    SELECT start_date, end_date
+    FROM hunting_campaigns
+    ORDER BY (CASE WHEN is_active THEN 0 ELSE 1 END), updated_at DESC NULLS LAST, id DESC
+    LIMIT 1
+  ` as any);
+  const campRows: any[] = Array.isArray(campRes) ? campRes : (campRes?.rows || []);
+  const camp = campRows[0];
+
+  let taxRowsRes: any;
+  if (camp?.start_date && camp?.end_date) {
+    const startIso =
+      camp.start_date instanceof Date ? camp.start_date.toISOString().slice(0, 10) : String(camp.start_date).slice(0, 10);
+    const endIso =
+      camp.end_date instanceof Date ? camp.end_date.toISOString().slice(0, 10) : String(camp.end_date).slice(0, 10);
+    taxRowsRes = await db.execute(sql`
+      SELECT id, animal_type, GREATEST(COALESCE(quantity, 1), 1)::int AS quantity
+      FROM taxes
+      WHERE COALESCE(issue_date::timestamp, created_at) >= ${startIso}::date
+        AND COALESCE(issue_date::timestamp, created_at) < (${endIso}::date + INTERVAL '1 day')
+    ` as any);
+  } else {
+    taxRowsRes = await db.execute(sql`
+      SELECT id, animal_type, GREATEST(COALESCE(quantity, 1), 1)::int AS quantity
+      FROM taxes
+      WHERE EXTRACT(YEAR FROM COALESCE(issue_date::timestamp, created_at)) = EXTRACT(YEAR FROM CURRENT_DATE)
+    ` as any);
+  }
+
+  const taxRows: any[] = Array.isArray(taxRowsRes) ? taxRowsRes : (taxRowsRes?.rows || []);
+  let used = 0;
+  for (const t of taxRows) {
+    if (params.excludeTaxId && Number(t.id) === Number(params.excludeTaxId)) continue;
+    if (normalizeSpeciesQuotaKey(t.animal_type) === targetKey) {
+      used += Math.max(1, Number(t.quantity || 1));
+    }
+  }
+
+  const remaining = Math.max(0, quota - used);
+  if (used + reqQty > quota) {
+    const speciesLabel = String(matched.nom || params.animalType);
+    const message =
+      remaining <= 0
+        ? `Quota épuisé pour l'espèce « ${speciesLabel} » (${used}/${quota}). Aucune nouvelle taxe d'abattage ne peut être délivrée pour cette campagne.`
+        : `Quota insuffisant pour l'espèce « ${speciesLabel} » : il reste ${remaining} unité(s) sur ${quota} pour cette campagne (quantité demandée : ${reqQty}).`;
+    return { message, quota, used, remaining };
+  }
+  return null;
+}
+
 // GET /api/taxes -> liste des taxes
 router.get('/', isAuthenticated, async (req, res) => {
   try {
@@ -641,6 +720,25 @@ router.post('/', isAuthenticated, async (req, res) => {
       // si la table n'existe pas encore ou autre erreur, ne pas bloquer
     }
 
+    // Vérification stricte du quota espèce sur la campagne active (bloque tout dépassement)
+    try {
+      const parsedQty = typeof quantity === 'string' ? parseInt(quantity, 10) : Number(quantity || 1);
+      const quotaViolation = await checkSpeciesTaxQuotaViolation({
+        animalType: String(animalType),
+        requestedQuantity: Number.isFinite(parsedQty) && parsedQty > 0 ? parsedQty : 1,
+      });
+      if (quotaViolation) {
+        return res.status(409).json({
+          message: quotaViolation.message,
+          quota: quotaViolation.quota,
+          quotaUsed: quotaViolation.used,
+          quotaRemaining: quotaViolation.remaining,
+        });
+      }
+    } catch (quotaErr) {
+      console.warn('[POST /api/taxes] quota check warning:', quotaErr);
+    }
+
     // Préparer les données pour l'insertion
     // Construire les snapshots immuables si un permitId est associé
     let permitNumberSnapshot: string | null = null;
@@ -764,9 +862,9 @@ router.put('/:id', isAuthenticated, async (req, res) => {
     const region = String(currentUser?.region || '');
     const userId = Number(currentUser?.id);
 
-    // Vérifier que la taxe existe et récupérer son émetteur
+    // Vérifier que la taxe existe et récupérer son émetteur + espèce/quantité actuelles
     const existingRow: any[] = await db.execute(sql`
-      SELECT id, created_by AS "createdBy" FROM taxes WHERE id = ${idNum}
+      SELECT id, created_by AS "createdBy", animal_type AS "animalType", quantity FROM taxes WHERE id = ${idNum}
     ` as any);
     if (existingRow.length === 0) {
       return res.status(404).json({ message: "Taxe introuvable" });
@@ -857,6 +955,29 @@ router.put('/:id', isAuthenticated, async (req, res) => {
 
     if (Object.keys(updateValues).length === 0) {
       return res.status(400).json({ message: "Aucune donnée à mettre à jour" });
+    }
+
+    // Vérification stricte du quota espèce sur la campagne active lors d'une modification d'espèce ou de quantité
+    if (updateValues.animalType !== undefined || updateValues.quantity !== undefined) {
+      try {
+        const effectiveAnimal = String(updateValues.animalType ?? existingRow[0]?.animalType ?? '');
+        const effectiveQty = Number(updateValues.quantity ?? existingRow[0]?.quantity ?? 1);
+        const quotaViolation = await checkSpeciesTaxQuotaViolation({
+          animalType: effectiveAnimal,
+          requestedQuantity: Number.isFinite(effectiveQty) && effectiveQty > 0 ? effectiveQty : 1,
+          excludeTaxId: idNum,
+        });
+        if (quotaViolation) {
+          return res.status(409).json({
+            message: quotaViolation.message,
+            quota: quotaViolation.quota,
+            quotaUsed: quotaViolation.used,
+            quotaRemaining: quotaViolation.remaining,
+          });
+        }
+      } catch (quotaErr) {
+        console.warn('[PUT /api/taxes/:id] quota check warning:', quotaErr);
+      }
     }
 
     // Construire la requête UPDATE dynamiquement (paramétrée)

@@ -40,6 +40,10 @@ interface AnimalType {
   price: number;
   code?: string;
   speciesId?: number;
+  quota: number | null;
+  quotaUsed: number;
+  quotaRemaining: number | null;
+  quotaExhausted: boolean;
 }
 
 const taxFormSchema = z.object({
@@ -112,6 +116,7 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [hunterSearch, setHunterSearch] = useState("");
   const [loadedTaxAnimalName, setLoadedTaxAnimalName] = useState<string | null>(null);
+  const [loadedTaxQuantity, setLoadedTaxQuantity] = useState<number>(0);
   const isEditing = !!taxId;
 
   const form = useForm<TaxFormData>({
@@ -175,12 +180,12 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
     placeholderData: keepPreviousData,
   });
 
-  // 4. Tarifs des taxes d'abattage (1 seule requête mise en cache)
+  // 4. Tarifs des taxes d'abattage + suivi des quotas en temps réel
   const { data: rawHuntingTaxes } = useQuery<any>({
     queryKey: ["/api/settings/hunting-taxes"],
     queryFn: () => apiRequest<any>({ url: "/api/settings/hunting-taxes", method: "GET" }),
     enabled: open,
-    staleTime: 5 * 60_000,
+    staleTime: 30_000,
     refetchOnWindowFocus: false,
   });
 
@@ -208,12 +213,24 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
         ? (rawHuntingTaxes as any).data
         : rawHuntingTaxes;
     if (!Array.isArray(rows)) return [];
-    return rows.map((row: any) => ({
-      id: String(row.espece_id),
-      name: String(row.espece_nom || ""),
-      price: Number(row.prix_xof || 0),
-      speciesId: Number(row.espece_id),
-    }));
+    return rows.map((row: any) => {
+      const quota = row.quota != null && Number.isFinite(Number(row.quota)) && Number(row.quota) > 0
+        ? Math.round(Number(row.quota))
+        : null;
+      const quotaUsed = Math.max(0, Math.round(Number(row.quota_used || 0)));
+      const quotaRemaining = quota !== null ? Math.max(0, quota - quotaUsed) : null;
+      const quotaExhausted = Boolean(row.quota_exhausted ?? (quota !== null && quotaUsed >= quota));
+      return {
+        id: String(row.espece_id),
+        name: String(row.espece_nom || ""),
+        price: Number(row.prix_xof || 0),
+        speciesId: Number(row.espece_id),
+        quota,
+        quotaUsed,
+        quotaRemaining,
+        quotaExhausted,
+      };
+    });
   }, [rawHuntingTaxes]);
 
   // Indexation instantanée des permis par hunterId en mémoire (< 1 ms)
@@ -306,6 +323,30 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
     return animalTypes;
   }, [animalTypes, selectedPermit]);
 
+  const selectedAnimalType = useMemo(
+    () => animalTypes.find((a) => a.id === animalTypeId) || null,
+    [animalTypes, animalTypeId]
+  );
+
+  // Solde disponible effectif pour l'espèce sélectionnée (en édition, on réintègre la quantité initiale de cette taxe)
+  const effectiveQuotaRemaining = useMemo(() => {
+    if (!selectedAnimalType || selectedAnimalType.quota === null) return null;
+    const isSameEditingSpecies =
+      isEditing &&
+      Boolean(loadedTaxAnimalName) &&
+      normalizeText(selectedAnimalType.name) === normalizeText(loadedTaxAnimalName || "");
+    const baseRemaining = selectedAnimalType.quotaRemaining ?? 0;
+    return isSameEditingSpecies
+      ? Math.min(selectedAnimalType.quota, baseRemaining + Math.max(0, loadedTaxQuantity))
+      : baseRemaining;
+  }, [selectedAnimalType, isEditing, loadedTaxAnimalName, loadedTaxQuantity]);
+
+  const isSelectedQuotaExceeded = useMemo(() => {
+    if (effectiveQuotaRemaining === null) return false;
+    const qtyNum = Math.max(1, Number(quantity) || 1);
+    return effectiveQuotaRemaining <= 0 || qtyNum > effectiveQuotaRemaining;
+  }, [effectiveQuotaRemaining, quantity]);
+
   // Réinitialiser le permis si le chasseur change et que le permis n'appartient pas au nouveau chasseur
   useEffect(() => {
     if (hunterId <= 0) {
@@ -354,6 +395,7 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
     }
     form.setValue("amount", Number(t.amount || 0));
     if (t.animalType) setLoadedTaxAnimalName(String(t.animalType));
+    setLoadedTaxQuantity(Number(t.quantity || 1));
   }, [isEditing, editTaxData, form]);
 
   // Mapper le nom de l'animal chargé vers son ID en mode édition
@@ -424,6 +466,26 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
       }
 
       const selectedAnimal = animalTypes.find((a) => a.id === data.animalTypeId);
+      if (selectedAnimal && effectiveQuotaRemaining !== null) {
+        if (effectiveQuotaRemaining <= 0) {
+          toast({
+            title: "Quota épuisé",
+            description: `Le quota de l'espèce « ${selectedAnimal.name} » est épuisé pour cette campagne.`,
+            variant: "destructive",
+          });
+          setIsSubmitting(false);
+          return;
+        }
+        if (Number(data.quantity) > effectiveQuotaRemaining) {
+          toast({
+            title: "Quota insuffisant",
+            description: `Il ne reste que ${effectiveQuotaRemaining} unité(s) disponible(s) pour « ${selectedAnimal.name} » sur cette campagne.`,
+            variant: "destructive",
+          });
+          setIsSubmitting(false);
+          return;
+        }
+      }
       const basePayload = {
         amount: data.amount,
         issueDate: new Date(data.issueDate).toISOString().split("T")[0],
@@ -447,6 +509,7 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
       });
 
       queryClient.invalidateQueries({ queryKey: ["/api/taxes"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/settings/hunting-taxes"] });
       queryClient.invalidateQueries({ queryKey: ["/api/stats"] });
 
       toast({
@@ -680,14 +743,54 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
                             Aucun type disponible
                           </SelectItem>
                         ) : (
-                          filteredAnimalTypes.map((animal) => (
-                            <SelectItem key={animal.id} value={animal.id}>
-                              {animal.name} - {animal.price.toLocaleString("fr-FR")} FCFA
-                            </SelectItem>
-                          ))
+                          filteredAnimalTypes.map((animal) => {
+                            const isSameEditingSpecies =
+                              isEditing &&
+                              Boolean(loadedTaxAnimalName) &&
+                              normalizeText(animal.name) === normalizeText(loadedTaxAnimalName || "");
+                            const isExhausted = animal.quotaExhausted && !isSameEditingSpecies;
+                            return (
+                              <SelectItem
+                                key={animal.id}
+                                value={animal.id}
+                                disabled={isExhausted}
+                                className={isExhausted ? "text-slate-400 line-through opacity-70" : ""}
+                              >
+                                <span className={isExhausted ? "line-through text-slate-400" : ""}>
+                                  {animal.name} - {animal.price.toLocaleString("fr-FR")} FCFA
+                                </span>
+                                {animal.quota !== null && (
+                                  <span
+                                    className={`ml-1.5 text-[11px] font-semibold ${
+                                      isExhausted ? "text-rose-500 no-underline inline-block" : "text-emerald-700"
+                                    }`}
+                                  >
+                                    {isExhausted
+                                      ? `(Quota épuisé ${animal.quotaUsed}/${animal.quota})`
+                                      : `(Reste ${animal.quotaRemaining}/${animal.quota})`}
+                                  </span>
+                                )}
+                              </SelectItem>
+                            );
+                          })
                         )}
                       </SelectContent>
                     </Select>
+                    {selectedAnimalType && selectedAnimalType.quota !== null && (
+                      <div
+                        className={`mt-1.5 text-xs rounded-lg px-2.5 py-1.5 border ${
+                          isSelectedQuotaExceeded
+                            ? "text-rose-800 bg-rose-50 border-rose-200 font-medium"
+                            : "text-emerald-900 bg-emerald-50 border-emerald-200"
+                        }`}
+                      >
+                        {effectiveQuotaRemaining !== null && effectiveQuotaRemaining <= 0
+                          ? `Quota épuisé pour « ${selectedAnimalType.name} » (${selectedAnimalType.quotaUsed}/${selectedAnimalType.quota}). Aucune nouvelle taxe ne peut être délivrée.`
+                          : isSelectedQuotaExceeded
+                            ? `Quantité supérieure au quota restant : ${effectiveQuotaRemaining} unité(s) disponible(s) sur ${selectedAnimalType.quota} pour « ${selectedAnimalType.name} ».`
+                            : `Quota campagne pour « ${selectedAnimalType.name} » : ${effectiveQuotaRemaining} restante(s) sur ${selectedAnimalType.quota} (${selectedAnimalType.quotaUsed} déjà délivrée(s)).`}
+                      </div>
+                    )}
                     {isWaterfowlPermit(selectedPermit) && (
                       <div className="mt-1.5 text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
                         Les permis de Gibier d&apos;Eau ne sont pas éligibles aux taxes d&apos;abattage.
@@ -714,6 +817,8 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
                         <Input
                           type="number"
                           min="1"
+                          max={effectiveQuotaRemaining !== null && effectiveQuotaRemaining > 0 ? effectiveQuotaRemaining : undefined}
+                          onWheel={(e) => e.currentTarget.blur()}
                           {...field}
                           className="text-center font-bold text-base sm:text-lg"
                         />
@@ -800,6 +905,7 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
                     isSubmitting ||
                     isPermitBlocked ||
                     isWaterfowlPermit(selectedPermit) ||
+                    isSelectedQuotaExceeded ||
                     !form.formState.isValid
                   }
                 >

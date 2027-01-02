@@ -15,6 +15,7 @@ import {
 import { resolveStoredBinary } from '../lib/objectStorage.js';
 import { resolveSpeciesPhotoBinary } from '../lib/speciesPhotoFallback.js';
 import { invalidateProtectedZonesCache } from '../controllers/protectedZones.controller.js';
+import { freezeCampaignToArchive } from './archives.routes.js';
 import { storage } from '../storage.js';
 import { isAdmin, isAuthenticated } from './middlewares/auth.middleware.js';
 import {
@@ -477,7 +478,7 @@ router.delete('/species/:id', isAuthenticated, async (req, res) => {
   }
 });
 
-// Route pour récupérer les taxes d'abattage
+// Route pour récupérer les taxes d'abattage (avec suivi dynamique du quota consommé sur la campagne active)
 router.get('/hunting-taxes', isAuthenticated, async (req, res) => {
   try {
     // Lister toutes les espèces marquées taxable = true, même sans ligne dans taxe_especes.
@@ -488,6 +489,7 @@ router.get('/hunting-taxes', isAuthenticated, async (req, res) => {
         e.id                                AS espece_id,
         e.nom                               AS espece_nom,
         e.groupe                            AS groupe,
+        e.quota                             AS quota,
         COALESCE(te.prix_xof, 0)            AS prix_xof,
         COALESCE(te.taxable, true)          AS taxable
       FROM especes e
@@ -497,7 +499,78 @@ router.get('/hunting-taxes', isAuthenticated, async (req, res) => {
       WHERE e.taxable = true
       ORDER BY e.nom ASC
     `);
-    const data = extractRows(rows);
+    const baseData = extractRows(rows);
+
+    // Calculer les quantités déjà délivrées en taxes d'abattage sur la période de la campagne active
+    const usedBySpeciesKey = new Map<string, number>();
+    const normalizeKey = (raw: unknown) =>
+      String(raw || '')
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\s+/g, ' ');
+
+    try {
+      const campRows = extractRows(
+        await db.execute(sql`
+          SELECT start_date, end_date
+          FROM hunting_campaigns
+          ORDER BY (CASE WHEN is_active THEN 0 ELSE 1 END), updated_at DESC NULLS LAST, id DESC
+          LIMIT 1
+        `)
+      );
+      const c = campRows[0];
+      let taxUsageRows: any[] = [];
+      if (c?.start_date && c?.end_date) {
+        const startIso =
+          c.start_date instanceof Date ? c.start_date.toISOString().slice(0, 10) : String(c.start_date).slice(0, 10);
+        const endIso =
+          c.end_date instanceof Date ? c.end_date.toISOString().slice(0, 10) : String(c.end_date).slice(0, 10);
+        taxUsageRows = extractRows(
+          await db.execute(sql`
+            SELECT t.animal_type, SUM(GREATEST(COALESCE(t.quantity, 1), 1))::int AS total_qty
+            FROM taxes t
+            WHERE COALESCE(t.issue_date::timestamp, t.created_at) >= ${startIso}::date
+              AND COALESCE(t.issue_date::timestamp, t.created_at) < (${endIso}::date + INTERVAL '1 day')
+            GROUP BY t.animal_type
+          `)
+        );
+      } else {
+        taxUsageRows = extractRows(
+          await db.execute(sql`
+            SELECT t.animal_type, SUM(GREATEST(COALESCE(t.quantity, 1), 1))::int AS total_qty
+            FROM taxes t
+            WHERE EXTRACT(YEAR FROM COALESCE(t.issue_date::timestamp, t.created_at)) = EXTRACT(YEAR FROM CURRENT_DATE)
+            GROUP BY t.animal_type
+          `)
+        );
+      }
+      for (const tr of taxUsageRows) {
+        const key = normalizeKey(tr.animal_type);
+        if (!key) continue;
+        usedBySpeciesKey.set(key, (usedBySpeciesKey.get(key) || 0) + Math.max(0, Number(tr.total_qty || 0)));
+      }
+    } catch (quotaErr) {
+      console.warn('[GET /api/settings/hunting-taxes] quota usage lookup warning:', quotaErr);
+    }
+
+    const data = baseData.map((row: any) => {
+      const rawQuota = row.quota != null && Number.isFinite(Number(row.quota)) && Number(row.quota) > 0
+        ? Math.round(Number(row.quota))
+        : null;
+      const quotaUsed = usedBySpeciesKey.get(normalizeKey(row.espece_nom)) || 0;
+      const quotaRemaining = rawQuota !== null ? Math.max(0, rawQuota - quotaUsed) : null;
+      const quotaExhausted = rawQuota !== null && quotaUsed >= rawQuota;
+      return {
+        ...row,
+        quota: rawQuota,
+        quota_used: quotaUsed,
+        quota_remaining: quotaRemaining,
+        quota_exhausted: quotaExhausted,
+      };
+    });
+
     res.json({ ok: true, data });
   } catch (error) {
     console.error('Error fetching hunting taxes:', error);
@@ -808,6 +881,18 @@ router.post('/campaign', isAuthenticated, async (req, res) => {
       return res.status(400).json({ message: "La date de fermeture de la Campagne Cynégétique de Chasse ne peut pas être antérieure à la date d'ouverture." });
     }
 
+    // Vérifier l'état actif précédent de cette campagne afin d'archiver automatiquement lors d'une clôture (true -> false)
+    let wasPreviouslyActive = false;
+    try {
+      const prevRes: any = await db.execute(sql`
+        SELECT is_active FROM hunting_campaigns WHERE year = ${year} LIMIT 1
+      `);
+      const prevRows = Array.isArray(prevRes) ? prevRes : (prevRes && Array.isArray(prevRes.rows) ? prevRes.rows : []);
+      wasPreviouslyActive = Boolean(prevRows?.[0]?.is_active);
+    } catch {
+      wasPreviouslyActive = false;
+    }
+
     // Upsert campagne dans hunting_campaigns (conflit sur year)
     const upsertCampaignResult: any = await db.execute(sql`
       INSERT INTO hunting_campaigns (start_date, end_date, year, is_active, notes, inactive_notes)
@@ -826,6 +911,24 @@ router.post('/campaign', isAuthenticated, async (req, res) => {
 
     if (!campaign) {
       return res.status(500).json({ message: "Erreur lors de l'enregistrement de la campagne." });
+    }
+
+    // Clôture automatique : si la campagne vient d'être désactivée (true -> false), figer son bilan live dans les archives
+    if (wasPreviouslyActive && !isActive) {
+      try {
+        const userId = (req as any)?.user?.id ?? null;
+        await freezeCampaignToArchive(
+          {
+            year: String(campaign.year),
+            startDate: campaign.start_date instanceof Date ? campaign.start_date.toISOString().split('T')[0] : String(campaign.start_date),
+            endDate: campaign.end_date instanceof Date ? campaign.end_date.toISOString().split('T')[0] : String(campaign.end_date),
+            notes: campaign.notes ? String(campaign.notes) : null,
+          },
+          userId
+        );
+      } catch (archiveErr) {
+        console.warn('[POST /api/settings/campaign] auto-freeze archive warning:', archiveErr);
+      }
     }
 
     // Reconduire automatiquement les derniers tarifs positifs connus vers la saison enregistrée

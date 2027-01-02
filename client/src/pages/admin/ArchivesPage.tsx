@@ -21,11 +21,14 @@ import {
   Archive,
   ArrowLeft,
   BarChart3,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Database,
   Download,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   Folder,
   FolderKanban,
@@ -34,6 +37,7 @@ import {
   Lock,
   Pencil,
   Plus,
+  RotateCcw,
   Search,
   Sparkles,
   Trash2,
@@ -88,6 +92,10 @@ interface ChasseArchiveRecord {
   recettesFcfa: number | null;
   source?: string | null;
   notes?: string | null;
+  isLiveCampaign?: boolean;
+  canUnfreezeLive?: boolean;
+  campaignStartDate?: string | null;
+  campaignEndDate?: string | null;
 }
 
 interface ShootingPlanSpeciesItem {
@@ -146,6 +154,17 @@ interface ArchivesApiResponse {
   count: number;
   yearRange: { min: number; max: number } | null;
   rows: ChasseArchiveRecord[];
+  activeCampaign?: {
+    id: number;
+    year: number;
+    campaignLabel: string;
+    startDate: string;
+    endDate: string;
+    isActive: boolean;
+    isEndedByDate?: boolean;
+    isLiveInArchives: boolean;
+    canUnfreeze?: boolean;
+  } | null;
   scope?: {
     level: string;
     label: string;
@@ -365,6 +384,7 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
   const [activeTab, setActiveTab] = useState("hunters-permits");
   const [editOpen, setEditOpen] = useState(false);
   const [editingYear, setEditingYear] = useState<number | null>(null);
+  const [unlockedFormFields, setUnlockedFormFields] = useState<Record<string, boolean>>({});
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
 
   const [previewOpen, setPreviewOpen] = useState(false);
@@ -374,6 +394,17 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
   const [isParsingFile, setIsParsingFile] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<ChasseArchiveRecord | null>(null);
+  const [freezeConfirmOpen, setFreezeConfirmOpen] = useState(false);
+  const [freezeReason, setFreezeReason] = useState("");
+  const [unfreezeConfirmOpen, setUnfreezeConfirmOpen] = useState(false);
+  const [editAdminPassword, setEditAdminPassword] = useState("");
+  const [showEditAdminPassword, setShowEditAdminPassword] = useState(false);
+  const [deleteAdminPassword, setDeleteAdminPassword] = useState("");
+  const [showDeleteAdminPassword, setShowDeleteAdminPassword] = useState(false);
+  const [freezeAdminPassword, setFreezeAdminPassword] = useState("");
+  const [showFreezeAdminPassword, setShowFreezeAdminPassword] = useState(false);
+  const [unfreezeAdminPassword, setUnfreezeAdminPassword] = useState("");
+  const [showUnfreezeAdminPassword, setShowUnfreezeAdminPassword] = useState(false);
   const [seedConfirmOpen, setSeedConfirmOpen] = useState(false);
   const [statsModalOpen, setStatsModalOpen] = useState(false);
 
@@ -406,7 +437,7 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
   const [spRegion, setSpRegion] = useState<string>("");
   const [spDepartement, setSpDepartement] = useState<string>("");
   const [spQuota, setSpQuota] = useState<string>("");
-  const [spExecuted, setSpExecuted] = useState<string>("0");
+  const [spExecuted, setSpExecuted] = useState<string>("");
   const [spNotes, setSpNotes] = useState<string>("");
   const [spBreakdown, setSpBreakdown] = useState<ShootingPlanSpeciesItem[]>([]);
 
@@ -552,7 +583,7 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
       setSpRegion(firstZone?.region || "");
       setSpDepartement(firstZone?.departement || "");
       setSpQuota("");
-      setSpExecuted("0");
+      setSpExecuted("");
       setSpNotes("");
       setSpBreakdown([]);
     }
@@ -769,13 +800,15 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
     mutationFn: async (payload: { year: number; body: Record<string, any> }) => {
       const resp = await apiRequest("PUT", `/api/archives/chasse/${payload.year}`, payload.body);
       if (!(resp as any)?.ok) {
-        throw new Error((resp as any)?.message || "Erreur lors de l'enregistrement");
+        throw new Error((resp as any)?.error || (resp as any)?.message || "Erreur lors de l'enregistrement");
       }
       return resp;
     },
     onSuccess: () => {
       toast.success("Campagne archivée enregistrée");
       setEditOpen(false);
+      setEditAdminPassword("");
+      setShowEditAdminPassword(false);
       invalidateArchives();
     },
     onError: (err: any) => {
@@ -784,17 +817,21 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
   });
 
   const deleteRowMutation = useMutation({
-    mutationFn: async (year: number) => {
-      const resp = await apiRequest("DELETE", `/api/archives/chasse/${year}`);
+    mutationFn: async (payload: { year: number; adminPassword: string }) => {
+      const resp = await apiRequest("DELETE", `/api/archives/chasse/${payload.year}`, {
+        adminPassword: payload.adminPassword,
+      });
       if (!(resp as any)?.ok) {
-        throw new Error((resp as any)?.message || "Erreur lors de la suppression");
+        throw new Error((resp as any)?.error || (resp as any)?.message || "Erreur lors de la suppression");
       }
       return resp;
     },
-    onSuccess: (_data, deletedYear) => {
+    onSuccess: (_data, payload) => {
       toast.success("Archive supprimée");
       setDeleteTarget(null);
-      if (selectedFolderYear === deletedYear) {
+      setDeleteAdminPassword("");
+      setShowDeleteAdminPassword(false);
+      if (selectedFolderYear === payload.year) {
         setSelectedFolderYear(null);
         setViewMode("explorer");
       }
@@ -802,6 +839,52 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
     },
     onError: (err: any) => {
       toast.error(err?.message || "Impossible de supprimer cette archive");
+    },
+  });
+
+  const freezeLiveMutation = useMutation({
+    mutationFn: async (payload: { reason: string; adminPassword: string }) => {
+      const resp = await apiRequest("POST", "/api/archives/chasse/freeze-live", {
+        reason: payload.reason.trim() || undefined,
+        adminPassword: payload.adminPassword,
+      });
+      if (!(resp as any)?.ok) {
+        throw new Error((resp as any)?.error || (resp as any)?.message || "Erreur lors de l'archivage de la campagne");
+      }
+      return (resp as any).data;
+    },
+    onSuccess: (res: any) => {
+      toast.success(res?.message || "Campagne figée dans les archives historiques.");
+      setFreezeConfirmOpen(false);
+      setFreezeReason("");
+      setFreezeAdminPassword("");
+      setShowFreezeAdminPassword(false);
+      invalidateArchives();
+    },
+    onError: (err: any) => {
+      toast.error(err?.message || "Impossible de figer cette campagne");
+    },
+  });
+
+  const unfreezeLiveMutation = useMutation({
+    mutationFn: async (adminPassword: string) => {
+      const resp = await apiRequest("POST", "/api/archives/chasse/unfreeze-live", {
+        adminPassword,
+      });
+      if (!(resp as any)?.ok) {
+        throw new Error((resp as any)?.error || (resp as any)?.message || "Erreur lors du défigeage de la campagne");
+      }
+      return (resp as any).data;
+    },
+    onSuccess: (res: any) => {
+      toast.success(res?.message || "Campagne défigée : alimentation Live reprise.");
+      setUnfreezeConfirmOpen(false);
+      setUnfreezeAdminPassword("");
+      setShowUnfreezeAdminPassword(false);
+      invalidateArchives();
+    },
+    onError: (err: any) => {
+      toast.error(err?.message || "Impossible de défiger cette campagne");
     },
   });
 
@@ -1033,6 +1116,7 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
 
   const openAddModal = () => {
     setEditingYear(null);
+    setUnlockedFormFields({});
     const nextYear = rows.length > 0 ? rows[rows.length - 1].year + 1 : new Date().getFullYear();
     setForm({
       ...EMPTY_FORM,
@@ -1044,8 +1128,117 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
 
   const openEditModal = (record: ChasseArchiveRecord) => {
     setEditingYear(record.year);
+    setUnlockedFormFields({});
+    setEditAdminPassword("");
+    setShowEditAdminPassword(false);
     setForm(recordToForm(record));
     setEditOpen(true);
+  };
+
+  const renderAdminCodeField = (opts: {
+    id: string;
+    label: string;
+    value: string;
+    onChange: (v: string) => void;
+    show: boolean;
+    onToggleShow: () => void;
+    hint?: string;
+  }) => (
+    <div className="rounded-lg border border-slate-200 bg-slate-50/90 p-3 space-y-1.5">
+      <Label htmlFor={opts.id} className="text-xs font-semibold text-slate-900 flex items-center gap-1.5">
+        <Lock className="h-3.5 w-3.5 text-emerald-800 shrink-0" />
+        {opts.label}
+      </Label>
+      <div className="relative flex items-center">
+        <Input
+          id={opts.id}
+          type={opts.show ? "text" : "password"}
+          autoComplete="new-password"
+          value={opts.value}
+          onChange={(e) => opts.onChange(e.target.value)}
+          placeholder="Saisissez votre mot de passe Administrateur"
+          className="h-9 pr-9 text-xs bg-white"
+        />
+        <button
+          type="button"
+          onClick={opts.onToggleShow}
+          aria-label={opts.show ? "Masquer le mot de passe" : "Afficher le mot de passe"}
+          className="absolute right-2 inline-flex h-6 w-6 items-center justify-center rounded text-slate-500 hover:text-slate-800"
+        >
+          {opts.show ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+        </button>
+      </div>
+      {opts.hint && <p className="text-[11px] text-slate-600">{opts.hint}</p>}
+    </div>
+  );
+
+  const toggleFormFieldLock = (fieldKey: string) => {
+    setUnlockedFormFields((prev) => ({ ...prev, [fieldKey]: !prev[fieldKey] }));
+  };
+
+  const isArchiveFieldLocked = (fieldKey: string) =>
+    editingYear !== null && !unlockedFormFields[fieldKey];
+
+  const renderEditableInput = (
+    fieldKey: keyof FormState,
+    opts?: { type?: string; placeholder?: string; autoLocked?: boolean; autoValue?: string }
+  ) => {
+    if (opts?.autoLocked) {
+      return (
+        <Input
+          type={opts.type || "number"}
+          readOnly
+          disabled
+          value={opts.autoValue ?? ""}
+          placeholder={opts.placeholder}
+          className="bg-slate-100 text-slate-700 border-slate-300 font-semibold tabular-nums cursor-not-allowed"
+        />
+      );
+    }
+    const locked = isArchiveFieldLocked(String(fieldKey));
+    const isEditMode = editingYear !== null;
+    const val = String(form[fieldKey] ?? "");
+    const inputType = opts?.type || "number";
+    const resolvedPlaceholder = opts?.placeholder ?? (inputType === "number" ? "___" : "");
+    return (
+      <div className="relative flex items-center">
+        <Input
+          type={inputType}
+          readOnly={locked}
+          tabIndex={locked ? -1 : undefined}
+          onWheel={(e) => {
+            if (inputType === "number") {
+              e.currentTarget.blur();
+            }
+          }}
+          value={val}
+          onChange={(e) => setForm((f) => ({ ...f, [fieldKey]: e.target.value }))}
+          placeholder={resolvedPlaceholder}
+          className={`${isEditMode ? "pr-8" : ""} ${
+            locked
+              ? "bg-slate-50 text-slate-700 border-slate-200 cursor-default"
+              : isEditMode
+                ? "bg-white border-emerald-500 ring-1 ring-emerald-500/20"
+                : ""
+          }`}
+        />
+        {isEditMode && (
+          <button
+            type="button"
+            onClick={() => toggleFormFieldLock(String(fieldKey))}
+            title={locked ? "Déverrouiller ce champ pour modification" : "Verrouiller ce champ"}
+            aria-label={locked ? "Modifier ce champ" : "Verrouiller ce champ"}
+            className={`absolute right-1.5 inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
+              locked
+                ? "text-slate-400 hover:bg-slate-200/70 hover:text-slate-800"
+                : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+            }`}
+          >
+            {locked ? <Pencil className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
+          </button>
+        )}
+      </div>
+    );
   };
 
   const computedFormTotals = useMemo(() => {
@@ -1132,6 +1325,11 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
       toast.error("Veuillez saisir une année valide (ex: 2025).");
       return;
     }
+    const isModifyingExisting = editingYear !== null || rows.some((r) => r.year === yearNum && !r.isLiveCampaign);
+    if (isModifyingExisting && !editAdminPassword.trim()) {
+      toast.error("Veuillez saisir votre code / mot de passe Administrateur pour confirmer la modification.");
+      return;
+    }
     saveRowMutation.mutate({
       year: yearNum,
       body: {
@@ -1167,6 +1365,7 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
         recettesFcfa: computedFormTotals.recettesAutoTotal,
         source: form.source.trim() || "DEFCCS",
         notes: form.notes.trim() || null,
+        ...(isModifyingExisting ? { adminPassword: editAdminPassword } : {}),
       },
     });
   };
@@ -1385,6 +1584,19 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
         )}
 
         <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          {data?.activeCampaign?.isActive && viewMode === "explorer" && (
+            <button
+              type="button"
+              onClick={() => openCampaignFolder(data.activeCampaign!.year)}
+              title="Ouvrir le dossier de la campagne active en cours"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 px-2.5 h-8 text-xs font-semibold text-emerald-950 whitespace-nowrap shrink-0 transition-colors"
+            >
+              <span className="inline-flex h-2.5 w-2.5 items-center justify-center rounded-full border border-emerald-600 shrink-0">
+                <span className="h-1 w-1 rounded-full bg-slate-950" />
+              </span>
+              <span>En cours : {data.activeCampaign.campaignLabel}</span>
+            </button>
+          )}
           {viewMode !== "explorer" && (
             <Button
               type="button"
@@ -1586,6 +1798,7 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
 
                 {/* Un dossier cliquable par année de campagne */}
                 {sortedExplorerRows.map((r) => {
+                  const isLive = Boolean(r.isLiveCampaign);
                   const isLatest = r.year === latestCampaignYear;
                   const tab3Count = pressureCountByYear.get(r.year) || 0;
                   const customLinesCount = r.recettesLignes?.length || 0;
@@ -1602,9 +1815,11 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
                         }
                       }}
                       className={`group text-left rounded-xl bg-white p-4 border transition-all cursor-pointer flex flex-col justify-between min-h-[188px] shadow-2xs hover:shadow-md ${
-                        isLatest
-                          ? "border-emerald-400/90 ring-1 ring-emerald-500/20 hover:border-emerald-600"
-                          : "border-slate-200/90 hover:border-emerald-500"
+                        isLive
+                          ? "border-emerald-500 ring-1 ring-emerald-500/25 hover:border-emerald-700"
+                          : isLatest
+                            ? "border-emerald-400/90 ring-1 ring-emerald-500/20 hover:border-emerald-600"
+                            : "border-slate-200/90 hover:border-emerald-500"
                       }`}
                     >
                       <div>
@@ -1612,15 +1827,24 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
                           <div className="h-9 w-9 rounded-lg bg-amber-50 border border-amber-200/80 flex items-center justify-center shrink-0 group-hover:bg-amber-100/80 transition-colors">
                             <Folder className="h-5 w-5 text-amber-500 fill-amber-300/75" />
                           </div>
-                          <span
-                            className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap ${
-                              isLatest
-                                ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                                : "bg-slate-50 text-slate-600 border-slate-200"
-                            }`}
-                          >
-                            {isLatest ? "Dernière campagne" : "Archivée"}
-                          </span>
+                          {isLive ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-md border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10.5px] font-bold text-emerald-900 whitespace-nowrap">
+                              <span className="inline-flex h-2.5 w-2.5 items-center justify-center rounded-full border border-emerald-600">
+                                <span className="h-1 w-1 rounded-full bg-slate-950" />
+                              </span>
+                              En cours (Live)
+                            </span>
+                          ) : (
+                            <span
+                              className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10.5px] font-semibold whitespace-nowrap ${
+                                isLatest
+                                  ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                  : "bg-slate-50 text-slate-600 border-slate-200"
+                              }`}
+                            >
+                              {isLatest ? "Dernière campagne" : "Archivée"}
+                            </span>
+                          )}
                         </div>
 
                         <h3 className="mt-2.5 text-sm font-bold text-slate-950 group-hover:text-emerald-900 transition-colors">
@@ -1666,22 +1890,50 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
                             className="inline-flex items-center gap-0.5 shrink-0 opacity-75 group-hover:opacity-100"
                             onClick={(e) => e.stopPropagation()}
                           >
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(r)}
-                              title={`Modifier la campagne ${r.campaignLabel}`}
-                              className="p-1 rounded hover:bg-slate-100 text-slate-600 hover:text-slate-950"
-                            >
-                              <Pencil className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setDeleteTarget(r)}
-                              title={`Supprimer le dossier ${r.campaignLabel}`}
-                              className="p-1 rounded hover:bg-rose-50 text-slate-500 hover:text-rose-700"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                            {isLive ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFreezeReason("");
+                                  setFreezeConfirmOpen(true);
+                                }}
+                                title={`Figer la campagne ${r.campaignLabel} dans les archives`}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-[10px] font-semibold text-emerald-900 whitespace-nowrap"
+                              >
+                                <Archive className="h-3 w-3 shrink-0" />
+                                Figer
+                              </button>
+                            ) : (
+                              <>
+                                {r.canUnfreezeLive && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setUnfreezeConfirmOpen(true)}
+                                    title={`Défiger et reprendre le mode Live pour ${r.campaignLabel}`}
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-[10px] font-semibold text-amber-900 whitespace-nowrap"
+                                  >
+                                    <RotateCcw className="h-3 w-3 shrink-0" />
+                                    Défiger
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(r)}
+                                  title={`Modifier la campagne ${r.campaignLabel}`}
+                                  className="p-1 rounded hover:bg-slate-100 text-slate-600 hover:text-slate-950"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setDeleteTarget(r)}
+                                  title={`Supprimer le dossier ${r.campaignLabel}`}
+                                  className="p-1 rounded hover:bg-rose-50 text-slate-500 hover:text-rose-700"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </>
+                            )}
                           </div>
                         )}
                       </div>
@@ -1734,6 +1986,14 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
                           <span className="inline-flex items-center gap-2">
                             <Folder className="h-4 w-4 text-amber-500 fill-amber-300/70 shrink-0" />
                             Campagne {r.campaignLabel}
+                            {r.isLiveCampaign && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-bold text-emerald-900">
+                                <span className="inline-flex h-2 w-2 items-center justify-center rounded-full border border-emerald-600">
+                                  <span className="h-1 w-1 rounded-full bg-slate-950" />
+                                </span>
+                                Live
+                              </span>
+                            )}
                           </span>
                         </td>
                         <td className="py-2.5 px-3 text-right tabular-nums">{fmtInt(r.huntersTotal)}</td>
@@ -1747,8 +2007,34 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
                         >
                           {isReadOnly ? (
                             <span className="text-[11px] font-semibold text-emerald-800">Ouvrir</span>
+                          ) : r.isLiveCampaign ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setFreezeReason("");
+                                setFreezeConfirmOpen(true);
+                              }}
+                              title="Figer cette campagne active dans les archives"
+                              className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-[10.5px] font-semibold text-emerald-900 whitespace-nowrap"
+                            >
+                              <Archive className="h-3 w-3 shrink-0" />
+                              Figer
+                            </button>
                           ) : (
-                            <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
+                            <div className="inline-flex items-center justify-center gap-1">
+                              {r.canUnfreezeLive && (
+                                <button
+                                  type="button"
+                                  onClick={() => setUnfreezeConfirmOpen(true)}
+                                  title="Défiger et reprendre le mode Live"
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-[10px] font-semibold text-amber-900 whitespace-nowrap"
+                                >
+                                  <RotateCcw className="h-3 w-3 shrink-0" />
+                                  Défiger
+                                </button>
+                              )}
+                              <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
+                            </div>
                           )}
                         </td>
                       </tr>
@@ -1802,15 +2088,43 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
 
             <div className="flex flex-wrap items-center gap-1.5 shrink-0">
               {!isReadOnly && isSingleFolderView && activeFolderRow && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => openEditModal(activeFolderRow)}
-                  className="border-slate-300 bg-white hover:bg-slate-50 text-slate-950 text-xs font-semibold h-8 px-2.5 rounded-lg whitespace-nowrap"
-                >
-                  <Pencil className="h-3.5 w-3.5 mr-1.5 text-slate-700 shrink-0" />
-                  Modifier {activeFolderRow.campaignLabel}
-                </Button>
+                activeFolderRow.isLiveCampaign ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setFreezeReason("");
+                      setFreezeConfirmOpen(true);
+                    }}
+                    className="border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-950 text-xs font-semibold h-8 px-2.5 rounded-lg whitespace-nowrap"
+                  >
+                    <Archive className="h-3.5 w-3.5 mr-1.5 text-emerald-800 shrink-0" />
+                    Figer en archive
+                  </Button>
+                ) : (
+                  <>
+                    {activeFolderRow.canUnfreezeLive && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setUnfreezeConfirmOpen(true)}
+                        className="border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-950 text-xs font-semibold h-8 px-2.5 rounded-lg whitespace-nowrap"
+                      >
+                        <RotateCcw className="h-3.5 w-3.5 mr-1.5 text-amber-800 shrink-0" />
+                        Défiger (Reprendre le Live)
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => openEditModal(activeFolderRow)}
+                      className="border-slate-300 bg-white hover:bg-slate-50 text-slate-950 text-xs font-semibold h-8 px-2.5 rounded-lg whitespace-nowrap"
+                    >
+                      <Pencil className="h-3.5 w-3.5 mr-1.5 text-slate-700 shrink-0" />
+                      Modifier {activeFolderRow.campaignLabel}
+                    </Button>
+                  </>
+                )
               )}
               <Button
                 type="button"
@@ -1896,7 +2210,13 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
                             <td className="py-2 px-3 text-right tabular-nums font-bold">{fmtInt(r.permitsTotal)}</td>
                             {!isReadOnly && (
                               <td className="py-2 px-3 text-center">
-                                <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
+                                {r.isLiveCampaign ? (
+                                  <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-900">
+                                    Live
+                                  </span>
+                                ) : (
+                                  <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
+                                )}
                               </td>
                             )}
                           </tr>
@@ -1974,7 +2294,13 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
                           <td className="py-2 px-3 text-right tabular-nums font-bold">{fmtInt(r.prelevTotal)}</td>
                           {!isReadOnly && (
                             <td className="py-2 px-3 text-center">
-                              <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
+                              {r.isLiveCampaign ? (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-900">
+                                  Live
+                                </span>
+                              ) : (
+                                <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
+                              )}
                             </td>
                           )}
                         </tr>
@@ -2064,7 +2390,6 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
                   readOnly={isReadOnly}
                   scopeLabel={scopeBadgeLabel}
                   campaignLabel={isSingleFolderView ? activeFolderRow?.campaignLabel : undefined}
-                  onCreate={!isReadOnly ? () => openShootingPlanModal() : undefined}
                 />
               ) : (
                 <div className="scodi-table-scroll">
@@ -2279,7 +2604,13 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
                           </td>
                           {!isReadOnly && (
                             <td className="py-2 px-2 text-center">
-                              <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
+                              {r.isLiveCampaign ? (
+                                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[10px] font-bold text-emerald-900">
+                                  Live
+                                </span>
+                              ) : (
+                                <RowActions onEdit={() => openEditModal(r)} onDelete={() => setDeleteTarget(r)} />
+                              )}
                             </td>
                           )}
                         </tr>
@@ -2910,7 +3241,9 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
               {editingYear ? `Modifier l'archive ${editingYear}` : "Ajouter une année archivée"}
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-700">
-              Les totaux et le taux Falémé sont calculés automatiquement s'ils sont laissés vides.
+              {editingYear
+                ? "Cliquez sur le crayon d'un champ pour le déverrouiller avant modification. Les totaux et taux sont calculés automatiquement."
+                : "Les totaux et taux d'exécution des plans de tir sont calculés automatiquement s'ils sont laissés vides."}
             </DialogDescription>
           </DialogHeader>
 
@@ -2935,33 +3268,18 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
               </div>
               <div>
                 <Label className="text-xs font-semibold">Campagne</Label>
-                <Input
-                  value={form.campaignLabel}
-                  onChange={(e) => setForm((f) => ({ ...f, campaignLabel: e.target.value }))}
-                  placeholder="2024-2025"
-                />
+                {renderEditableInput("campaignLabel", { type: "text", placeholder: "___" })}
               </div>
               <div>
                 <Label className="text-xs font-semibold">
                   {computedFormTotals.hasRevStreams ? "Total recettes (auto)" : "Recettes globales (FCFA)"}
                 </Label>
-                <Input
-                  type="number"
-                  readOnly={computedFormTotals.hasRevStreams}
-                  disabled={computedFormTotals.hasRevStreams}
-                  value={
-                    computedFormTotals.hasRevStreams
-                      ? String(computedFormTotals.recettesAutoTotal ?? "")
-                      : form.recettesFcfa
-                  }
-                  onChange={(e) => setForm((f) => ({ ...f, recettesFcfa: e.target.value }))}
-                  placeholder="184000000"
-                  className={
-                    computedFormTotals.hasRevStreams
-                      ? "bg-slate-100 text-slate-700 border-slate-300 font-semibold tabular-nums cursor-not-allowed"
-                      : undefined
-                  }
-                />
+                {renderEditableInput("recettesFcfa", {
+                  type: "number",
+                  placeholder: "___",
+                  autoLocked: computedFormTotals.hasRevStreams,
+                  autoValue: String(computedFormTotals.recettesAutoTotal ?? ""),
+                })}
               </div>
             </div>
 
@@ -2977,52 +3295,25 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div>
                     <Label className="text-xs">Petite chasse</Label>
-                    <Input
-                      type="number"
-                      value={form.recettesPermisPetiteChasseFcfa}
-                      onChange={(e) => setForm((f) => ({ ...f, recettesPermisPetiteChasseFcfa: e.target.value }))}
-                      placeholder="37480000"
-                    />
+                    {renderEditableInput("recettesPermisPetiteChasseFcfa", { placeholder: "___" })}
                   </div>
                   <div>
                     <Label className="text-xs">Gibier d'eau</Label>
-                    <Input
-                      type="number"
-                      value={form.recettesPermisGibierEauFcfa}
-                      onChange={(e) => setForm((f) => ({ ...f, recettesPermisGibierEauFcfa: e.target.value }))}
-                      placeholder="4075000"
-                    />
+                    {renderEditableInput("recettesPermisGibierEauFcfa", { placeholder: "___" })}
                   </div>
                   <div>
                     <Label className="text-xs">Grande chasse</Label>
-                    <Input
-                      type="number"
-                      value={form.recettesPermisGrandeChasseFcfa}
-                      onChange={(e) => setForm((f) => ({ ...f, recettesPermisGrandeChasseFcfa: e.target.value }))}
-                      placeholder="3730000"
-                    />
+                    {renderEditableInput("recettesPermisGrandeChasseFcfa", { placeholder: "___" })}
                   </div>
                   <div>
                     <Label className={`text-xs ${computedFormTotals.hasPermitSubStreams ? "text-slate-600" : ""}`}>
                       {computedFormTotals.hasPermitSubStreams ? "S/Total Permis (auto)" : "S/Total Permis"}
                     </Label>
-                    <Input
-                      type="number"
-                      readOnly={computedFormTotals.hasPermitSubStreams}
-                      disabled={computedFormTotals.hasPermitSubStreams}
-                      value={
-                        computedFormTotals.hasPermitSubStreams
-                          ? String(computedFormTotals.permisAutoTotal ?? "")
-                          : form.recettesPermisFcfa
-                      }
-                      onChange={(e) => setForm((f) => ({ ...f, recettesPermisFcfa: e.target.value }))}
-                      placeholder="45285000"
-                      className={
-                        computedFormTotals.hasPermitSubStreams
-                          ? "bg-slate-100 text-slate-700 border-slate-300 font-semibold tabular-nums cursor-not-allowed"
-                          : undefined
-                      }
-                    />
+                    {renderEditableInput("recettesPermisFcfa", {
+                      placeholder: "___",
+                      autoLocked: computedFormTotals.hasPermitSubStreams,
+                      autoValue: String(computedFormTotals.permisAutoTotal ?? ""),
+                    })}
                   </div>
                 </div>
               </div>
@@ -3034,52 +3325,25 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                   <div>
                     <Label className="text-xs">Licence d'amodiation</Label>
-                    <Input
-                      type="number"
-                      value={form.recettesLicenceAmodiationFcfa}
-                      onChange={(e) => setForm((f) => ({ ...f, recettesLicenceAmodiationFcfa: e.target.value }))}
-                      placeholder="23100000"
-                    />
+                    {renderEditableInput("recettesLicenceAmodiationFcfa", { placeholder: "___" })}
                   </div>
                   <div>
                     <Label className="text-xs">Taxe d'amodiation</Label>
-                    <Input
-                      type="number"
-                      value={form.recettesTaxeAmodiationFcfa}
-                      onChange={(e) => setForm((f) => ({ ...f, recettesTaxeAmodiationFcfa: e.target.value }))}
-                      placeholder="92765405"
-                    />
+                    {renderEditableInput("recettesTaxeAmodiationFcfa", { placeholder: "___" })}
                   </div>
                   <div>
                     <Label className="text-xs">Autres redevances</Label>
-                    <Input
-                      type="number"
-                      value={form.recettesAutresRedevancesFcfa}
-                      onChange={(e) => setForm((f) => ({ ...f, recettesAutresRedevancesFcfa: e.target.value }))}
-                      placeholder="11626445"
-                    />
+                    {renderEditableInput("recettesAutresRedevancesFcfa", { placeholder: "___" })}
                   </div>
                   <div>
                     <Label className={`text-xs ${computedFormTotals.hasAmodSubStreams ? "text-slate-600" : ""}`}>
                       {computedFormTotals.hasAmodSubStreams ? "S/Total Amod. (auto)" : "S/Total Amodiation"}
                     </Label>
-                    <Input
-                      type="number"
-                      readOnly={computedFormTotals.hasAmodSubStreams}
-                      disabled={computedFormTotals.hasAmodSubStreams}
-                      value={
-                        computedFormTotals.hasAmodSubStreams
-                          ? String(computedFormTotals.amodAutoTotal ?? "")
-                          : form.recettesAmodiationFcfa
-                      }
-                      onChange={(e) => setForm((f) => ({ ...f, recettesAmodiationFcfa: e.target.value }))}
-                      placeholder="127491850"
-                      className={
-                        computedFormTotals.hasAmodSubStreams
-                          ? "bg-slate-100 text-slate-700 border-slate-300 font-semibold tabular-nums cursor-not-allowed"
-                          : undefined
-                      }
-                    />
+                    {renderEditableInput("recettesAmodiationFcfa", {
+                      placeholder: "___",
+                      autoLocked: computedFormTotals.hasAmodSubStreams,
+                      autoValue: String(computedFormTotals.amodAutoTotal ?? ""),
+                    })}
                   </div>
                 </div>
               </div>
@@ -3087,21 +3351,11 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <Label className="text-xs font-semibold">3. Taxes d'abattage (Phacochère et Grande chasse)</Label>
-                  <Input
-                    type="number"
-                    value={form.recettesTaxesAbattageFcfa}
-                    onChange={(e) => setForm((f) => ({ ...f, recettesTaxesAbattageFcfa: e.target.value }))}
-                    placeholder="7695000"
-                  />
+                  {renderEditableInput("recettesTaxesAbattageFcfa", { placeholder: "___" })}
                 </div>
                 <div>
                   <Label className="text-xs font-semibold">4. Contentieux (Infractions et transactions)</Label>
-                  <Input
-                    type="number"
-                    value={form.recettesContentieuxFcfa}
-                    onChange={(e) => setForm((f) => ({ ...f, recettesContentieuxFcfa: e.target.value }))}
-                    placeholder="4340000"
-                  />
+                  {renderEditableInput("recettesContentieuxFcfa", { placeholder: "___" })}
                 </div>
               </div>
             </div>
@@ -3111,11 +3365,11 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <Label className="text-xs">Touristes</Label>
-                  <Input type="number" value={form.huntersTouristes} onChange={(e) => setForm((f) => ({ ...f, huntersTouristes: e.target.value }))} />
+                  {renderEditableInput("huntersTouristes")}
                 </div>
                 <div>
                   <Label className="text-xs">Résidents et Coutumiers</Label>
-                  <Input type="number" value={form.huntersResidentsCoutumiers} onChange={(e) => setForm((f) => ({ ...f, huntersResidentsCoutumiers: e.target.value }))} />
+                  {renderEditableInput("huntersResidentsCoutumiers")}
                 </div>
                 <div>
                   <Label className="text-xs text-slate-600">Total chasseurs (auto)</Label>
@@ -3136,15 +3390,15 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
                   <Label className="text-xs">Touristes</Label>
-                  <Input type="number" value={form.permitsTouristes} onChange={(e) => setForm((f) => ({ ...f, permitsTouristes: e.target.value }))} />
+                  {renderEditableInput("permitsTouristes")}
                 </div>
                 <div>
                   <Label className="text-xs">Résidents</Label>
-                  <Input type="number" value={form.permitsResidents} onChange={(e) => setForm((f) => ({ ...f, permitsResidents: e.target.value }))} />
+                  {renderEditableInput("permitsResidents")}
                 </div>
                 <div>
                   <Label className="text-xs">Coutumiers</Label>
-                  <Input type="number" value={form.permitsCoutumiers} onChange={(e) => setForm((f) => ({ ...f, permitsCoutumiers: e.target.value }))} />
+                  {renderEditableInput("permitsCoutumiers")}
                 </div>
                 <div>
                   <Label className="text-xs text-slate-600">Total permis (auto)</Label>
@@ -3165,27 +3419,27 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
                   <Label className="text-xs">Canards</Label>
-                  <Input type="number" value={form.prelevCanards} onChange={(e) => setForm((f) => ({ ...f, prelevCanards: e.target.value }))} />
+                  {renderEditableInput("prelevCanards")}
                 </div>
                 <div>
                   <Label className="text-xs">Columbidés</Label>
-                  <Input type="number" value={form.prelevColumbides} onChange={(e) => setForm((f) => ({ ...f, prelevColumbides: e.target.value }))} />
+                  {renderEditableInput("prelevColumbides")}
                 </div>
                 <div>
                   <Label className="text-xs">Francolins</Label>
-                  <Input type="number" value={form.prelevFrancolins} onChange={(e) => setForm((f) => ({ ...f, prelevFrancolins: e.target.value }))} />
+                  {renderEditableInput("prelevFrancolins")}
                 </div>
                 <div>
                   <Label className="text-xs">Gangas</Label>
-                  <Input type="number" value={form.prelevGangas} onChange={(e) => setForm((f) => ({ ...f, prelevGangas: e.target.value }))} />
+                  {renderEditableInput("prelevGangas")}
                 </div>
                 <div>
                   <Label className="text-xs">Phacochères</Label>
-                  <Input type="number" value={form.prelevPhacocheres} onChange={(e) => setForm((f) => ({ ...f, prelevPhacocheres: e.target.value }))} />
+                  {renderEditableInput("prelevPhacocheres")}
                 </div>
                 <div>
                   <Label className="text-xs">Pintades</Label>
-                  <Input type="number" value={form.prelevPintades} onChange={(e) => setForm((f) => ({ ...f, prelevPintades: e.target.value }))} />
+                  {renderEditableInput("prelevPintades")}
                 </div>
                 <div>
                   <Label className="text-xs text-slate-600">Total (auto)</Label>
@@ -3201,16 +3455,67 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
               </div>
             </div>
 
-            <div className="border-t border-slate-200 pt-3">
-              <div className="font-bold text-slate-900 mb-2">Plan de tir ZIC de la Falémé et Notes</div>
+            <div className="border-t border-slate-200 pt-3 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-slate-900">Plans de tir (Récapitulatif consolidé) et Notes</div>
+                {!isReadOnly && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      const yr = parseInt(form.year, 10);
+                      setEditOpen(false);
+                      if (Number.isInteger(yr)) {
+                        setSpYear(String(yr));
+                      }
+                      openShootingPlanModal();
+                    }}
+                    className="h-7 px-2.5 text-[11px] font-semibold border-emerald-300 text-emerald-900 hover:bg-emerald-50 whitespace-nowrap"
+                  >
+                    <Plus className="h-3 w-3 mr-1 shrink-0" />
+                    Gérer les plans de tir par zone
+                  </Button>
+                )}
+              </div>
+
+              {(() => {
+                const yrNum = parseInt(form.year, 10);
+                const yearPlans = Number.isInteger(yrNum)
+                  ? allShootingPlans.filter((p) => p.year === yrNum)
+                  : [];
+                if (yearPlans.length === 0) return null;
+                return (
+                  <div className="rounded-lg border border-emerald-200/80 bg-emerald-50/50 p-2.5 space-y-1.5">
+                    <div className="text-[11px] font-semibold text-emerald-900">
+                      Zones actives pour cette campagne ({yearPlans.length}) :
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {yearPlans.map((p) => (
+                        <span
+                          key={p.id}
+                          className="inline-flex items-center gap-1 rounded-md bg-white border border-emerald-200 px-2 py-0.5 text-[11px] font-medium text-slate-800"
+                        >
+                          <strong className="text-slate-950">{p.zoneName}</strong>
+                          {p.region ? <span className="text-slate-500">({p.region})</span> : null}
+                          <span className="tabular-nums text-emerald-800 font-semibold">
+                            {p.executed}/{p.quota} ({p.tauxPct}%)
+                          </span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <Label className="text-xs">Quota attribué</Label>
-                  <Input type="number" value={form.falemeQuota} onChange={(e) => setForm((f) => ({ ...f, falemeQuota: e.target.value }))} />
+                  <Label className="text-xs">Quota attribué (consolidé)</Label>
+                  {renderEditableInput("falemeQuota")}
                 </div>
                 <div>
-                  <Label className="text-xs">Exécuté</Label>
-                  <Input type="number" value={form.falemeExecute} onChange={(e) => setForm((f) => ({ ...f, falemeExecute: e.target.value }))} />
+                  <Label className="text-xs">Exécuté (consolidé)</Label>
+                  {renderEditableInput("falemeExecute")}
                 </div>
                 <div>
                   <Label className="text-xs text-slate-600">Taux % (auto)</Label>
@@ -3227,14 +3532,25 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
                 <div>
                   <Label className="text-xs">Source</Label>
-                  <Input value={form.source} onChange={(e) => setForm((f) => ({ ...f, source: e.target.value }))} />
+                  {renderEditableInput("source", { type: "text" })}
                 </div>
                 <div>
                   <Label className="text-xs">Observation</Label>
-                  <Input value={form.notes} onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))} placeholder="Ex: Impact pandémie Covid-19" />
+                  {renderEditableInput("notes", { type: "text", placeholder: "Ex: Impact pandémie Covid-19" })}
                 </div>
               </div>
             </div>
+
+            {editingYear !== null &&
+              renderAdminCodeField({
+                id: "archive-edit-admin-password",
+                label: "Code / mot de passe Administrateur (confirmation obligatoire) *",
+                value: editAdminPassword,
+                onChange: setEditAdminPassword,
+                show: showEditAdminPassword,
+                onToggleShow: () => setShowEditAdminPassword((v) => !v),
+                hint: "Requis pour confirmer la modification intentionnelle de ce dossier archivé.",
+              })}
           </div>
 
           <DialogFooter className="gap-2">
@@ -3243,7 +3559,7 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
             </Button>
             <Button
               type="button"
-              disabled={saveRowMutation.isPending}
+              disabled={saveRowMutation.isPending || (editingYear !== null && !editAdminPassword.trim())}
               onClick={handleSaveForm}
               className="bg-emerald-800 hover:bg-emerald-900 text-white"
             >
@@ -3348,7 +3664,7 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
                 min={0}
                 value={revLineAmount}
                 onChange={(e) => setRevLineAmount(e.target.value)}
-                placeholder="Ex: 1760000"
+                placeholder="___"
                 className="mt-1 tabular-nums"
               />
             </div>
@@ -3395,12 +3711,18 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
                 />
               </div>
               <div className="space-y-1">
-                <Label className="text-xs font-semibold text-slate-700">Zone (table Zones)</Label>
+                <Label className="text-xs font-semibold text-slate-700">Zone</Label>
                 <select
                   value={spZoneId}
                   onChange={(e) => {
                     const idStr = e.target.value;
                     setSpZoneId(idStr);
+                    if (!idStr) {
+                      setSpZoneName("");
+                      setSpRegion("");
+                      setSpDepartement("");
+                      return;
+                    }
                     const found = shootingPlansData?.availableZones?.find((z) => String(z.id) === idStr);
                     if (found) {
                       setSpZoneName(found.name);
@@ -3410,7 +3732,7 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
                   }}
                   className="w-full h-9 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-900"
                 >
-                  <option value="">Saisie libre ou sélectionner une zone...</option>
+                  <option value="">Sélectionner une zone (ou saisie libre)...</option>
                   {shootingPlansData?.availableZones?.map((z) => (
                     <option key={z.id} value={String(z.id)}>
                       {z.name} {[z.region, z.departement].filter(Boolean).length ? `(${[z.region, z.departement].filter(Boolean).join(" - ")})` : ""}
@@ -3418,35 +3740,59 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
                   ))}
                 </select>
               </div>
-              <div className="space-y-1">
-                <Label className="text-xs font-semibold text-slate-700">Nom de la zone *</Label>
-                <Input
-                  value={spZoneName}
-                  onChange={(e) => setSpZoneName(e.target.value)}
-                  placeholder="Ex. ZIC de la Falémé"
-                  className="h-9 text-xs"
-                />
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <div className="space-y-1">
-                  <Label className="text-xs font-semibold text-slate-700">Région</Label>
-                  <Input
-                    value={spRegion}
-                    onChange={(e) => setSpRegion(e.target.value)}
-                    placeholder="Ex. Kédougou"
-                    className="h-9 text-xs"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-xs font-semibold text-slate-700">Département / Secteur</Label>
-                  <Input
-                    value={spDepartement}
-                    onChange={(e) => setSpDepartement(e.target.value)}
-                    placeholder="Ex. Saraya"
-                    className="h-9 text-xs"
-                  />
-                </div>
-              </div>
+              {(() => {
+                const selectedZoneObj = spZoneId
+                  ? shootingPlansData?.availableZones?.find((z) => String(z.id) === spZoneId)
+                  : undefined;
+                const lockZoneName = Boolean(selectedZoneObj);
+                const lockRegion = Boolean(selectedZoneObj && selectedZoneObj.region);
+                const lockDept = Boolean(selectedZoneObj && selectedZoneObj.departement);
+                return (
+                  <>
+                    <div className="space-y-1">
+                      <Label className={`text-xs font-semibold ${lockZoneName ? "text-slate-500" : "text-slate-700"}`}>
+                        {lockZoneName ? "Nom de la zone (auto)" : "Nom de la zone *"}
+                      </Label>
+                      <Input
+                        readOnly={lockZoneName}
+                        disabled={lockZoneName}
+                        value={spZoneName}
+                        onChange={(e) => setSpZoneName(e.target.value)}
+                        placeholder="___"
+                        className={`h-9 text-xs ${lockZoneName ? "bg-slate-100 text-slate-700 border-slate-300 font-semibold cursor-not-allowed" : ""}`}
+                      />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="space-y-1">
+                        <Label className={`text-xs font-semibold ${lockRegion ? "text-slate-500" : "text-slate-700"}`}>
+                          {lockRegion ? "Région (auto)" : "Région"}
+                        </Label>
+                        <Input
+                          readOnly={lockRegion}
+                          disabled={lockRegion}
+                          value={spRegion}
+                          onChange={(e) => setSpRegion(e.target.value)}
+                          placeholder="___"
+                          className={`h-9 text-xs ${lockRegion ? "bg-slate-100 text-slate-700 border-slate-300 font-semibold cursor-not-allowed" : ""}`}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className={`text-xs font-semibold ${lockDept ? "text-slate-500" : "text-slate-700"}`}>
+                          {lockDept ? "Département / Secteur (auto)" : "Département / Secteur"}
+                        </Label>
+                        <Input
+                          readOnly={lockDept}
+                          disabled={lockDept}
+                          value={spDepartement}
+                          onChange={(e) => setSpDepartement(e.target.value)}
+                          placeholder="___"
+                          className={`h-9 text-xs ${lockDept ? "bg-slate-100 text-slate-700 border-slate-300 font-semibold cursor-not-allowed" : ""}`}
+                        />
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
               <div className="space-y-1">
                 <Label className="text-xs font-semibold text-slate-700">Quota attribué total</Label>
                 <Input
@@ -3454,6 +3800,8 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
                   min={0}
                   value={spQuota}
                   onChange={(e) => setSpQuota(e.target.value)}
+                  placeholder="___"
+                  onWheel={(e) => e.currentTarget.blur()}
                   className="h-9 text-xs"
                 />
               </div>
@@ -3464,6 +3812,8 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
                   min={0}
                   value={spExecuted}
                   onChange={(e) => setSpExecuted(e.target.value)}
+                  placeholder="___"
+                  onWheel={(e) => e.currentTarget.blur()}
                   className="h-9 text-xs"
                 />
               </div>
@@ -3616,28 +3966,210 @@ export default function ArchivesPage({ embedded = false, scopeOverride = null }:
         </DialogContent>
       </Dialog>
 
-      {/* Modale confirmation suppression d'une année */}
-      <Dialog open={Boolean(deleteTarget)} onOpenChange={(o) => !o && setDeleteTarget(null)}>
-        <DialogContent className="w-[calc(100%-2rem)] max-w-sm bg-white text-slate-950">
+      {/* Modale confirmation suppression d'une année (avec code Administrateur) */}
+      <Dialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(o) => {
+          if (!o) {
+            setDeleteTarget(null);
+            setDeleteAdminPassword("");
+            setShowDeleteAdminPassword(false);
+          }
+        }}
+      >
+        <DialogContent className="w-[calc(100%-2rem)] max-w-md bg-white text-slate-950">
           <DialogHeader>
             <DialogTitle className="text-base font-bold text-slate-950">
-              Supprimer l'archive {deleteTarget?.campaignLabel} ?
+              Supprimer l&apos;archive {deleteTarget?.campaignLabel} ?
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-700">
               Seule cette ligne archivée sera retirée. Les données opérationnelles de la plateforme ne sont pas concernées.
             </DialogDescription>
           </DialogHeader>
+          {renderAdminCodeField({
+            id: "archive-delete-admin-password",
+            label: "Code / mot de passe Administrateur *",
+            value: deleteAdminPassword,
+            onChange: setDeleteAdminPassword,
+            show: showDeleteAdminPassword,
+            onToggleShow: () => setShowDeleteAdminPassword((v) => !v),
+            hint: "Confirmation de sécurité obligatoire avant suppression définitive.",
+          })}
           <DialogFooter className="gap-2">
-            <Button type="button" variant="outline" onClick={() => setDeleteTarget(null)}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setDeleteTarget(null);
+                setDeleteAdminPassword("");
+                setShowDeleteAdminPassword(false);
+              }}
+            >
               Annuler
             </Button>
             <Button
               type="button"
               variant="destructive"
-              disabled={deleteRowMutation.isPending}
-              onClick={() => deleteTarget && deleteRowMutation.mutate(deleteTarget.year)}
+              disabled={deleteRowMutation.isPending || !deleteAdminPassword.trim()}
+              onClick={() =>
+                deleteTarget &&
+                deleteRowMutation.mutate({
+                  year: deleteTarget.year,
+                  adminPassword: deleteAdminPassword,
+                })
+              }
             >
               {deleteRowMutation.isPending ? "Suppression..." : "Supprimer"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale confirmation figeage de la campagne active en archive permanente (avec code Administrateur) */}
+      <Dialog
+        open={freezeConfirmOpen}
+        onOpenChange={(open) => {
+          setFreezeConfirmOpen(open);
+          if (!open) {
+            setFreezeReason("");
+            setFreezeAdminPassword("");
+            setShowFreezeAdminPassword(false);
+          }
+        }}
+      >
+        <DialogContent className="w-[calc(100%-2rem)] max-w-md bg-white text-slate-950">
+          {(() => {
+            const ac = data?.activeCampaign;
+            const todayIso = new Date().toISOString().slice(0, 10);
+            const isEarly = Boolean(ac?.endDate && todayIso < ac.endDate);
+            const formatIsoFr = (iso?: string | null) => {
+              if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return iso || "-";
+              const [y, m, d] = iso.slice(0, 10).split("-");
+              return `${d}/${m}/${y}`;
+            };
+            const canSubmit =
+              !freezeLiveMutation.isPending &&
+              freezeAdminPassword.trim().length > 0 &&
+              (!isEarly || freezeReason.trim().length >= 3);
+            return (
+              <>
+                <DialogHeader>
+                  <DialogTitle className="text-base font-bold text-slate-950 flex items-center gap-2">
+                    <Archive className="h-4 w-4 text-emerald-800 shrink-0" />
+                    {isEarly
+                      ? `Figeage anticipé - Campagne ${ac?.campaignLabel || ""}`
+                      : `Figer la campagne ${ac?.campaignLabel || ""} en archive`}
+                  </DialogTitle>
+                  <DialogDescription className="text-xs text-slate-700 leading-relaxed">
+                    Un instantané consolidé des données opérationnelles de cette campagne (chasseurs, permis,
+                    prélèvements, plans de tir et recettes) sera enregistré dans la table permanente des archives.
+                    Les données opérationnelles restent intactes et la campagne pourra être défigée tant que sa date de fin n&apos;est pas dépassée.
+                  </DialogDescription>
+                </DialogHeader>
+
+                {isEarly && (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-950 leading-relaxed">
+                    <strong>Attention (avant fin de campagne) :</strong> la fin paramétrée de cette campagne est prévue le{" "}
+                    <strong>{formatIsoFr(ac?.endDate)}</strong>. Normalement, l&apos;archivage se fait automatiquement à cette date.
+                    Veuillez renseigner le motif de ce figeage anticipé.
+                  </div>
+                )}
+
+                <div className="space-y-1.5">
+                  <Label className="text-xs font-semibold text-slate-800">
+                    {isEarly ? "Motif / Observation du figeage anticipé *" : "Observation (facultatif)"}
+                  </Label>
+                  <textarea
+                    rows={3}
+                    value={freezeReason}
+                    onChange={(e) => setFreezeReason(e.target.value)}
+                    placeholder={
+                      isEarly
+                        ? "Ex: Fermeture anticipée par arrêté ministériel, suspension sanitaire..."
+                        : "Note ou observation de clôture (optionnel)"
+                    }
+                    className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-600/30 focus:border-emerald-600"
+                  />
+                  {isEarly && freezeReason.trim().length > 0 && freezeReason.trim().length < 3 && (
+                    <p className="text-[11px] text-rose-600">Veuillez saisir au moins 3 caractères.</p>
+                  )}
+                </div>
+
+                {renderAdminCodeField({
+                  id: "archive-freeze-admin-password",
+                  label: "Code / mot de passe Administrateur *",
+                  value: freezeAdminPassword,
+                  onChange: setFreezeAdminPassword,
+                  show: showFreezeAdminPassword,
+                  onToggleShow: () => setShowFreezeAdminPassword((v) => !v),
+                })}
+
+                <DialogFooter className="gap-2">
+                  <Button type="button" variant="outline" onClick={() => setFreezeConfirmOpen(false)}>
+                    Annuler
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={!canSubmit}
+                    onClick={() =>
+                      freezeLiveMutation.mutate({
+                        reason: freezeReason,
+                        adminPassword: freezeAdminPassword,
+                      })
+                    }
+                    className="bg-emerald-800 hover:bg-emerald-900 text-white"
+                  >
+                    {freezeLiveMutation.isPending ? "Archivage..." : "Figer en archive"}
+                  </Button>
+                </DialogFooter>
+              </>
+            );
+          })()}
+        </DialogContent>
+      </Dialog>
+
+      {/* Modale confirmation défigeage (reprise du mode Live, avec code Administrateur) */}
+      <Dialog
+        open={unfreezeConfirmOpen}
+        onOpenChange={(open) => {
+          setUnfreezeConfirmOpen(open);
+          if (!open) {
+            setUnfreezeAdminPassword("");
+            setShowUnfreezeAdminPassword(false);
+          }
+        }}
+      >
+        <DialogContent className="w-[calc(100%-2rem)] max-w-md bg-white text-slate-950">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-slate-950 flex items-center gap-2">
+              <RotateCcw className="h-4 w-4 text-amber-700 shrink-0" />
+              Défiger la campagne {data?.activeCampaign?.campaignLabel || ""}
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-700 leading-relaxed">
+              L&apos;instantané figé sera retiré des archives statiques et le dossier repassera immédiatement en mode{" "}
+              <strong>En cours (Live)</strong> afin de continuer à intégrer automatiquement toutes les données
+              opérationnelles jusqu&apos;à la fin de la campagne. Aucune donnée opérationnelle n&apos;est supprimée.
+            </DialogDescription>
+          </DialogHeader>
+          {renderAdminCodeField({
+            id: "archive-unfreeze-admin-password",
+            label: "Code / mot de passe Administrateur *",
+            value: unfreezeAdminPassword,
+            onChange: setUnfreezeAdminPassword,
+            show: showUnfreezeAdminPassword,
+            onToggleShow: () => setShowUnfreezeAdminPassword((v) => !v),
+          })}
+          <DialogFooter className="gap-2">
+            <Button type="button" variant="outline" onClick={() => setUnfreezeConfirmOpen(false)}>
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              disabled={unfreezeLiveMutation.isPending || !unfreezeAdminPassword.trim()}
+              onClick={() => unfreezeLiveMutation.mutate(unfreezeAdminPassword)}
+              className="bg-amber-600 hover:bg-amber-700 text-white"
+            >
+              {unfreezeLiveMutation.isPending ? "Reprise du Live..." : "Défiger et reprendre le Live"}
             </Button>
           </DialogFooter>
         </DialogContent>

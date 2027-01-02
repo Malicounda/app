@@ -18,7 +18,7 @@ import { useVirtualTableWindow } from '@/hooks/useVirtualTableWindow';
 import { apiRequest } from '@/lib/api';
 import { compressImageFileToDataUrlWebp, isImageUploadFile, readFileAsDataUrl } from '@/lib/imageCompression';
 import { queryClient } from '@/lib/queryClient';
-import { AlertTriangle, Check, Edit, Eye, Image, Lightbulb, Loader2, MoreVertical, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { AlertTriangle, Check, Edit, Eye, Image, Lightbulb, Loader2, MoreVertical, Pencil, Plus, Sparkles, Trash2 } from 'lucide-react';
 import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
 
 interface SpeciesPhotoAiCandidate {
@@ -135,6 +135,7 @@ const EspecesFauniques: React.FC = () => {
   };
   const [newSpeciesOpen, setNewSpeciesOpen] = useState(false);
   const [editSpeciesOpen, setEditSpeciesOpen] = useState(false);
+  const [unlockedEditFields, setUnlockedEditFields] = useState<Record<string, boolean>>({});
   const [selectedSpecies, setSelectedSpecies] = useState<Species | null>(null);
   const [editPhotoLoading, setEditPhotoLoading] = useState(false);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
@@ -380,6 +381,7 @@ const EspecesFauniques: React.FC = () => {
                     const cached = photoCacheRef.current[sp.id];
                     const initial = cached ? { ...sp, ...cached } : sp;
                     setSelectedSpecies(initial);
+                    setUnlockedEditFields({});
                     setEditSpeciesOpen(true);
                     if ((sp.has_photo || sp.photo_url) && !initial.photo_data && !initial.photo_url) {
                       setEditPhotoLoading(true);
@@ -1101,35 +1103,74 @@ const EspecesFauniques: React.FC = () => {
           open={editSpeciesOpen}
           onOpenChange={(open) => {
             setEditSpeciesOpen(open);
-            if (!open) resetAiPhotoSuggestion();
+            if (!open) {
+              setUnlockedEditFields({});
+              resetAiPhotoSuggestion();
+            }
           }}
         >
           <DialogContent className="w-[calc(100vw-1rem)] max-w-[calc(100vw-1rem)] sm:max-w-xl max-h-[90dvh] overflow-y-auto rounded-2xl p-4 sm:p-6 gap-0">
             <DialogHeader className="border-b pb-3 text-left pr-8">
               <DialogTitle className="text-base sm:text-lg font-semibold">Modifier l'Espèce</DialogTitle>
+              <DialogDescription className="text-xs text-slate-500">
+                Cliquez sur le crayon d&apos;un champ pour le déverrouiller avant modification.
+              </DialogDescription>
             </DialogHeader>
-            {selectedSpecies && (
+            {selectedSpecies && (() => {
+              const toggleLock = (key: string) =>
+                setUnlockedEditFields((prev) => ({ ...prev, [key]: !prev[key] }));
+              const isLocked = (key: string) => !unlockedEditFields[key];
+              const renderPencilBtn = (key: string) => {
+                const locked = isLocked(key);
+                return (
+                  <button
+                    type="button"
+                    onClick={() => toggleLock(key)}
+                    title={locked ? 'Déverrouiller ce champ' : 'Verrouiller ce champ'}
+                    aria-label={locked ? 'Modifier ce champ' : 'Verrouiller ce champ'}
+                    className={`inline-flex h-6 w-6 items-center justify-center rounded-md transition-colors shrink-0 ${
+                      locked
+                        ? 'text-slate-400 hover:bg-slate-200/70 hover:text-slate-800'
+                        : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                    }`}
+                  >
+                    {locked ? <Pencil className="h-3.5 w-3.5" /> : <Check className="h-3.5 w-3.5" />}
+                  </button>
+                );
+              };
+              return (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 py-4">
                 <div className="space-y-1.5">
-                  <Label className="text-xs sm:text-sm font-medium">Nom *</Label>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs sm:text-sm font-medium">Nom *</Label>
+                    {renderPencilBtn('nom')}
+                  </div>
                   <Input
+                    readOnly={isLocked('nom')}
                     value={selectedSpecies.nom}
                     onChange={(e) => setSelectedSpecies(prev => prev ? ({ ...prev, nom: e.target.value }) : null)}
-                    className="h-9 sm:h-10"
+                    className={`h-9 sm:h-10 ${isLocked('nom') ? 'bg-slate-50 text-slate-700 cursor-default' : 'border-emerald-500 ring-1 ring-emerald-500/20'}`}
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-xs sm:text-sm font-medium">Nom Scientifique</Label>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs sm:text-sm font-medium">Nom Scientifique</Label>
+                    {renderPencilBtn('nom_scientifique')}
+                  </div>
                   <Input
+                    readOnly={isLocked('nom_scientifique')}
                     value={selectedSpecies.nom_scientifique || ''}
                     onChange={(e) => setSelectedSpecies(prev => prev ? ({ ...prev, nom_scientifique: e.target.value }) : null)}
-                    className="h-9 sm:h-10"
+                    className={`h-9 sm:h-10 ${isLocked('nom_scientifique') ? 'bg-slate-50 text-slate-700 cursor-default' : 'border-emerald-500 ring-1 ring-emerald-500/20'}`}
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-xs sm:text-sm font-medium">Groupe</Label>
-                  <Select value={selectedSpecies.groupe} onValueChange={(v: any) => setSelectedSpecies(prev => prev ? ({ ...prev, groupe: v }) : null)}>
-                    <SelectTrigger className="h-9 sm:h-10">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs sm:text-sm font-medium">Groupe</Label>
+                    {renderPencilBtn('groupe')}
+                  </div>
+                  <Select disabled={isLocked('groupe')} value={selectedSpecies.groupe} onValueChange={(v: any) => setSelectedSpecies(prev => prev ? ({ ...prev, groupe: v }) : null)}>
+                    <SelectTrigger className={`h-9 sm:h-10 ${isLocked('groupe') ? 'bg-slate-50 opacity-80' : 'border-emerald-500 ring-1 ring-emerald-500/20'}`}>
                       <SelectValue placeholder="Sélectionner un groupe" />
                     </SelectTrigger>
                     <SelectContent>
@@ -1140,9 +1181,12 @@ const EspecesFauniques: React.FC = () => {
                   </Select>
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-xs sm:text-sm font-medium">Statut de Protection</Label>
-                  <Select value={selectedSpecies.statut_protection} onValueChange={(v: any) => setSelectedSpecies(prev => prev ? ({ ...prev, statut_protection: v }) : null)}>
-                    <SelectTrigger className="h-9 sm:h-10">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs sm:text-sm font-medium">Statut de Protection</Label>
+                    {renderPencilBtn('statut_protection')}
+                  </div>
+                  <Select disabled={isLocked('statut_protection')} value={selectedSpecies.statut_protection} onValueChange={(v: any) => setSelectedSpecies(prev => prev ? ({ ...prev, statut_protection: v }) : null)}>
+                    <SelectTrigger className={`h-9 sm:h-10 ${isLocked('statut_protection') ? 'bg-slate-50 opacity-80' : 'border-emerald-500 ring-1 ring-emerald-500/20'}`}>
                       <SelectValue placeholder="Sélectionner un statut" />
                     </SelectTrigger>
                     <SelectContent>
@@ -1153,23 +1197,32 @@ const EspecesFauniques: React.FC = () => {
                   </Select>
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-xs sm:text-sm font-medium">Quota (optionnel)</Label>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs sm:text-sm font-medium">Quota (optionnel)</Label>
+                    {renderPencilBtn('quota')}
+                  </div>
                   <Input
                     type="number"
                     min={0}
+                    readOnly={isLocked('quota')}
+                    tabIndex={isLocked('quota') ? -1 : undefined}
+                    onWheel={(e) => e.currentTarget.blur()}
                     value={selectedSpecies.quota ?? ''}
                     onChange={(e) => {
                       const val = e.target.value;
                       setSelectedSpecies(prev => prev ? ({ ...prev, quota: val === '' ? null : Number(val) }) : null);
                     }}
                     placeholder="Laisser vide pour aucun quota"
-                    className="h-9 sm:h-10"
+                    className={`h-9 sm:h-10 ${isLocked('quota') ? 'bg-slate-50 text-slate-700 cursor-default' : 'border-emerald-500 ring-1 ring-emerald-500/20'}`}
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label className="text-xs sm:text-sm font-medium">CITES Annexe</Label>
-                  <Select value={selectedSpecies.cites_annexe || 'Non CITES'} onValueChange={(v: any) => setSelectedSpecies(prev => prev ? ({ ...prev, cites_annexe: v }) : null)}>
-                    <SelectTrigger className="h-9 sm:h-10">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs sm:text-sm font-medium">CITES Annexe</Label>
+                    {renderPencilBtn('cites_annexe')}
+                  </div>
+                  <Select disabled={isLocked('cites_annexe')} value={selectedSpecies.cites_annexe || 'Non CITES'} onValueChange={(v: any) => setSelectedSpecies(prev => prev ? ({ ...prev, cites_annexe: v }) : null)}>
+                    <SelectTrigger className={`h-9 sm:h-10 ${isLocked('cites_annexe') ? 'bg-slate-50 opacity-80' : 'border-emerald-500 ring-1 ring-emerald-500/20'}`}>
                       <SelectValue placeholder="Sélectionner une annexe CITES" />
                     </SelectTrigger>
                     <SelectContent>
@@ -1181,13 +1234,17 @@ const EspecesFauniques: React.FC = () => {
                   </Select>
                 </div>
                 <div className="space-y-2 sm:col-span-2">
-                  <Label className="text-xs sm:text-sm font-medium">Photo de l'Espèce</Label>
-                  <div className="flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 sm:p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs sm:text-sm font-medium">Photo de l'Espèce</Label>
+                    {renderPencilBtn('photo')}
+                  </div>
+                  <div className={`flex flex-col sm:flex-row sm:items-center gap-3 rounded-xl border p-2.5 sm:p-3 ${isLocked('photo') ? 'border-slate-200 bg-slate-50/70' : 'border-emerald-400 bg-emerald-50/20'}`}>
                     <Input
                       ref={editFileInputRef}
                       type="file"
                       accept="image/*"
-                      className="flex-1 bg-white text-xs sm:text-sm h-9 file:mr-2.5 file:text-xs"
+                      disabled={isLocked('photo')}
+                      className="flex-1 bg-white text-xs sm:text-sm h-9 file:mr-2.5 file:text-xs disabled:opacity-60"
                       onChange={(e) => {
                         const file = e.target.files?.[0];
                         if (file) void handlePhotoUpload(file, true);
@@ -1255,7 +1312,8 @@ const EspecesFauniques: React.FC = () => {
                           type="button"
                           size="sm"
                           variant="outline"
-                          className="shrink-0 h-8 text-xs text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700"
+                          disabled={isLocked('photo')}
+                          className="shrink-0 h-8 text-xs text-red-600 border-red-200 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
                           onClick={() => {
                             editPhotoActionRef.current = 'removed';
                             if (editFileInputRef.current) editFileInputRef.current.value = '';
@@ -1277,31 +1335,39 @@ const EspecesFauniques: React.FC = () => {
                   </div>
                 </div>
                 <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                  <div className="flex items-center space-x-2.5 rounded-lg border border-slate-100 bg-slate-50/60 px-3 py-2">
-                    <Switch
-                      checked={selectedSpecies.chassable}
-                      onCheckedChange={(v) => setSelectedSpecies(prev => prev ? ({
-                        ...prev,
-                        chassable: v,
-                        taxable: v ? prev.taxable : false,
-                      }) : null)}
-                    />
-                    <Label className="text-xs sm:text-sm font-normal cursor-pointer">Chassable</Label>
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50/60 px-3 py-2">
+                    <div className="flex items-center space-x-2.5">
+                      <Switch
+                        disabled={isLocked('chassable')}
+                        checked={selectedSpecies.chassable}
+                        onCheckedChange={(v) => setSelectedSpecies(prev => prev ? ({
+                          ...prev,
+                          chassable: v,
+                          taxable: v ? prev.taxable : false,
+                        }) : null)}
+                      />
+                      <Label className="text-xs sm:text-sm font-normal cursor-pointer">Chassable</Label>
+                    </div>
+                    {renderPencilBtn('chassable')}
                   </div>
-                  <div className="flex items-center space-x-2.5 rounded-lg border border-slate-100 bg-slate-50/60 px-3 py-2">
-                    <Switch
-                      checked={!!selectedSpecies.taxable && !!selectedSpecies.chassable}
-                      disabled={!selectedSpecies.chassable}
-                      onCheckedChange={(v) => setSelectedSpecies(prev => prev ? ({
-                        ...prev,
-                        taxable: prev.chassable ? v : false,
-                      }) : null)}
-                    />
-                    <Label className="text-xs sm:text-sm font-normal leading-tight cursor-pointer">Taxable (Taxes d'Abattage)</Label>
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-slate-100 bg-slate-50/60 px-3 py-2">
+                    <div className="flex items-center space-x-2.5">
+                      <Switch
+                        checked={!!selectedSpecies.taxable && !!selectedSpecies.chassable}
+                        disabled={isLocked('taxable') || !selectedSpecies.chassable}
+                        onCheckedChange={(v) => setSelectedSpecies(prev => prev ? ({
+                          ...prev,
+                          taxable: prev.chassable ? v : false,
+                        }) : null)}
+                      />
+                      <Label className="text-xs sm:text-sm font-normal leading-tight cursor-pointer">Taxable (Taxes d'Abattage)</Label>
+                    </div>
+                    {renderPencilBtn('taxable')}
                   </div>
                 </div>
               </div>
-            )}
+              );
+            })()}
             <DialogFooter className="border-t pt-3 flex-col-reverse sm:flex-row sm:justify-end gap-2">
               <Button variant="outline" className="w-full sm:w-auto h-9 sm:h-10" onClick={() => {
                 setEditSpeciesOpen(false);

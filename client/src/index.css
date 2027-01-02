@@ -877,3 +877,56 @@ html.scodi-apk-native [data-scodi-sheet="true"][data-sheet-side="bottom"] {
   padding-top: 1.25rem;
   max-height: calc(100dvh - max(var(--app-safe-top, 0px), 12px) - 12px);
 }
+
+/* ============================================================================
+   Curseur main (pointer) global sur tous les contrôles interactifs
+   (règles strictement séparées pour ne jamais être ignorées par aucun moteur)
+   ============================================================================ */
+button:not(:disabled):not(.cursor-zoom-in):not(.cursor-grab):not(.cursor-move),
+select:not(:disabled),
+summary,
+a[href],
+input[type="checkbox"]:not(:disabled),
+input[type="radio"]:not(:disabled),
+[role="button"]:not([aria-disabled="true"]),
+[role="tab"]:not([aria-disabled="true"]),
+[role="switch"]:not([aria-disabled="true"]),
+[role="checkbox"]:not([aria-disabled="true"]),
+[role="menuitem"]:not([data-disabled]),
+[role="menuitemcheckbox"]:not([data-disabled]),
+[role="menuitemradio"]:not([data-disabled]),
+[role="option"]:not([data-disabled]) {
+  cursor: pointer !important;
+}
+
+input[type="file"]:not(:disabled) {
+  cursor: pointer !important;
+}
+
+input[type="file"]:not(:disabled)::file-selector-button {
+  cursor: pointer !important;
+}
+
+input[type="file"]:not(:disabled)::-webkit-file-upload-button {
+  cursor: pointer !important;
+}
+
+label:has(input[type="file"]:not(:disabled)) {
+  cursor: pointer !important;
+}
+
+input[type="file"]:disabled {
+  cursor: not-allowed !important;
+}
+
+input[type="file"]:disabled::file-selector-button {
+  cursor: not-allowed !important;
+}
+
+input[type="file"]:disabled::-webkit-file-upload-button {
+  cursor: not-allowed !important;
+}
+
+label:has(input[type="file"]:disabled) {
+  cursor: not-allowed !important;
+}
