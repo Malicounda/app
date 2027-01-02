@@ -217,6 +217,7 @@ export default function HuntersPrelevementsModal({
   const [zoneFilter, setZoneFilter] = useState<"all" | "amodiee" | "hors_amodiee">("all");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "rejected">("all");
   const [aiAlertOnly, setAiAlertOnly] = useState(false);
+  const [outOfPeriodOnly, setOutOfPeriodOnly] = useState(false);
   const [expandedGroups, setExpandedGroups] = useState<Record<string, boolean>>({});
   const [photoPreview, setPhotoPreview] = useState<{
     url: string;
@@ -425,6 +426,145 @@ export default function HuntersPrelevementsModal({
 
   const items = data?.items || [];
 
+  // Charger les périodes spécifiques de la campagne active (avec repli cache local hors-ligne)
+  const { data: campaignPeriodConfig } = useQuery<{
+    startDate?: string;
+    endDate?: string;
+    categoryPeriods?: Array<{
+      categoryKey: string;
+      startDate: string;
+      endDate: string;
+      enabled?: boolean;
+      derogationEnabled?: boolean;
+    }>;
+  } | null>({
+    queryKey: ["/api/settings/campaign"],
+    queryFn: async () => {
+      try {
+        const res = await apiRequest<any>({ url: "/api/settings/campaign", method: "GET" });
+        if (res && typeof res === "object") {
+          try {
+            localStorage.setItem(
+              "scodi_campaign_periods_cache_v1",
+              JSON.stringify({
+                startDate: res.startDate || null,
+                endDate: res.endDate || null,
+                categoryPeriods: Array.isArray(res.categoryPeriods) ? res.categoryPeriods : [],
+                cachedAt: Date.now(),
+              })
+            );
+          } catch {
+            // ignore
+          }
+          return res;
+        }
+      } catch {
+        // repli hors-ligne
+      }
+      try {
+        const cached = localStorage.getItem("scodi_campaign_periods_cache_v1");
+        return cached ? JSON.parse(cached) : null;
+      } catch {
+        return null;
+      }
+    },
+    enabled: open,
+    staleTime: 5 * 60_000,
+    refetchOnWindowFocus: false,
+  });
+
+  const speciesCategoryByName = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const sp of data?.speciesOptions || []) {
+      if (sp.nom && sp.categorie) {
+        map.set(sp.nom.trim().toLowerCase(), String(sp.categorie).trim().toLowerCase());
+      }
+    }
+    return map;
+  }, [data?.speciesOptions]);
+
+  const evaluateOutOfPeriod = useMemo(() => {
+    const rawPeriods = Array.isArray(campaignPeriodConfig?.categoryPeriods)
+      ? campaignPeriodConfig!.categoryPeriods!.filter(
+          (p) => p && p.categoryKey && p.startDate && p.endDate && p.enabled !== false
+        )
+      : [];
+    const fmtShort = (iso: string) => {
+      const [y, m, d] = iso.slice(0, 10).split("-");
+      return `${d}/${m}/${y}`;
+    };
+    const normalizeGroup = (raw?: string | null): "gibier-eau" | "grande-chasse" | "petite-chasse" | null => {
+      const v = String(raw || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[_ ]+/g, "-");
+      if (!v) return null;
+      if (v.includes("gibier-eau") || v.includes("water")) return "gibier-eau";
+      if (v.includes("grande")) return "grande-chasse";
+      if (v.includes("petite") || v.includes("coutum")) return "petite-chasse";
+      return null;
+    };
+
+    return (row: PrelevementRecord): { outOfPeriod: boolean; reason: string; periodRange: string } | null => {
+      // Toujours évaluer sur la DATE RÉELLE du prélèvement (huntingDate), jamais la date de synchro
+      if (!row.huntingDate) return null;
+      const d = new Date(row.huntingDate);
+      if (Number.isNaN(d.getTime())) return null;
+      const pad = (n: number) => String(n).padStart(2, "0");
+      const harvestIso = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+      const grp =
+        normalizeGroup(row.speciesCategory) ||
+        normalizeGroup(speciesCategoryByName.get(String(row.speciesName || "").trim().toLowerCase()));
+
+      if (grp && rawPeriods.length > 0) {
+        const matchingPeriods = rawPeriods.filter((p) => normalizeGroup(p.categoryKey) === grp);
+        if (matchingPeriods.length > 0) {
+          const isInsideAny = matchingPeriods.some((p) => {
+            const s = String(p.startDate).slice(0, 10);
+            const e = String(p.endDate).slice(0, 10);
+            return harvestIso >= s && harvestIso <= e;
+          });
+          if (!isInsideAny) {
+            const minStart = matchingPeriods
+              .map((p) => String(p.startDate).slice(0, 10))
+              .sort()[0];
+            const maxEnd = matchingPeriods
+              .map((p) => String(p.endDate).slice(0, 10))
+              .sort()
+              .slice(-1)[0];
+            const rangeStr = `${fmtShort(minStart)} - ${fmtShort(maxEnd)}`;
+            return {
+              outOfPeriod: true,
+              periodRange: rangeStr,
+              reason: `Prélèvement du ${fmtShort(harvestIso)} hors période spécifique autorisée (${rangeStr}). À vérifier par l'agent (correction ou constat d'infraction).`,
+            };
+          }
+          return null;
+        }
+      }
+
+      // Repli : vérifier la fenêtre globale de campagne si définie
+      const campStart = campaignPeriodConfig?.startDate ? String(campaignPeriodConfig.startDate).slice(0, 10) : null;
+      const campEnd = campaignPeriodConfig?.endDate ? String(campaignPeriodConfig.endDate).slice(0, 10) : null;
+      if (campStart && campEnd && (harvestIso < campStart || harvestIso > campEnd)) {
+        const rangeStr = `${fmtShort(campStart)} - ${fmtShort(campEnd)}`;
+        return {
+          outOfPeriod: true,
+          periodRange: rangeStr,
+          reason: `Prélèvement du ${fmtShort(harvestIso)} hors période de campagne (${rangeStr}). À vérifier par l'agent (correction ou constat d'infraction).`,
+        };
+      }
+      return null;
+    };
+  }, [campaignPeriodConfig, speciesCategoryByName]);
+
+  const totalOutOfPeriodCount = useMemo(
+    () => items.filter((item) => Boolean(evaluateOutOfPeriod(item)?.outOfPeriod)).length,
+    [items, evaluateOutOfPeriod]
+  );
+
   const totalRejectedCount = useMemo(
     () => items.filter((item) => item.status === "rejected").length,
     [items]
@@ -455,6 +595,7 @@ export default function HuntersPrelevementsModal({
       if (statusFilter === "rejected" && item.status !== "rejected") return false;
       if (statusFilter === "active" && item.status === "rejected") return false;
       if (aiAlertOnly && !isAiFlaggedItem(item)) return false;
+      if (outOfPeriodOnly && !evaluateOutOfPeriod(item)?.outOfPeriod) return false;
       if (!q) return true;
       return (
         item.hunterName.toLowerCase().includes(q) ||
@@ -468,7 +609,7 @@ export default function HuntersPrelevementsModal({
         (item.reviewNotes || "").toLowerCase().includes(q)
       );
     });
-  }, [items, searchTerm, declaredByFilter, zoneFilter, statusFilter, aiAlertOnly]);
+  }, [items, searchTerm, declaredByFilter, zoneFilter, statusFilter, aiAlertOnly, outOfPeriodOnly, evaluateOutOfPeriod]);
 
   const permitGroups = useMemo(() => {
     const map = new Map<
@@ -1164,6 +1305,24 @@ export default function HuntersPrelevementsModal({
                 </SelectContent>
               </Select>
 
+              {totalOutOfPeriodCount > 0 && (
+                <Button
+                  type="button"
+                  variant={outOfPeriodOnly ? "default" : "outline"}
+                  size="sm"
+                  onClick={() => setOutOfPeriodOnly((prev) => !prev)}
+                  className={`h-9 px-2.5 text-xs font-semibold gap-1.5 whitespace-nowrap shrink-0 ${
+                    outOfPeriodOnly
+                      ? "bg-rose-600 hover:bg-rose-700 text-white border-rose-600"
+                      : "bg-rose-50 text-rose-800 border-rose-300 hover:bg-rose-100"
+                  }`}
+                  title="Filtrer uniquement les prélèvements déclarés hors période spécifique autorisée"
+                >
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                  <span>Hors période ({totalOutOfPeriodCount})</span>
+                </Button>
+              )}
+
               <Button
                 type="button"
                 variant="outline"
@@ -1444,7 +1603,20 @@ export default function HuntersPrelevementsModal({
                                     {row.sex || "-"}
                                   </td>
                                   <td className="py-2 px-2 border-r border-slate-100 align-middle whitespace-nowrap text-slate-700 tabular-nums">
-                                    {formatDateFr(row.huntingDate)}
+                                    <div>{formatDateFr(row.huntingDate)}</div>
+                                    {(() => {
+                                      const periodAlert = evaluateOutOfPeriod(row);
+                                      if (!periodAlert?.outOfPeriod) return null;
+                                      return (
+                                        <span
+                                          className="mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[9.5px] font-bold border bg-rose-50 text-rose-800 border-rose-300 whitespace-nowrap"
+                                          title={periodAlert.reason}
+                                        >
+                                          <AlertTriangle className="h-2.5 w-2.5 shrink-0 text-rose-600" />
+                                          <span>Hors période</span>
+                                        </span>
+                                      );
+                                    })()}
                                   </td>
                                   <td className="py-2 px-2 border-r border-slate-100 align-middle">
                                     <div className="flex items-center gap-1.5 max-w-[185px] min-w-0">

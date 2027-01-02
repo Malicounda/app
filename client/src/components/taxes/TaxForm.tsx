@@ -46,6 +46,19 @@ interface AnimalType {
   quotaExhausted: boolean;
 }
 
+const HUNTING_TAXES_CACHE_KEY = "scodi_hunting_taxes_cache_v1";
+
+function readCachedHuntingTaxes(): any[] {
+  try {
+    const raw = localStorage.getItem(HUNTING_TAXES_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed?.data) ? parsed.data : [];
+  } catch {
+    return [];
+  }
+}
+
 const taxFormSchema = z.object({
   taxNumber: z.string().min(3, { message: "Numéro de taxe invalide" }),
   hunterId: z.coerce.number().min(1, { message: "Veuillez sélectionner un chasseur" }),
@@ -117,7 +130,21 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
   const [hunterSearch, setHunterSearch] = useState("");
   const [loadedTaxAnimalName, setLoadedTaxAnimalName] = useState<string | null>(null);
   const [loadedTaxQuantity, setLoadedTaxQuantity] = useState<number>(0);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== "undefined" ? navigator.onLine : true
+  );
   const isEditing = !!taxId;
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+    };
+  }, []);
 
   const form = useForm<TaxFormData>({
     resolver: zodResolver(taxFormSchema),
@@ -180,10 +207,30 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
     placeholderData: keepPreviousData,
   });
 
-  // 4. Tarifs des taxes d'abattage + suivi des quotas en temps réel
+  // 4. Tarifs des taxes d'abattage + suivi des quotas en temps réel (avec cache local hors-ligne)
   const { data: rawHuntingTaxes } = useQuery<any>({
     queryKey: ["/api/settings/hunting-taxes"],
-    queryFn: () => apiRequest<any>({ url: "/api/settings/hunting-taxes", method: "GET" }),
+    queryFn: async () => {
+      try {
+        const res = await apiRequest<any>({ url: "/api/settings/hunting-taxes", method: "GET" });
+        const rows = res && typeof res === "object" && "data" in res ? res.data : res;
+        if (Array.isArray(rows)) {
+          try {
+            localStorage.setItem(
+              HUNTING_TAXES_CACHE_KEY,
+              JSON.stringify({ data: rows, cachedAt: Date.now() })
+            );
+          } catch {
+            // ignore
+          }
+        }
+        return res;
+      } catch (err) {
+        const cached = readCachedHuntingTaxes();
+        if (cached.length > 0) return { ok: true, data: cached };
+        throw err;
+      }
+    },
     enabled: open,
     staleTime: 30_000,
     refetchOnWindowFocus: false,
@@ -208,10 +255,11 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
   });
 
   const animalTypes: AnimalType[] = useMemo(() => {
-    const rows =
+    const rawRows =
       rawHuntingTaxes && typeof rawHuntingTaxes === "object" && "data" in rawHuntingTaxes
         ? (rawHuntingTaxes as any).data
         : rawHuntingTaxes;
+    const rows = Array.isArray(rawRows) && rawRows.length > 0 ? rawRows : readCachedHuntingTaxes();
     if (!Array.isArray(rows)) return [];
     return rows.map((row: any) => {
       const quota = row.quota != null && Number.isFinite(Number(row.quota)) && Number(row.quota) > 0
@@ -347,6 +395,12 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
     return effectiveQuotaRemaining <= 0 || qtyNum > effectiveQuotaRemaining;
   }, [effectiveQuotaRemaining, quantity]);
 
+  // Option 1 hors-ligne : connexion obligatoire uniquement pour les espèces soumises à un quota national
+  const isSelectedOfflineQuotaLocked = useMemo(
+    () => !isOnline && Boolean(selectedAnimalType && selectedAnimalType.quota !== null && selectedAnimalType.quota > 0),
+    [isOnline, selectedAnimalType]
+  );
+
   // Réinitialiser le permis si le chasseur change et que le permis n'appartient pas au nouveau chasseur
   useEffect(() => {
     if (hunterId <= 0) {
@@ -466,6 +520,15 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
       }
 
       const selectedAnimal = animalTypes.find((a) => a.id === data.animalTypeId);
+      if (selectedAnimal && !isOnline && selectedAnimal.quota !== null && selectedAnimal.quota > 0) {
+        toast({
+          title: "Connexion requise (espèce sous quota)",
+          description: `L'espèce « ${selectedAnimal.name} » est soumise à un quota national. Reconnectez-vous pour délivrer cette taxe.`,
+          variant: "destructive",
+        });
+        setIsSubmitting(false);
+        return;
+      }
       if (selectedAnimal && effectiveQuotaRemaining !== null) {
         if (effectiveQuotaRemaining <= 0) {
           toast({
@@ -749,25 +812,34 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
                               Boolean(loadedTaxAnimalName) &&
                               normalizeText(animal.name) === normalizeText(loadedTaxAnimalName || "");
                             const isExhausted = animal.quotaExhausted && !isSameEditingSpecies;
+                            const isOfflineQuotaLocked =
+                              !isOnline && animal.quota !== null && animal.quota > 0 && !isSameEditingSpecies;
+                            const isItemDisabled = isExhausted || isOfflineQuotaLocked;
                             return (
                               <SelectItem
                                 key={animal.id}
                                 value={animal.id}
-                                disabled={isExhausted}
-                                className={isExhausted ? "text-slate-400 line-through opacity-70" : ""}
+                                disabled={isItemDisabled}
+                                className={isItemDisabled ? "text-slate-400 line-through opacity-70" : ""}
                               >
-                                <span className={isExhausted ? "line-through text-slate-400" : ""}>
+                                <span className={isItemDisabled ? "line-through text-slate-400" : ""}>
                                   {animal.name} - {animal.price.toLocaleString("fr-FR")} FCFA
                                 </span>
                                 {animal.quota !== null && (
                                   <span
                                     className={`ml-1.5 text-[11px] font-semibold ${
-                                      isExhausted ? "text-rose-500 no-underline inline-block" : "text-emerald-700"
+                                      isOfflineQuotaLocked
+                                        ? "text-amber-600 no-underline inline-block"
+                                        : isExhausted
+                                          ? "text-rose-500 no-underline inline-block"
+                                          : "text-emerald-700"
                                     }`}
                                   >
-                                    {isExhausted
-                                      ? `(Quota épuisé ${animal.quotaUsed}/${animal.quota})`
-                                      : `(Reste ${animal.quotaRemaining}/${animal.quota})`}
+                                    {isOfflineQuotaLocked
+                                      ? "(Connexion requise - sous quota)"
+                                      : isExhausted
+                                        ? `(Quota épuisé ${animal.quotaUsed}/${animal.quota})`
+                                        : `(Reste ${animal.quotaRemaining}/${animal.quota})`}
                                   </span>
                                 )}
                               </SelectItem>
@@ -776,7 +848,17 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
                         )}
                       </SelectContent>
                     </Select>
-                    {selectedAnimalType && selectedAnimalType.quota !== null && (
+                    {!isOnline && (
+                      <div className="mt-1.5 text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                        Mode hors-ligne actif : les espèces sans quota restent délivrables normalement ; les espèces sous quota national nécessitent une connexion pour éviter tout dépassement.
+                      </div>
+                    )}
+                    {isSelectedOfflineQuotaLocked && selectedAnimalType && (
+                      <div className="mt-1.5 text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 font-medium">
+                        Connexion requise : « {selectedAnimalType.name} » est soumise à un quota national. Reconnectez-vous pour enregistrer cette taxe.
+                      </div>
+                    )}
+                    {selectedAnimalType && selectedAnimalType.quota !== null && !isSelectedOfflineQuotaLocked && (
                       <div
                         className={`mt-1.5 text-xs rounded-lg px-2.5 py-1.5 border ${
                           isSelectedQuotaExceeded
@@ -906,6 +988,7 @@ export default function TaxForm({ taxId, open, onClose }: TaxFormProps) {
                     isPermitBlocked ||
                     isWaterfowlPermit(selectedPermit) ||
                     isSelectedQuotaExceeded ||
+                    isSelectedOfflineQuotaLocked ||
                     !form.formState.isValid
                   }
                 >

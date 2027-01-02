@@ -791,6 +791,53 @@ router.post('/', isAuthenticated, async (req, res) => {
             if (now > endDate) {
               return res.status(400).json({ message: "Impossible de délivrer ce permis : la campagne de chasse est terminée (date de fin dépassée)." });
             }
+            // Vérification stricte des Périodes Spécifiques (hunting_campaign_category_periods) sur la date réelle d'émission
+            const catKeyRaw = String((validatedData as any)?.categoryId ?? (req.body as any)?.categoryId ?? '').trim();
+            if (catKeyRaw && campaign?.id) {
+              try {
+                const spRows: any[] = await db.execute(sql`
+                  SELECT start_date, end_date, derogation_enabled
+                  FROM hunting_campaign_category_periods
+                  WHERE campaign_id = ${Number(campaign.id)}
+                    AND LOWER(category_key) = LOWER(${catKeyRaw})
+                    AND (enabled IS DISTINCT FROM FALSE)
+                  ORDER BY end_date DESC
+                  LIMIT 1
+                ` as any);
+                const sp = Array.isArray(spRows) ? spRows[0] : (spRows as any)?.rows?.[0];
+                if (sp?.start_date && sp?.end_date) {
+                  const startIso = sp.start_date instanceof Date ? sp.start_date.toISOString().slice(0, 10) : String(sp.start_date).slice(0, 10);
+                  const endIso = sp.end_date instanceof Date ? sp.end_date.toISOString().slice(0, 10) : String(sp.end_date).slice(0, 10);
+                  const rawIssue = (validatedData as any)?.issueDate;
+                  const issueIso =
+                    rawIssue instanceof Date
+                      ? rawIssue.toISOString().slice(0, 10)
+                      : typeof rawIssue === 'string' && /^\d{4}-\d{2}-\d{2}/.test(rawIssue)
+                        ? rawIssue.slice(0, 10)
+                        : new Date().toISOString().slice(0, 10);
+                  const fmtFr = (iso: string) => {
+                    const [y, m, d] = iso.split('-');
+                    return `${d}/${m}/${y}`;
+                  };
+                  if (issueIso > endIso) {
+                    return res.status(409).json({
+                      message: `Période spécifique fermée depuis le ${fmtFr(endIso)} (${fmtFr(startIso)} - ${fmtFr(endIso)}). Ce type de permis ne peut plus être délivré.`,
+                      periodStart: startIso,
+                      periodEnd: endIso,
+                    });
+                  }
+                  if (issueIso < startIso) {
+                    return res.status(409).json({
+                      message: `Période spécifique non encore ouverte (ouverture le ${fmtFr(startIso)}, fermeture le ${fmtFr(endIso)}).`,
+                      periodStart: startIso,
+                      periodEnd: endIso,
+                    });
+                  }
+                }
+              } catch (spErr) {
+                console.warn('[POST /api/permits] specific period check warning:', spErr);
+              }
+            }
           }
         }
       } catch (e) {

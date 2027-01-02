@@ -3479,28 +3479,29 @@ export default function Settings() {
                 </div>
                 <Button
                   type="button"
-                  size="icon"
+                  size="sm"
                   disabled={!specificPeriodsDirty || savingCategoryPeriods}
                   onClick={() => void persistCategoryPeriods(categoryPeriods, 'Périodes spécifiques enregistrées.')}
                   title={
                     savingCategoryPeriods
                       ? 'Sauvegarde en cours...'
                       : specificPeriodsDirty
-                        ? 'Enregistrer les modifications'
+                        ? 'Enregistrer les modifications des périodes spécifiques'
                         : 'Aucune modification à enregistrer'
                   }
                   aria-label="Enregistrer les périodes spécifiques"
-                  className={`h-9 w-9 shrink-0 rounded-lg transition-colors ${
+                  className={`h-9 px-3 shrink-0 rounded-lg transition-colors whitespace-nowrap gap-1.5 font-semibold ${
                     specificPeriodsDirty
                       ? 'bg-[#0b5d3f] hover:bg-[#094c33] text-white shadow-xs'
                       : 'bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed'
                   }`}
                 >
                   {savingCategoryPeriods ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin shrink-0" />
                   ) : (
-                    <Save className="h-4 w-4" />
+                    <Save className="h-4 w-4 shrink-0" />
                   )}
+                  <span>{savingCategoryPeriods ? 'Enregistrement...' : 'Enregistrer'}</span>
                 </Button>
               </div>
             </CardHeader>

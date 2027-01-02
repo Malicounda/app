@@ -90,6 +90,33 @@ const ATTACHMENT_LABELS: Record<string, string> = {
   moralCertificate: "Club de Tir / Justificatif",
 };
 
+const CAMPAIGN_PERIODS_CACHE_KEY = "scodi_campaign_periods_cache_v1";
+
+interface CategoryPeriodItem {
+  categoryKey: string;
+  startDate: string;
+  endDate: string;
+  enabled?: boolean;
+  derogationEnabled?: boolean;
+}
+
+function formatIsoFrShort(iso?: string | null): string {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return iso || "-";
+  const [y, m, d] = iso.slice(0, 10).split("-");
+  return `${d}/${m}/${y}`;
+}
+
+function readCachedCampaignPeriods(): CategoryPeriodItem[] {
+  try {
+    const raw = localStorage.getItem(CAMPAIGN_PERIODS_CACHE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed?.categoryPeriods) ? parsed.categoryPeriods : [];
+  } catch {
+    return [];
+  }
+}
+
 function getCategoryGroup(categoryId: string): "resident" | "coutumier" | "touriste" | "autre" {
   const c = (categoryId || "").toLowerCase();
   if (c.includes("resident")) return "resident";
@@ -140,6 +167,7 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
   const watchedHunterId = form.watch("hunterId");
   const watchedCategoryId = form.watch("categoryId");
   const watchedPrice = form.watch("price");
+  const watchedIssueDate = form.watch("issueDate");
 
   // 1. Flag override national (mis en cache 5 min)
   const { data: nationalOverride, isLoading: nationalOverrideLoading } = useQuery<{ enabled: boolean }>({
@@ -267,6 +295,68 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
     [permitCategories, selectedHunter?.category]
   );
 
+  // Périodes spécifiques (avec repli cache localStorage pour fonctionner aussi hors-ligne Desktop / APK)
+  const categoryPeriodsList = useMemo<CategoryPeriodItem[]>(() => {
+    const liveList = Array.isArray((campaign as any)?.categoryPeriods)
+      ? ((campaign as any).categoryPeriods as any[])
+          .filter((p) => p && p.categoryKey && p.startDate && p.endDate && p.enabled !== false)
+          .map((p) => ({
+            categoryKey: String(p.categoryKey),
+            startDate: String(p.startDate).slice(0, 10),
+            endDate: String(p.endDate).slice(0, 10),
+            enabled: p.enabled !== false,
+            derogationEnabled: Boolean(p.derogationEnabled),
+          }))
+      : null;
+    if (liveList !== null) return liveList;
+    return readCachedCampaignPeriods();
+  }, [campaign]);
+
+  useEffect(() => {
+    if (!campaign || !Array.isArray((campaign as any)?.categoryPeriods)) return;
+    try {
+      localStorage.setItem(
+        CAMPAIGN_PERIODS_CACHE_KEY,
+        JSON.stringify({
+          startDate: (campaign as any)?.startDate || null,
+          endDate: (campaign as any)?.endDate || null,
+          categoryPeriods: (campaign as any).categoryPeriods,
+          cachedAt: Date.now(),
+        })
+      );
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [campaign]);
+
+  const effectiveIssueIso = useMemo(() => {
+    if (watchedIssueDate && /^\d{4}-\d{2}-\d{2}/.test(watchedIssueDate)) {
+      return watchedIssueDate.slice(0, 10);
+    }
+    return format(new Date(), "yyyy-MM-dd");
+  }, [watchedIssueDate]);
+
+  const getCategoryPeriodStatus = (categoryKey: string) => {
+    const keyNorm = String(categoryKey || "").trim().toLowerCase();
+    const match = categoryPeriodsList.find(
+      (p) => p.categoryKey.trim().toLowerCase() === keyNorm && p.enabled !== false
+    );
+    if (!match) return { hasPeriod: false, blocked: false, state: "open" as const, period: null as CategoryPeriodItem | null };
+    if (effectiveIssueIso > match.endDate) {
+      return { hasPeriod: true, blocked: true, state: "closed" as const, period: match };
+    }
+    if (effectiveIssueIso < match.startDate) {
+      return { hasPeriod: true, blocked: true, state: "not_open" as const, period: match };
+    }
+    return { hasPeriod: true, blocked: false, state: "open" as const, period: match };
+  };
+
+  const selectedCategoryPeriodStatus = useMemo(
+    () => (watchedCategoryId ? getCategoryPeriodStatus(watchedCategoryId) : { hasPeriod: false, blocked: false, state: "open" as const, period: null }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [watchedCategoryId, categoryPeriodsList, effectiveIssueIso]
+  );
+
   // 7. Pièces jointes du chasseur sélectionné (1 seule requête mise en cache - plus de double appel)
   const { data: attachmentsStatus = null, isFetching: attachmentsLoading } = useQuery<AttachmentsStatusResponse | null>({
     queryKey: [`/api/attachments/${watchedHunterId}`],
@@ -285,16 +375,27 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
     if (filteredCategories.length === 0) return;
     const currentCatId = form.getValues("categoryId");
     const match = filteredCategories.find((c) => c.id === currentCatId);
-    if (match) {
+    const matchStatus = match ? getCategoryPeriodStatus(match.id) : null;
+    if (match && (!matchStatus?.blocked || isEditing)) {
       if (Number(form.getValues("price")) !== match.price) {
         form.setValue("price", match.price, { shouldValidate: true });
       }
     } else {
-      const preferred = filteredCategories.find((c) => c.price > 0) ?? filteredCategories[0];
-      form.setValue("categoryId", preferred.id, { shouldValidate: true });
-      form.setValue("price", preferred.price, { shouldValidate: true });
+      const openCategories = filteredCategories.filter((c) => !getCategoryPeriodStatus(c.id).blocked);
+      const preferred =
+        openCategories.find((c) => c.price > 0) ??
+        openCategories[0] ??
+        null;
+      if (preferred) {
+        form.setValue("categoryId", preferred.id, { shouldValidate: true });
+        form.setValue("price", preferred.price, { shouldValidate: true });
+      } else {
+        form.setValue("categoryId", "", { shouldValidate: true });
+        form.setValue("price", 0, { shouldValidate: true });
+      }
     }
-  }, [filteredCategories, form]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filteredCategories, form, categoryPeriodsList, effectiveIssueIso, isEditing]);
 
   // Signaler erreur de chargement chasseurs si besoin
   useEffect(() => {
@@ -705,16 +806,47 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
                           </SelectTrigger>
                         </FormControl>
                         <SelectContent className="max-h-60">
-                          {filteredCategories.map((category) => (
-                            <SelectItem key={category.id} value={category.id}>
-                              {category.name} -{" "}
-                              {category.price > 0
-                                ? `${category.price.toLocaleString("fr-FR")} FCFA`
-                                : "Tarif non défini"}
-                            </SelectItem>
-                          ))}
+                          {filteredCategories.map((category) => {
+                            const pStatus = getCategoryPeriodStatus(category.id);
+                            const isBlocked = !isEditing && pStatus.blocked;
+                            return (
+                              <SelectItem
+                                key={category.id}
+                                value={category.id}
+                                disabled={isBlocked}
+                                className={isBlocked ? "text-slate-400 line-through opacity-70" : ""}
+                              >
+                                <span className={isBlocked ? "line-through text-slate-400" : ""}>
+                                  {category.name} -{" "}
+                                  {category.price > 0
+                                    ? `${category.price.toLocaleString("fr-FR")} FCFA`
+                                    : "Tarif non défini"}
+                                </span>
+                                {pStatus.hasPeriod && pStatus.period && (
+                                  <span
+                                    className={`ml-1.5 text-[11px] font-semibold ${
+                                      isBlocked ? "text-rose-500 no-underline inline-block" : "text-emerald-700"
+                                    }`}
+                                  >
+                                    {pStatus.state === "closed"
+                                      ? `(Période fermée le ${formatIsoFrShort(pStatus.period.endDate)})`
+                                      : pStatus.state === "not_open"
+                                        ? `(Ouvre le ${formatIsoFrShort(pStatus.period.startDate)})`
+                                        : `(Jusqu'au ${formatIsoFrShort(pStatus.period.endDate)})`}
+                                  </span>
+                                )}
+                              </SelectItem>
+                            );
+                          })}
                         </SelectContent>
                       </Select>
+                      {!isEditing && selectedCategoryPeriodStatus.blocked && selectedCategoryPeriodStatus.period && (
+                        <div className="mt-1.5 text-xs text-rose-800 bg-rose-50 border border-rose-200 rounded-lg px-2.5 py-1.5 font-medium">
+                          {selectedCategoryPeriodStatus.state === "closed"
+                            ? `La période spécifique de ce permis est fermée depuis le ${formatIsoFrShort(selectedCategoryPeriodStatus.period.endDate)} (${formatIsoFrShort(selectedCategoryPeriodStatus.period.startDate)} - ${formatIsoFrShort(selectedCategoryPeriodStatus.period.endDate)}).`
+                            : `La période spécifique de ce permis n'est pas encore ouverte (ouverture prévue le ${formatIsoFrShort(selectedCategoryPeriodStatus.period.startDate)}).`}
+                        </div>
+                      )}
                       <FormMessage />
                     </FormItem>
                   )}
@@ -800,7 +932,12 @@ export default function PermitForm({ permitId, open, onClose }: PermitFormProps)
                   <Button
                     type="submit"
                     className="bg-emerald-700 hover:bg-emerald-800"
-                    disabled={isSubmitting || watchedPrice <= 0 || !form.formState.isValid}
+                    disabled={
+                      isSubmitting ||
+                      watchedPrice <= 0 ||
+                      (!isEditing && selectedCategoryPeriodStatus.blocked) ||
+                      !form.formState.isValid
+                    }
                   >
                     {isSubmitting ? "Enregistrement..." : isEditing ? "Mettre à jour" : "Enregistrer"}
                   </Button>
